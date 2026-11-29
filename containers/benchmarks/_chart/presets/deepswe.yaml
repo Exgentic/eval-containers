@@ -40,6 +40,11 @@
 # so a run that would have breached $3 is visible after the fact.
 timeout: '10800'
 deadlineGrace: 1800
+# Disk-backed /tmp (#821): Go writes its build temp dirs there, and a cold build
+# of a large repo (helm, kgateway) outgrows the default 1Gi in-memory /tmp. /tmp
+# now shares the 24Gi ephemeral-storage limit below; past it the pod is evicted.
+# compose.yaml matches by extending runner-base, which has no /tmp tmpfs.
+tmpVolume: disk
 resources:
   requests:
     cpu: 300m
