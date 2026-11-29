@@ -366,6 +366,20 @@ indexed --set backoffLimitPerIndex= | grep -qE '^  backoffLimit: 0' || {
   echo "FAIL indexed: an empty backoffLimitPerIndex did not fall back to backoffLimit: 0 for a pre-1.29 cluster"
   fail=$((fail + 1)); }
 
+# 9. /tmp lives where the preset says (#821). The default stays the 1Gi
+# in-memory emptyDir; a `tmpVolume: disk` preset (deepswe) renders a disk-backed
+# one, which is the whole fix for its Go builds overflowing /tmp; and a value
+# that is neither must refuse to render rather than fall back to one of them.
+tmpvol() { helm template tmp-probe "$CHART" -f "$GW" --set ephemeral=true "$@" 2>&1; }
+tmpvol --set benchmark=humaneval | grep -qF '{ name: tmp,    emptyDir: { medium: Memory, sizeLimit: 1Gi } }' || {
+  echo "FAIL tmpVolume: the default no longer renders the 1Gi in-memory /tmp"; fail=$((fail + 1)); }
+tmpvol --set benchmark=deepswe --set task=abs-module-cache-flags | grep -qF '{ name: tmp,    emptyDir: {} }' || {
+  echo "FAIL tmpVolume: deepswe's preset (tmpVolume: disk) did not render a disk-backed /tmp"; fail=$((fail + 1)); }
+case "$(tmpvol --set benchmark=humaneval --set tmpVolume=Disk)" in
+  *"tmpVolume must be memory or disk"*) ;;
+  *) echo "FAIL tmpVolume: an unknown value rendered instead of being refused"; fail=$((fail + 1)) ;;
+esac
+
 # 10. an offline benchmark's pods have no way out but the offline gateway (#753).
 # What the policy allows is egress.rego's, over every render in 4; this is that
 # each render has one exactly when it is offline, and the two refusals.
