@@ -1250,6 +1250,7 @@ a=${CLAUDE_CODE_AUTO_COMPACT_WINDOW:-$w}; a=$(( a > 100000 ? a : 100000 )); w=$(
 cl=$(( w - (o < 20000 ? o : 20000) )); pt=$(( cl - 13000 ))
 if [ -n "${CLAUDE_AUTOCOMPACT_PCT_OVERRIDE:-}" ]; then p=$(( cl * CLAUDE_AUTOCOMPACT_PCT_OVERRIDE / 100 )); pt=$(( p < pt ? p : pt )); fi
 echo ${CLAUDE_CODE_AUTO_COMPACT_WINDOW:-unset} ${CLAUDE_AUTOCOMPACT_PCT_OVERRIDE:-unset} $(( pt + o )) $pt"#;
+    let unknown_fit = unknown;
     for window in [
         1_048_576u64,
         262_144,
@@ -1415,18 +1416,38 @@ echo ${CLAUDE_CODE_AUTO_COMPACT_WINDOW:-unset} ${CLAUDE_AUTOCOMPACT_PCT_OVERRIDE
         "170000 90",
         "an unknown model: a share that fits the lowered window is kept"
     );
-    // A set cap that leaves the compaction point (window - cap - 13000) under
-    // 32000 fails before the first call: at 131072 the most is 86072.
-    for (window, set, code) in [("131072", "86072", Some(0)), ("131072", "86073", Some(2))] {
-        let env = [
-            ("EVAL_MODEL_CONTEXT_WINDOW", window),
-            ("CLAUDE_CODE_MAX_OUTPUT_TOKENS", set),
-        ];
-        assert_eq!(
-            claude_bash(&cc, &env).status.code(),
-            code,
-            "window {window}, cap {set}: the most a set cap may be is window - 45000"
-        );
+    // A set cap is kept up to the most that still compacts at MIN_POINT or later
+    // once the whole-percent share is applied, for a model Claude Code knows and
+    // one it doesn't; one more fails before the first call.
+    for window in [64_000u64, 90_000, 131_072, 200_000, 1_048_576] {
+        let most = window - 13_000 - 32_000 - window / 100 - 1_000;
+        let (ws, ms, over) = (window.to_string(), most.to_string(), (most + 1).to_string());
+        for (model, script) in [("", known), ("glm-5-3", unknown_fit)] {
+            let mut extra = vec![("CLAUDE_CODE_MAX_OUTPUT_TOKENS", ms.as_str())];
+            if !model.is_empty() {
+                extra.push(("MODEL", model));
+            }
+            let got = run(&ws, &extra, script);
+            let got: Vec<u64> = got
+                .split_whitespace()
+                .filter_map(|v| v.parse().ok())
+                .collect();
+            let (used, point) = (got[got.len() - 2], got[got.len() - 1]);
+            assert!(
+                point >= MIN_POINT && used + HEADROOM <= window,
+                "window {window}, model {model:?}, cap {most}: point {point}, used {used}"
+            );
+            extra[0].1 = over.as_str();
+            let env: Vec<_> = [("EVAL_MODEL_CONTEXT_WINDOW", ws.as_str())]
+                .into_iter()
+                .chain(extra)
+                .collect();
+            assert_eq!(
+                claude_bash(&cc, &env).status.code(),
+                Some(2),
+                "window {window}, model {model:?}: a cap of {over} must fail before the first call"
+            );
+        }
     }
     for window in ["63999", "1000000000", HUGE] {
         let out = claude_bash(&cc, &[("EVAL_MODEL_CONTEXT_WINDOW", window)]);
