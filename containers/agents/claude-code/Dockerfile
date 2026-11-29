@@ -89,8 +89,9 @@ fi
 # lower compaction window or share is kept, as the cap is: it only compacts
 # sooner; a higher one is lowered to fit. At a cap up to 20000 the window is passed
 # as is, so Claude Code keeps its own rule (98k on a 131k model, 967k on a 1M
-# one). The reply cap is the launch's CLAUDE_CODE_MAX_OUTPUT_TOKENS, or 32000,
-# lowered to window/4, so a lower cap set for a model's output limit is kept.
+# one). The reply cap is the launch's CLAUDE_CODE_MAX_OUTPUT_TOKENS as set, or
+# 32000 lowered to window/4. A set cap is never lowered: one that leaves the
+# compaction point under 32k fails before the first call, naming the most it may be.
 # 32000 is what Claude Code sends a model it doesn't know, and a model that
 # thinks for its whole reply needs it: at 20000 such models failed runs, and
 # Opus 4.8 overran it. Since 2.1.329 the compaction request is the whole context
@@ -113,9 +114,17 @@ if [ -n "${EVAL_MODEL_CONTEXT_WINDOW:-}" ]; then
     echo "claude-code: EVAL_MODEL_CONTEXT_WINDOW=$W must be 64000 (the smallest window it fits, tests/run/context) to 999999999" >&2
     exit 2
   fi
-  OUT=${CLAUDE_CODE_MAX_OUTPUT_TOKENS:-32000}
-  [[ "$OUT" =~ $N ]] || OUT=32000
-  OUT=$(( OUT < W / 4 ? OUT : W / 4 ))
+  # The launch's cap as set, refused if it leaves the compaction point (window -
+  # cap - 13k) under 32k; unset, 32000 lowered to window/4.
+  if [[ "${CLAUDE_CODE_MAX_OUTPUT_TOKENS:-}" =~ $N ]]; then
+    OUT=$CLAUDE_CODE_MAX_OUTPUT_TOKENS
+    if [ $(( W - OUT - 13000 )) -lt 32000 ]; then
+      echo "claude-code: CLAUDE_CODE_MAX_OUTPUT_TOKENS=$OUT leaves a compaction point under 32000 in a $W window; at most $(( W - 45000 ))" >&2
+      exit 2
+    fi
+  else
+    OUT=$(( W / 4 < 32000 ? W / 4 : 32000 ))
+  fi
   export CLAUDE_CODE_MAX_OUTPUT_TOKENS=$OUT
   # The compaction window C and the cap's share of it, RES (at most 20k).
   RES=$(( OUT < 20000 ? OUT : 20000 ))
