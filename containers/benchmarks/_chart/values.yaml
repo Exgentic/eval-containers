@@ -126,6 +126,16 @@ memoryOverride: ""
 # build-cython-ext all outgrew it, and the run page could only call them
 # `incomplete`. Empty -> the preset (or this default) applies.
 storageOverride: ""
+# The runner's /tmp. `memory`: a 1Gi in-memory emptyDir, so a full /tmp fails
+# with ENOSPC rather than an eviction, but it counts against the memory limit and
+# is too small for a task that builds a large toolchain (#821: one cold
+# `go build ./...` of helm peaks at ~1.6 GB of Go temp files). `disk`: a
+# disk-backed emptyDir with no size of its own. It shares the runner's
+# ephemeral-storage limit with the rest of its scratch disk, and going past that
+# limit gets the pod EVICTED (no ENOSPC, no result), as the storageOverride note
+# above describes. A preset opts in, and it is structural: a preset's value wins
+# over `--set tmpVolume=`, so it cannot be switched back for one run.
+tmpVolume: memory
 # Per-task wall clock, set on the pod. Unset -> timeout + deadlineGrace; grace
 # must cover grading (scicode's is 600s).
 deadlineGrace: 600
