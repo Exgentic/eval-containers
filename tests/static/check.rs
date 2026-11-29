@@ -1322,7 +1322,11 @@ echo ${CLAUDE_CODE_AUTO_COMPACT_WINDOW:-unset} ${CLAUDE_AUTOCOMPACT_PCT_OVERRIDE
         "25000",
         "a cap past 20000 the launch set is kept"
     );
-    assert_eq!(cap("64000"), "50000", "a higher cap is lowered to window/4");
+    assert_eq!(
+        cap("64000"),
+        "64000",
+        "a cap past window/4 the launch set is kept, never lowered"
+    );
     assert_eq!(cap("x"), "32000", "a non-numeric cap means 32000");
     // 2^63 wraps negative in bash arithmetic: a value past 9 digits is unset.
     const HUGE: &str = "9223372036854775808";
@@ -1411,6 +1415,19 @@ echo ${CLAUDE_CODE_AUTO_COMPACT_WINDOW:-unset} ${CLAUDE_AUTOCOMPACT_PCT_OVERRIDE
         "170000 90",
         "an unknown model: a share that fits the lowered window is kept"
     );
+    // A set cap that leaves the compaction point (window - cap - 13000) under
+    // 32000 fails before the first call: at 131072 the most is 86072.
+    for (window, set, code) in [("131072", "86072", Some(0)), ("131072", "86073", Some(2))] {
+        let env = [
+            ("EVAL_MODEL_CONTEXT_WINDOW", window),
+            ("CLAUDE_CODE_MAX_OUTPUT_TOKENS", set),
+        ];
+        assert_eq!(
+            claude_bash(&cc, &env).status.code(),
+            code,
+            "window {window}, cap {set}: the most a set cap may be is window - 45000"
+        );
+    }
     for window in ["63999", "1000000000", HUGE] {
         let out = claude_bash(&cc, &[("EVAL_MODEL_CONTEXT_WINDOW", window)]);
         assert_eq!(
