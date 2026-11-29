@@ -115,11 +115,13 @@ if [ -n "${EVAL_MODEL_CONTEXT_WINDOW:-}" ]; then
     exit 2
   fi
   # The launch's cap as set, refused if it leaves the compaction point (window -
-  # cap - 13k) under 32k; unset, 32000 lowered to window/4.
+  # cap - 13k) under 32k plus what the whole-percent share below can round off
+  # (at most 1% of the window, or of 100k); unset, 32000 lowered to window/4.
   if [[ "${CLAUDE_CODE_MAX_OUTPUT_TOKENS:-}" =~ $N ]]; then
     OUT=$CLAUDE_CODE_MAX_OUTPUT_TOKENS
-    if [ $(( W - OUT - 13000 )) -lt 32000 ]; then
-      echo "claude-code: CLAUDE_CODE_MAX_OUTPUT_TOKENS=$OUT leaves a compaction point under 32000 in a $W window; at most $(( W - 45000 ))" >&2
+    MAX=$(( W - 13000 - 32000 - W / 100 - 1000 ))
+    if [ "$OUT" -gt "$MAX" ]; then
+      echo "claude-code: CLAUDE_CODE_MAX_OUTPUT_TOKENS=$OUT leaves a compaction point under 32000 in a $W window; at most $MAX" >&2
       exit 2
     fi
   else
