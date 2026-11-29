@@ -71,16 +71,21 @@ export MSWEA_COST_TRACKING=ignore_errors
 export MSWEA_GLOBAL_CONFIG_DIR=/tmp/mini-swe-agent
 # A task that names image files gets them as images, not paths: mini sends an
 # image only inside its multimodal tag, and only with multimodal_regex set (off
-# by default). That config file carries the task, so --task is left off; `-c`
-# replaces the default config, hence mini.yaml first.
+# by default). That config file carries the task, so --task is left off.
+# environment.timeout=180: mini SIGKILLs a command after 30s by default, which
+# kills ordinary builds and test runs part-way (go build of helm or kgateway
+# takes longer), leaves their temp files behind, and pushes the model into
+# backgrounding builds and polling them. 180s is mini's own setting for its
+# compile-heavy programbench config. `-c` replaces the default config, hence
+# mini.yaml first.
 mkdir -p "$MSWEA_GLOBAL_CONFIG_DIR"
 images="$MSWEA_GLOBAL_CONFIG_DIR/task-with-images.yaml"
 rm -f "$images"
 /opt/mini-venv/bin/python /opt/agent/attach-images.py "$images"
 task=(--task "$TASK")
-[ ! -f "$images" ] || task=(-c mini.yaml -c "$images")
+[ ! -f "$images" ] || task=(-c "$images")
 exec /opt/mini-venv/bin/mini --model "openai/${MODEL:-default}" --yolo --exit-immediately \
-  --cost-limit 0 "${task[@]}"
+  --cost-limit 0 -c mini.yaml -c environment.timeout=180 "${task[@]}"
 E
 
 ENTRYPOINT ["/run.sh"]
