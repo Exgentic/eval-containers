@@ -77,7 +77,9 @@ export MSWEA_GLOBAL_CONFIG_DIR=/tmp/mini-swe-agent
 # takes longer), leaves their temp files behind, and pushes the model into
 # backgrounding builds and polling them. 180s is mini's own setting for its
 # compile-heavy programbench config. `-c` replaces the default config, hence
-# mini.yaml first.
+# mini.yaml first. EVAL_AGENT_REASONING_EFFORT, when set, goes to
+# model.model_kwargs, which mini passes to litellm.completion as is (unset ->
+# nothing sent, the model's default).
 mkdir -p "$MSWEA_GLOBAL_CONFIG_DIR"
 images="$MSWEA_GLOBAL_CONFIG_DIR/task-with-images.yaml"
 rm -f "$images"
@@ -85,7 +87,9 @@ rm -f "$images"
 task=(--task "$TASK")
 [ ! -f "$images" ] || task=(-c "$images")
 exec /opt/mini-venv/bin/mini --model "openai/${MODEL:-default}" --yolo --exit-immediately \
-  --cost-limit 0 -c mini.yaml -c environment.timeout=180 "${task[@]}"
+  --cost-limit 0 -c mini.yaml -c environment.timeout=180 \
+  ${EVAL_AGENT_REASONING_EFFORT:+-c model.model_kwargs.reasoning_effort=$EVAL_AGENT_REASONING_EFFORT} \
+  "${task[@]}"
 E
 
 ENTRYPOINT ["/run.sh"]
