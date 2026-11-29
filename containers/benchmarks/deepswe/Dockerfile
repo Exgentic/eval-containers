@@ -46,11 +46,6 @@ LABEL eval.benchmark.url="https://github.com/datacurve-ai/deep-swe"
 # rather than omitted, so a reader can tell "none exists" from "nobody checked".
 LABEL eval.benchmark.paper="n/a"
 LABEL eval.benchmark.upstream_base="public.ecr.aws/d3j8x8q7/swe-bench-202605 (per-task tag from task.toml)"
-# Every per-task base upstream publishes is a single amd64 manifest (no manifest
-# list), so arm64 cannot be built at all: its /bin/sh is x86 and the first RUN
-# dies "exec format error". build.sh pins --platform linux/amd64 for the same
-# reason; this label is what the release job reads to stop demanding arm64.
-LABEL eval.platforms="linux/amd64"
 
 # EVAL_TASK_ID is consumed here (the per-task marker, rules 24a/24f).
 # DEEPSWE_TASK pins the real task name for solution.sh: the oracle/runner
@@ -90,14 +85,22 @@ RUN chmod -R 700 /tests && chown -R root:root /tests
 # reaches the crates by a different path than the base's warm /app/target was
 # built from, so building there would dirty every dependency and make the
 # grader rebuild them all. Only a task with a Cargo.toml at /app is touched; no
-# other task's image changes. The move copies the toolchain into this layer
-# (~1 GB unpacked, without the offline HTML docs neither side needs); the
-# base's copy stays in its layers, unreachable.
+# other task's image changes, and a Rust base laid out otherwise fails the build.
+# The move copies the toolchain into this layer (~1 GB unpacked, without the
+# offline HTML docs neither side needs); the base's copy stays in its layers.
 RUN set -e; \
-    if [ -f /app/Cargo.toml ] && [ -d /root/.cargo ] && [ ! -L /root/.cargo ]; then \
+    if [ -f /app/Cargo.toml ]; then \
+      for d in /root/.rustup /root/.cargo; do \
+        if [ ! -d "$d" ] || [ -L "$d" ]; then \
+          echo "deepswe: expected rustup's default $d (a real directory) in this Rust task's base" >&2; exit 1; \
+        fi; \
+      done; \
+      if grep -qsiE 'token|credential|password' /root/.cargo/config /root/.cargo/config.toml; then \
+        echo "deepswe: the base's cargo config holds a credential; refusing to make it world-readable" >&2; exit 1; \
+      fi; \
       mv /root/.rustup /usr/local/rustup; mv /root/.cargo /usr/local/cargo; \
       ln -s /usr/local/rustup /root/.rustup; ln -s /usr/local/cargo /root/.cargo; \
-      rm -rf /usr/local/rustup/toolchains/*/share/doc; \
+      rm -rf /usr/local/rustup/toolchains/*/share/doc/rust/html; \
       rm -f /usr/local/cargo/credentials /usr/local/cargo/credentials.toml; \
       chown -R root:root /usr/local/rustup /usr/local/cargo; \
       chmod -R go-w,a+rX /usr/local/rustup /usr/local/cargo; \
