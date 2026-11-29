@@ -74,6 +74,41 @@ COPY instruction.md /task/instruction.md
 COPY tests /tests
 RUN chmod -R 700 /tests && chown -R root:root /tests
 
+# The Rust toolchain, for the agent too (#828). The Rust tasks' base installs
+# rustup as root with its defaults, so the toolchain and the crates the base
+# pre-fetched sit in /root/.rustup and /root/.cargo, behind /root's 0700, and the
+# agent finds no cargo at all. Move both to /usr/local, root-owned and writable
+# by no one else (the agent's gid is 0, so not by group either), and leave
+# symlinks behind so the root grader resolves the same paths
+# (PATH=/root/.cargo/bin, rustup's default homes) and runs as before.
+# The agent gets the proxies on run-agent's PATH through /usr/local/bin and the
+# shared toolchain as its default RUSTUP_HOME ($HOME/.rustup). Its default
+# CARGO_HOME ($HOME/.cargo) is its own — core/combination.Dockerfile chowns
+# /home/agent to the agent — writable for cargo's locks and caches, with the
+# pre-fetched crates linked in read-only, so it builds offline while nothing it
+# writes is ever read by the grader. It builds into its own target dir too: it
+# reaches the crates by a different path than the base's warm /app/target was
+# built from, so building there would dirty every dependency and make the
+# grader rebuild them all. Only a task with a Cargo.toml at /app is touched; no
+# other task's image changes. The move copies the toolchain into this layer
+# (~1.6 GB unpacked); the base's copy stays in its layers, unreachable.
+RUN set -e; \
+    if [ -f /app/Cargo.toml ] && [ -d /root/.cargo ] && [ ! -L /root/.cargo ]; then \
+      mv /root/.rustup /usr/local/rustup; mv /root/.cargo /usr/local/cargo; \
+      ln -s /usr/local/rustup /root/.rustup; ln -s /usr/local/cargo /root/.cargo; \
+      rm -f /usr/local/cargo/credentials /usr/local/cargo/credentials.toml; \
+      chown -R root:root /usr/local/rustup /usr/local/cargo; \
+      chmod -R go-w,a+rX /usr/local/rustup /usr/local/cargo; \
+      for b in /usr/local/cargo/bin/*; do \
+        [ -e "/usr/local/bin/${b##*/}" ] || ln -s "$b" "/usr/local/bin/${b##*/}"; \
+      done; \
+      mkdir -p /home/agent/.cargo; ln -s /usr/local/rustup /home/agent/.rustup; \
+      for d in registry git; do \
+        [ ! -d "/usr/local/cargo/$d" ] || ln -s "/usr/local/cargo/$d" "/home/agent/.cargo/$d"; \
+      done; \
+      printf '[build]\ntarget-dir = "/home/agent/target"\n' > /home/agent/.cargo/config.toml; \
+    fi
+
 # Grader: reproduce upstream's verifier sequence in-place.
 #   1. collect — the task.toml [[verifier.collect]] command: diff the agent's work
 #      against base_commit into /logs/artifacts/model.patch.
