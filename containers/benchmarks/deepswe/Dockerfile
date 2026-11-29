@@ -91,11 +91,13 @@ RUN chmod -R 700 /tests && chown -R root:root /tests
 # built from, so building there would dirty every dependency and make the
 # grader rebuild them all. Only a task with a Cargo.toml at /app is touched; no
 # other task's image changes. The move copies the toolchain into this layer
-# (~1.6 GB unpacked); the base's copy stays in its layers, unreachable.
+# (~1 GB unpacked, without the offline HTML docs neither side needs); the
+# base's copy stays in its layers, unreachable.
 RUN set -e; \
     if [ -f /app/Cargo.toml ] && [ -d /root/.cargo ] && [ ! -L /root/.cargo ]; then \
       mv /root/.rustup /usr/local/rustup; mv /root/.cargo /usr/local/cargo; \
       ln -s /usr/local/rustup /root/.rustup; ln -s /usr/local/cargo /root/.cargo; \
+      rm -rf /usr/local/rustup/toolchains/*/share/doc; \
       rm -f /usr/local/cargo/credentials /usr/local/cargo/credentials.toml; \
       chown -R root:root /usr/local/rustup /usr/local/cargo; \
       chmod -R go-w,a+rX /usr/local/rustup /usr/local/cargo; \
