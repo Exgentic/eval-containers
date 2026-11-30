@@ -1250,6 +1250,7 @@ a=${CLAUDE_CODE_AUTO_COMPACT_WINDOW:-$w}; a=$(( a > 100000 ? a : 100000 )); w=$(
 cl=$(( w - (o < 20000 ? o : 20000) )); pt=$(( cl - 13000 ))
 if [ -n "${CLAUDE_AUTOCOMPACT_PCT_OVERRIDE:-}" ]; then p=$(( cl * CLAUDE_AUTOCOMPACT_PCT_OVERRIDE / 100 )); pt=$(( p < pt ? p : pt )); fi
 echo ${CLAUDE_CODE_AUTO_COMPACT_WINDOW:-unset} ${CLAUDE_AUTOCOMPACT_PCT_OVERRIDE:-unset} $(( pt + o )) $pt"#;
+    let unknown_fit = unknown;
     for window in [
         1_048_576u64,
         262_144,
@@ -1322,7 +1323,11 @@ echo ${CLAUDE_CODE_AUTO_COMPACT_WINDOW:-unset} ${CLAUDE_AUTOCOMPACT_PCT_OVERRIDE
         "25000",
         "a cap past 20000 the launch set is kept"
     );
-    assert_eq!(cap("64000"), "50000", "a higher cap is lowered to window/4");
+    assert_eq!(
+        cap("64000"),
+        "64000",
+        "a cap past window/4 the launch set is kept, never lowered"
+    );
     assert_eq!(cap("x"), "32000", "a non-numeric cap means 32000");
     // 2^63 wraps negative in bash arithmetic: a value past 9 digits is unset.
     const HUGE: &str = "9223372036854775808";
@@ -1411,6 +1416,39 @@ echo ${CLAUDE_CODE_AUTO_COMPACT_WINDOW:-unset} ${CLAUDE_AUTOCOMPACT_PCT_OVERRIDE
         "170000 90",
         "an unknown model: a share that fits the lowered window is kept"
     );
+    // A set cap is kept up to the most that still compacts at MIN_POINT or later
+    // once the whole-percent share is applied, for a model Claude Code knows and
+    // one it doesn't; one more fails before the first call.
+    for window in [64_000u64, 90_000, 131_072, 200_000, 1_048_576] {
+        let most = window - 13_000 - 32_000 - window / 100 - 1_000;
+        let (ws, ms, over) = (window.to_string(), most.to_string(), (most + 1).to_string());
+        for (model, script) in [("", known), ("glm-5-3", unknown_fit)] {
+            let mut extra = vec![("CLAUDE_CODE_MAX_OUTPUT_TOKENS", ms.as_str())];
+            if !model.is_empty() {
+                extra.push(("MODEL", model));
+            }
+            let got = run(&ws, &extra, script);
+            let got: Vec<u64> = got
+                .split_whitespace()
+                .filter_map(|v| v.parse().ok())
+                .collect();
+            let (used, point) = (got[got.len() - 2], got[got.len() - 1]);
+            assert!(
+                point >= MIN_POINT && used + HEADROOM <= window,
+                "window {window}, model {model:?}, cap {most}: point {point}, used {used}"
+            );
+            extra[0].1 = over.as_str();
+            let env: Vec<_> = [("EVAL_MODEL_CONTEXT_WINDOW", ws.as_str())]
+                .into_iter()
+                .chain(extra)
+                .collect();
+            assert_eq!(
+                claude_bash(&cc, &env).status.code(),
+                Some(2),
+                "window {window}, model {model:?}: a cap of {over} must fail before the first call"
+            );
+        }
+    }
     for window in ["63999", "1000000000", HUGE] {
         let out = claude_bash(&cc, &[("EVAL_MODEL_CONTEXT_WINDOW", window)]);
         assert_eq!(
@@ -3162,10 +3200,14 @@ fn a_tag_rebinding_combo_job_pins_every_base_to_the_multi_arch_tag() {
         let missing: Vec<&String> = derived
             .iter()
             .filter(|(var, dir)| {
-                // The edge is the one base pinned to its hash tag, not $ORIG_TAG:
-                // :TAG can be re-aliased under a running release, a hash tag cannot.
+                // The edge and the standalone gateway are pinned to their hash
+                // tags, not $ORIG_TAG: :TAG can be re-aliased under a running
+                // release, or left on an old image by a failed build (#837); a
+                // hash tag cannot.
                 let pin = if var == "EDGE_IMAGE" {
                     format!(r#"export {var}="${{REGISTRY}}/{dir}:${{EDGE_HASH}}""#)
+                } else if var == "MODEL_IMAGE" {
+                    format!(r#"export {var}="${{REGISTRY}}/{dir}:${{HASH[{dir}]}}""#)
                 } else {
                     format!(r#"export {var}="${{REGISTRY}}/{dir}:${{ORIG_TAG}}""#)
                 };
@@ -3177,8 +3219,8 @@ fn a_tag_rebinding_combo_job_pins_every_base_to_the_multi_arch_tag() {
             missing.is_empty(),
             "{name} rebinds TAG, so these combination.docker-bake.hcl defaults resolve \
              to per-arch tags instead of the merged manifest and bake a stale/wrong-arch \
-             base into the combo (#559) — pin each back to $ORIG_TAG the way \
-             BENCHMARK_IMAGE/AGENT_IMAGE are: {missing:?}"
+             base into the combo (#559) — pin each back to $ORIG_TAG explicitly \
+             (BENCHMARK_IMAGE/AGENT_IMAGE go further, to their hash tags; #837): {missing:?}"
         );
     }
     // The shared combos job never rebinds TAG, so it is not in `combo_jobs` — but it
@@ -3203,6 +3245,80 @@ fn a_tag_rebinding_combo_job_pins_every_base_to_the_multi_arch_tag() {
         combo_jobs.len(),
         derived.len()
     );
+}
+
+/// A combo is built FROM the parents its own input hash was computed from, and a
+/// hash tag holds only images built from that hash's inputs (#837). Run
+/// 46286851303 broke both: about 30 deepswe bases failed to build, `merge`
+/// re-stitched their previous per-arch tags, and `combos-pertask` built their
+/// combos on those old bases under the new hash, which every later run then kept
+/// as fresh. So both combo jobs take `BENCHMARK_IMAGE`/`AGENT_IMAGE` from the
+/// parents' hash tags (a parent that did not build has none, and the combo fails),
+/// and both merges stitch only per-arch tags that record the expected hash.
+#[test]
+fn combos_build_from_their_parents_hash_tags() {
+    let wf = fs::read_to_string(repo_root().join(".github/workflows/release-images.yml"))
+        .expect("read .github/workflows/release-images.yml");
+    let job = |name: &str, next: &str| -> String {
+        wf.split(&format!("\n  {name}:\n"))
+            .nth(1)
+            .and_then(|s| s.split(&format!("\n  {next}:")).next())
+            .unwrap_or_else(|| panic!("no `{name}` job in release-images.yml"))
+            .to_string()
+    };
+    for (name, next) in [
+        ("combos", "combos-pertask"),
+        ("combos-pertask", "merge-pertask-combos"),
+    ] {
+        let body = job(name, next);
+        assert!(
+            body.contains(
+                r#"bench_img="${REGISTRY}/$1:${HASH[$1]}"; agent_img="${REGISTRY}/$2:${HASH[$2]}""#
+            ) && body.contains(r#"parents "benchmarks/"#)
+                && body.contains(r#" "agents/${A}" || { fails=$((fails+1)); continue; }"#)
+                && body.contains(r#"BENCHMARK_IMAGE="$bench_img" AGENT_IMAGE="$agent_img""#),
+            "the `{name}` job must build each combo FROM its parents' hash tags (via \
+             parents()), failing the combo when a parent is absent at its hash — never \
+             from their :TAG, which a failed parent build leaves on the previous image (#837)"
+        );
+        assert!(
+            !body.contains(r#"agent_img="${REGISTRY}/agents/${A}:"#)
+                && !body.contains(r#"bench_img="${REGISTRY}/benchmarks/${B}:${TAG}""#)
+                && !body.contains(r#"bench_img="${REGISTRY}/benchmarks/${eb}:${ORIG_TAG}""#),
+            "the `{name}` job still takes a parent from its :TAG (#837)"
+        );
+    }
+    let merge = job("merge", "compose");
+    assert!(
+        merge.contains(r#"EXPECT_HASH="$want" bash containers/scripts/fleet-tag.sh"#)
+            && merge.contains(
+                r#"echo "::error::no input-hash for ${ref#"${REGISTRY}"/} in hashes.tsv""#
+            ),
+        "`merge` must pass each image's expected hash to fleet-tag.sh, and fail an image \
+         with none, so a per-arch tag a failed build left from an earlier run cannot join \
+         the new hash tag (#837)"
+    );
+    // Both combo jobs take the standalone gateway from its hash tag too.
+    for (name, next) in [
+        ("combos", "combos-pertask"),
+        ("combos-pertask", "merge-pertask-combos"),
+    ] {
+        assert!(
+            job(name, next).contains(
+                r#"export MODEL_IMAGE="${REGISTRY}/models/bifrost:${HASH[models/bifrost]}""#
+            ),
+            "the `{name}` job must pin MODEL_IMAGE to models/bifrost's hash tag: a failed \
+             bifrost build leaves its :TAG on the old gateway (#837)"
+        );
+    }
+    let stitch = job("merge-pertask-combos", "release-gate");
+    assert!(
+        stitch.contains("hashes.tsv") && stitch.contains(r#"[ "$got" = "$want" ]"#),
+        "`merge-pertask-combos` must stitch only per-arch tags whose recorded hash is the \
+         combo's expected one from hashes.tsv (#837)"
+    );
+    // fleet-tag.sh's own behaviour (EXPECT_HASH, exit 3, never shrinking a hash
+    // tag) is exercised for real in tests/static/fleet_tag.rs.
 }
 
 /// Every label probe in `release-images.yml` MUST key off a LABEL line, never a

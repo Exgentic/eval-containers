@@ -1,9 +1,13 @@
 # Task ids this benchmark does not publish, one per line.
 #
-# Not a preference: a task is here because it cannot be built at all, so the
-# alternative is shipping results from whatever image happens to be left in the
+# Not a preference: a task is here because it cannot be built at all, or cannot
+# be completed under the platform's non-root agent rule (benchmarks/RULES.md 13).
+# The first would ship results from whatever image happens to be left in the
 # registry — an image predating the current edge and runner, whose runs would be
-# recorded differently from every other task's, silently.
+# recorded differently from every other task's, silently. The second makes every
+# run a guaranteed 0 that reads as a model failure. Excluding a task stops new
+# builds only: its old :latest image stays in the registry, and a launch by id
+# still pulls it.
 #
 # qemu-alpine-ssh, qemu-startup: upstream pins `FROM debian:bullseye-slim` and
 # that suite has left the live mirrors, so `apt-get update` fails with "Release
@@ -13,3 +17,13 @@
 # upstream fixes the base.
 qemu-alpine-ssh
 qemu-startup
+#
+# mailman, nginx-request-logging, git-multibranch: need a root agent (#827). The
+# agent is uid 1002 with no sudo, and these tasks' tests check root-owned system
+# state: mailman writes /etc/mailman3/mailman.cfg and delivers via postfix/SMTP on
+# port 25; nginx-request-logging writes /etc/nginx/... and /var/log/nginx/...;
+# git-multibranch serves `ssh git@localhost` on port 22, which needs a real `git`
+# account, a root sshd and /git at /. Drop an entry if the task stops needing root.
+mailman
+nginx-request-logging
+git-multibranch
