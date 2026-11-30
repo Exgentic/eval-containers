@@ -15,7 +15,7 @@
 # `depends_on: {gateway: {condition: service_healthy}}` (plus any sidecar it
 # adds) so the runner still waits for a healthy gateway.
 services:
-  runner:
+  runner-base:
     image: ${EVAL_REGISTRY:-ghcr.io/exgentic}/evals/${EVAL_BENCHMARK:-aime}--${EVAL_AGENT:-claude-code}:latest
     environment:
       # Pass the runtime axes through as both EVAL_* (canonical — what
@@ -80,11 +80,20 @@ services:
         bind: { create_host_path: true }
     networks:
       - internal
-    tmpfs:
-      - /tmp:size=1G
-      - /logs:size=100M
     deploy:
       resources:
         limits:
           cpus: "2"
           memory: 2G
+  # `runner` is what benchmarks extend: runner-base plus its in-memory tmpfs
+  # mounts, a 1G /tmp (the chart's default `tmpVolume: memory`) and /logs. A
+  # benchmark whose chart preset sets `tmpVolume: disk` extends `runner-base`
+  # and declares only /logs, so its /tmp stays on the container's disk (#821).
+  # Split this way, not with `tmpfs: !override`: the pre-commit YAML checks load
+  # compose files with a safe loader, which rejects Compose's custom tags.
+  runner:
+    extends:
+      service: runner-base
+    tmpfs:
+      - /tmp:size=1G
+      - /logs:size=100M

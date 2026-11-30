@@ -34,7 +34,7 @@ subset on native amd64.
 | Check | Status | Evidence |
 |-------|:------:|----------|
 | egress-blocked | ✓ | grading verified offline (`--network none`); `LABEL eval.benchmark.internet="false"`; upstream agrees — every task.toml sets `[agent].network_mode = "no-network"` and `[verifier].network_mode = "no-network"` |
-| agent-nonroot | ✓ | agent runs via the shared runner as `gosu agent` (uid 1002); `entrypoint.sh` chowns `/app` to the agent so it can work, leaving `/tests` root-only |
+| agent-nonroot | ✓ | agent runs via the shared runner as `gosu agent` (uid 1002); `entrypoint.sh` chowns `/app` to the agent so it can work, leaving `/tests` root-only. On the Rust tasks the base's root-only toolchain (`/root/.rustup`, `/root/.cargo`) is moved to root-owned, agent-read-only `/usr/local/{rustup,cargo}` so the agent can build; its own `CARGO_HOME` and target dir are never read by the grader (#828) |
 | secrets-isolated | ✓ | no credentials in `Dockerfile`/`build.sh`; rendered chart puts `OPENAI_API_KEY` only on the gateway container (from the `eval-secrets` Secret) and gives the runner the dummy `sk-proxy` (rule 8) |
 | resource-limited | ✓ | `compose.yaml` `deploy.resources.limits` = 2 CPU / 8G and `_chart/presets/deepswe.yaml` `resources.limits` = `'2'` / `8Gi` — matching modulo k8s unit syntax (rule 24e); both taken from each task.toml's `[environment]` `cpus`/`memory_mb` |
 
