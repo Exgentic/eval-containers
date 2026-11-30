@@ -51,8 +51,8 @@ TASK_BASE="$(curl -fsSL --retry 3 --retry-delay 2 "${RAW}/task.toml" \
 
 # Upstream pins only a tag, which can be re-pushed. bases.tsv (ref<TAB>digest)
 # pins the image each tag named when we adopted it, and is a build input
-# (delivery rule 11), so the image is built FROM that exact digest. Refresh a
-# row with `crane digest <ref>` to adopt a re-pushed base on purpose.
+# (delivery rule 11), so the image is built FROM that exact digest. README.md
+# has the command that regenerates it, to adopt a re-pushed base on purpose.
 DIGEST="$(awk -F'\t' -v r="${TASK_BASE}" '$1 == r { print $2 }' "${HERE}/bases.tsv")"
 [ -n "${DIGEST}" ] || { echo "ERROR: ${TASK_BASE} has no digest in bases.tsv" >&2; exit 1; }
 
@@ -60,12 +60,12 @@ DIGEST="$(awk -F'\t' -v r="${TASK_BASE}" '$1 == r { print $2 }' "${HERE}/bases.t
 # adopts it. A registry that does not answer proves nothing either way (ECR
 # Public answers 429 once a shared runner IP spends its anonymous cap, #840),
 # so that only warns and the build goes on from the pin.
-if out="$(docker buildx imagetools inspect "${TASK_BASE}" 2>&1)"; then
-  now="$(awk '$1 == "Digest:" { print $2; exit }' <<< "${out}")"
+if now="$(docker buildx imagetools inspect "${TASK_BASE}" --format '{{json .Manifest.Digest}}' 2>/dev/null)"; then
+  now="${now//\"/}"
   [ "${now}" = "${DIGEST}" ] || {
     echo "ERROR: upstream base changed: ${TASK_BASE} is ${now:-unknown}, bases.tsv pins ${DIGEST}" >&2; exit 1; }
 else
-  # Not echoing the registry's error: the release's retry() reads this output,
+  # The registry's error is dropped: the release's retry() reads this output,
   # and ECR's 429 text there would stop it retrying a later, unrelated failure.
   echo "WARNING: ${TASK_BASE} did not answer upstream; building from the pinned ${DIGEST}" >&2
 fi
@@ -73,14 +73,21 @@ fi
 # EVAL_BASE_MIRROR (the release sets it to its own registry): pull the base
 # from a copy there, made once on first use, instead of from ECR Public, whose
 # anonymous data cap is per IP and shared by every GitHub runner on it (#840).
-# `imagetools create` stores the upstream manifest byte-identical under its own
-# digest (the mirror's tag points at a wrapping index), and FROM <mirror>@digest
-# pulls that manifest by digest — so the build gets the upstream image or fails.
+# `imagetools create` stores the upstream manifest byte-identical under the
+# upstream digest (the mirror's tag points at a wrapping index), and FROM
+# <mirror>@digest pulls that manifest by digest — the upstream image or a failure.
+# The copy is made only when the mirror says it has never heard of the digest: a
+# mirror read that fails would otherwise send a build that could use the copy to
+# ECR, the very pull that 429s (#840). fleet-status.sh `exists` keeps the two apart.
 BASE="${TASK_BASE%:*}@${DIGEST}"
 if [ -n "${EVAL_BASE_MIRROR:-}" ]; then
   repo="${TASK_BASE%:*}"; mirror="${EVAL_BASE_MIRROR}/${repo#*/}"
-  docker buildx imagetools inspect "${mirror}@${DIGEST}" >/dev/null 2>&1 \
-    || docker buildx imagetools create --tag "${mirror}:${TASK_BASE##*:}" "${BASE}"
+  rc=0; bash "${HERE}/../../scripts/fleet-status.sh" exists "${mirror}@${DIGEST}" >/dev/null || rc=$?
+  case "${rc}" in
+    0) ;;
+    1) docker buildx imagetools create --tag "${mirror}:${TASK_BASE##*:}" "${BASE}" ;;
+    *) echo "ERROR: cannot read ${mirror}@${DIGEST}; not copying a base the mirror may already hold" >&2; exit 1 ;;
+  esac
   BASE="${mirror}@${DIGEST}"
 fi
 

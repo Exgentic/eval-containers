@@ -892,11 +892,12 @@ jobs:
               "$@" 2>&1 | tee "$out"; st=${PIPESTATUS[0]}
               [ "$st" -eq 0 ] && { rm -f "$out"; return 0; }
               # An input the registry does not have will not appear on the next attempt,
-              # nor will a base upstream re-pushed (build.sh: "upstream base changed")
-              # or ECR Public's anonymous data cap, spent for this runner's IP until the
-              # month turns (#840): fail now rather than spend three back-offs (~4 min).
-              if grep -qE 'failed to resolve source metadata|MANIFEST_UNKNOWN|: not found|upstream base changed|Data limit exceeded' "$out"; then
-                echo "::error::not retrying: $(grep -oE 'failed to resolve source metadata for [^ ]+|upstream base changed: [^ ]+|Data limit exceeded' "$out" | head -1)"
+              # nor will a base upstream re-pushed or one bases.tsv does not pin (deepswe
+              # build.sh), or ECR Public's anonymous data cap, spent for this runner's IP
+              # until the month turns (#840): fail now rather than spend three back-offs
+              # (~4 min).
+              if grep -qE 'failed to resolve source metadata|MANIFEST_UNKNOWN|: not found|upstream base changed|has no digest in bases.tsv|Data limit exceeded' "$out"; then
+                echo "::error::not retrying: $(grep -oE 'failed to resolve source metadata for [^ ]+|upstream base changed: [^ ]+|[^ ]+ has no digest in bases.tsv|Data limit exceeded' "$out" | head -1)"
                 rm -f "$out"; return 1
               fi
               n=$((n+1)); [ "$n" -ge "$max" ] && { echo "::error::failed after $max attempts"; rm -f "$out"; return 1; }

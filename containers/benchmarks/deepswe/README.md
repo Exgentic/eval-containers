@@ -57,7 +57,18 @@ See `AUDIT.md` for the three deliberate deviations from upstream's topology.
   `bases.tsv` (failing if upstream has re-pushed the tag), then overlays. In a release it
   builds from a copy in `ghcr.io/exgentic/mirror/`, made once per base: ECR Public caps
   anonymous pulls per IP, and GitHub runners share theirs (#840).
-- `bases.tsv` — `ref<TAB>digest` for each task's base. Refresh a row with `crane digest <ref>`.
+- `bases.tsv` — `ref<TAB>digest` for each task's base, as of the pinned `REF`. Regenerate
+  it after bumping `REF`, or to adopt a base upstream re-pushed (from this directory):
+
+  ```sh
+  REF=$(sed -n 's/^REF=//p' build.sh)
+  gh api "repos/datacurve-ai/deep-swe/contents/tasks?ref=$REF" --jq '.[] | select(.type=="dir").name' |
+  while read -r t; do
+    ref=$(curl -fsSL "https://raw.githubusercontent.com/datacurve-ai/deep-swe/$REF/tasks/$t/task.toml" |
+      sed -n 's/^[[:space:]]*docker_image[[:space:]]*=[[:space:]]*"\(.*\)"[[:space:]]*$/\1/p')
+    printf '%s\t%s\n' "$ref" "$(docker buildx imagetools inspect "$ref" --format '{{json .Manifest.Digest}}' | tr -d '"')"
+  done | LC_ALL=C sort > bases.tsv
+  ```
 - `Dockerfile` — the overlay (`FROM ${TASK_BASE}`): instruction, root-only tests, grader.
 - `grade.sh` / `entrypoint.sh` — the verifier sequence and task setup.
 - `solution.sh` — the oracle: fetches this task's reference solution fresh at the pinned ref.
