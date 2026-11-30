@@ -6,7 +6,7 @@ Terminal-Bench 2.1 (Harbor) — terminal tasks, built from upstream source.
 
 | Field | Value |
 |-------|-------|
-| Tasks | 89 (`tasks/<task>` upstream) |
+| Tasks | 89 (`tasks/<task>` upstream); 84 published — `excluded.txt` drops 5 that cannot build or need a root agent |
 | Environment | per-task |
 | Internet required | false (agent) · true (build) |
 | Released | no |
