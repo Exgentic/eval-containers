@@ -44,26 +44,18 @@
       "benchmark": "deepswe",
       "task_id": "csstree-shorthand-expansion-compression",
       "agent": "opencode",
-      "agent_version": "1.4.3",
-      "model": "gpt-5.5",
+      "agent_version": "2.4.1",
+      "model": "rits/meta-models/Muse-Spark-Open-816B-A42B-NVFP4",
       "gateway": "bifrost",
       "benchmark_data_revision": "435ee89ec2f2e2289f33b0da4f992f0b7b7266b9",
-      "captured_at": "2026-09-10T11:05:02Z",
+      "captured_at": "2026-11-30T11:12:35Z",
       "release_tag": null,
-      "capture_method": "out-of-band (RULES.md rule 9)",
+      "capture_method": "production run (RULES.md rule 5a)",
       "platform": "linux/amd64",
       "reward": 1,
       "passed": true,
       "notes": [
-        "Captured on the OpenShift cluster c111-e-us-east (native amd64). DeepSWE's",
-        "upstream per-task bases are amd64-only single manifests, so this fixture",
-        "cannot be re-recorded or replayed on arm64 at all (see eval.platforms).",
-        "release_tag is null because the capture was out-of-band between release",
-        "cycles, which is exactly what rule 9 permits; the next live fleet sweep",
-        "supersedes it.",
-        "Recorded with OPENCODE_DISABLE_AUTOCOMPACT=1: opencode's auto-compaction",
-        "silently summarizes context mid-run, which would make the recorded turn",
-        "sequence a summary rather than the real trajectory."
+        "Re-recorded for opencode 2 (#816): the earlier fixture replayed opencode 1.4.3's tool names (bash, apply_patch), which opencode 2 renamed. Dashboard run 20261130-111232-ebde, the edge's calls record recompressed into a complete zstd frame at capture (RULES.md rule 5a). No credential or internal host is present; the tree is scanned for both."
       ]
     },
     "bfcl-0-native": {
@@ -126,18 +118,18 @@
       "benchmark": "aime",
       "task_id": "12",
       "agent": "opencode",
-      "agent_version": null,
-      "model": "FW-GLM-5.2",
+      "agent_version": "2.4.1",
+      "model": "rits/meta-models/Muse-Spark-Open-816B-A42B-NVFP4",
       "gateway": "bifrost",
       "benchmark_data_revision": null,
-      "captured_at": "2026-09-09T11:53:53Z",
+      "captured_at": "2026-11-30T11:12:00Z",
       "release_tag": null,
       "capture_method": "production run (RULES.md rule 5a)",
       "platform": "linux/amd64",
       "reward": 1,
       "passed": true,
       "notes": [
-        "Recorded in production, not by a sweep: this is the edge's calls record for a real run of this (benchmark, task, agent), recompressed into a complete zstd frame at capture (RULES.md rule 5a). No credential or internal host is present \u2014 the tree is scanned for both."
+        "Re-recorded for opencode 2 (#816): the earlier fixture replayed opencode 1.4.3's tool names (bash, apply_patch), which opencode 2 renamed. Dashboard run 20261130-111157-1e74, the edge's calls record recompressed into a complete zstd frame at capture (RULES.md rule 5a). No credential or internal host is present; the tree is scanned for both."
       ]
     },
     "bfcl-3-claude-code": {
@@ -194,6 +186,24 @@
         "The edge's calls record for a real run of this (benchmark, task, agent) on the exgentic-ns cluster, with no gateway: the edge called the provider directly. Recompressed into a complete zstd frame at capture (RULES.md rule 5a).",
         "Redacted at capture (rule 4a): the provider proxy's Set-Cookie and X-Litellm-* response headers. No credential or internal host is present \u2014 the tree is scanned for both.",
         "The agent opened one of the issue's screenshots, so the record carries an image block."
+      ]
+    },
+    "longbench-2249-opencode": {
+      "benchmark": "longbench",
+      "task_id": "2249",
+      "agent": "opencode",
+      "agent_version": "2.4.1",
+      "model": "rits/meta-models/Muse-Spark-Open-816B-A42B-NVFP4",
+      "gateway": "bifrost",
+      "benchmark_data_revision": null,
+      "captured_at": "2026-11-30T11:12:30Z",
+      "release_tag": null,
+      "capture_method": "production run (RULES.md rule 5a)",
+      "platform": "linux/amd64",
+      "reward": 0.2609,
+      "passed": false,
+      "notes": [
+        "Re-recorded for opencode 2 (#816): the earlier fixture replayed opencode 1.4.3's tool names (bash, apply_patch), which opencode 2 renamed. Dashboard run 20261130-111227-1c7a, the edge's calls record recompressed into a complete zstd frame at capture (RULES.md rule 5a). No credential or internal host is present; the tree is scanned for both."
       ]
     }
   }
