@@ -26,10 +26,14 @@ RUN cat > /opt/agent/install.sh <<'I' && chmod +x /opt/agent/install.sh && echo 
 #!/bin/bash
 set -euo pipefail
 # opencode is a native binary. node, npm and npx are linked only where the base
-# has none, so the model's shell keeps them without a benchmark's own being
-# replaced (agents rule 15).
+# has none on run-agent's PATH, so the model's shell keeps them without a
+# benchmark's own being replaced or shadowed (agents rule 15); an existing link,
+# dangling or not, is left alone.
 ln -sf /opt/agent/node/bin/opencode /usr/local/bin/opencode
-for b in node npm npx; do [ -e /usr/local/bin/$b ] || ln -s /opt/agent/node/bin/$b /usr/local/bin/$b; done
+for b in node npm npx; do
+  PATH=/usr/local/bin:/usr/local/sbin:/usr/sbin:/usr/bin:/sbin:/bin command -v "$b" >/dev/null 2>&1 \
+    || [ -L "/usr/local/bin/$b" ] || ln -s "/opt/agent/node/bin/$b" "/usr/local/bin/$b"
+done
 # opencode's search tools use a system `rg`; with none they download ripgrep at
 # first use, which a run with no internet cannot do. Best-effort: install.sh must
 # work on any base (rule 11), offline or without apt-get.
