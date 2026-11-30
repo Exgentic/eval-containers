@@ -76,10 +76,12 @@ RUN set -eu; \
 # global Python dirs (mirroring the /app fix) so a correct global install lands
 # where the grader looks. Tests stay root-only 700 (below), so grading is unaffected.
 # Guarded + non-fatal: tasks whose base lacks these paths are untouched.
-# /usr/local/bin is not in this list: the eval stitch's `COPY --link` layers
-# recreate the dir root 0755, so the dir never was writable at run time, and the
-# recursive chmod only made the files already there (pip, python3, ...) writable
-# by the agent's gid 0 while the root grader runs them.
+# /usr/local/bin is not in this list: in a real `--link` build (the fleet's
+# buildx container driver; the plain local docker store may keep the chmod) the
+# eval stitch's `COPY --link` layers record the dir root 0755, so a pulled image
+# never had it writable at run time, and the recursive chmod only made the files
+# already there (pip, python3, ...) writable by the agent's gid 0 while the root
+# grader runs them.
 RUN for d in /usr/local/lib/python3.*/site-packages \
              /usr/lib/python3.*/site-packages /usr/lib/python3/dist-packages; do \
       [ -d "$d" ] && chmod -R g+w "$d" || true; \
@@ -93,18 +95,19 @@ RUN for d in /usr/local/lib/python3.*/site-packages \
 # runs (uv's interpreter discovery runs every python3 on PATH). So only that one
 # name is pre-created, owned by the agent: it copies its build onto it with cp
 # (`install`, mv and ln -sf replace the file, which needs the dir). Until then it
-# exits 127 and says so.
+# exits 127 and says so. Its marker line lets the oracle (solution.sh) remove it,
+# since upstream's gold checks `command -v` or uses ln -s.
 # mcmc-sampling-stan has root's R load rstan: its site library is root 0755
 # and empty, so it is opened to the agent's gid 0, with the sticky bit so the
 # agent cannot remove or replace a package root put there.
-RUN case "${EVAL_TASK_ID}" in \
+RUN set -eu; case "${EVAL_TASK_ID}" in \
       build-pmars) b=pmars ;; build-pov-ray) b=povray ;; \
       sqlite-with-gcov) b=sqlite3 ;; adaptive-rejection-sampler) b=Rscript ;; \
       mcmc-sampling-stan) chgrp 0 /usr/local/lib/R/site-library \
         && chmod g+w,+t /usr/local/lib/R/site-library; exit ;; \
       *) exit 0 ;; \
     esac; \
-    printf '#!/bin/sh\necho "%s: not installed yet; cp your build onto %s (install, mv and ln cannot replace it)" >&2\nexit 127\n' \
+    printf '#!/bin/sh\n# eval-placeholder (#827)\necho "%s: not installed yet; cp your build onto %s (install, mv and ln cannot replace it)" >&2\nexit 127\n' \
       "$b" "/usr/local/bin/$b" > "/usr/local/bin/$b"; \
     chown 1002:0 "/usr/local/bin/$b"; chmod 0755 "/usr/local/bin/$b"
 
