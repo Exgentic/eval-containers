@@ -17,6 +17,13 @@ url="https://raw.githubusercontent.com/harbor-framework/terminal-bench-2-1/${ref
 # Dockerfile) — the same directory the grader cds to. Hardcoding /app here would
 # abort the gold on a task rooted elsewhere (prove-plus-comm: /workspace).
 cd "$(cat /.eval-workdir)"
+# The agent-owned placeholder the Dockerfile pre-creates for this task (#827)
+# would fool upstream's gold: adaptive-rejection-sampler's `command -v Rscript`
+# skips installing R, sqlite-with-gcov's `ln -s` hits "File exists". The gold
+# runs as root and installs the real thing, so drop it while it is still ours.
+for f in /usr/local/bin/pmars /usr/local/bin/povray /usr/local/bin/sqlite3 /usr/local/bin/Rscript; do
+  if grep -qs '^# eval-placeholder' "$f"; then rm -f "$f"; fi
+done
 if command -v curl >/dev/null 2>&1; then curl -fsSL "$url"
 elif command -v wget >/dev/null 2>&1; then wget -qO- "$url"
 else python3 -c 'import sys,urllib.request; sys.stdout.write(urllib.request.urlopen(sys.argv[1]).read().decode())' "$url"
