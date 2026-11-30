@@ -20,6 +20,12 @@ task's `instruction.md`, copied to `/task/instruction.md` and passed to the agen
 via the `TASK` env var. The agent works in `/app` (the env's workdir) and must
 modify files in place.
 
+The agent runs as uid 1002 with no sudo, where upstream's agent is root. Beyond
+`/app` it can write the global Python dirs, and, for the few tasks whose grader
+runs what the agent installed (#827), exactly that: an agent-owned placeholder
+`/usr/local/bin/pmars`, `povray`, `sqlite3` or `Rscript` to copy its build over,
+or (mcmc-sampling-stan) R's site library. `/usr/local/bin` itself stays root's.
+
 ## How it's graded
 
 `/grade.sh` runs the task's upstream `tests/test.sh` (which installs pytest and
