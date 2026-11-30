@@ -46,11 +46,26 @@ night publishes nothing. Per-task images ride the same channel, pruned the
 same way. Every image is published under its hash tag first and `latest` is
 repointed after ([rules 18–20](../../.agents/delivery/RULES.md)), so a run
 that dies midway leaves `latest` a complete snapshot of an earlier tip, never
-a mix, and the next night lands the same names. Versioned `vX.Y.Z` releases
+a mix (a build that fails on one architecture is covered below), and the next
+night lands the same names. Versioned `vX.Y.Z` releases
 remain separate, deliberate, tag-triggered events — they process the full
 fleet so every image gains the new tag (built or carried forward), pass the
 CVE gate, and are what consumers should pin. Need something before tonight?
 [Publish on demand](../guides/publish-on-demand.md).
+
+**When one architecture fails to build.** An image's hash tag holds only
+builds that record the image's expected hash; a leftover build from an earlier
+run is never joined in, and a published hash tag is never shrunk. So when one
+architecture fails, the hash tag, and `latest` with it, holds only the
+architecture that built until a later run builds the other; `latest` stays
+where it was only when no architecture built
+([delivery rules 14b and 19–20](../../.agents/delivery/RULES.md)). It is not
+held on the previous image instead: runs pull combos and model gateways by
+`latest`, and a held `latest` would keep them on the old image with no error,
+while a missing architecture fails visibly ("no matching manifest"). Combos are
+built from their parents' hash tags, never from `latest`, so a parent that
+failed to build fails its combos rather than shipping them on the old parent
+(#837).
 
 ## Refreshing upstream bases
 
