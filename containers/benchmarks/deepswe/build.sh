@@ -76,18 +76,20 @@ fi
 # `imagetools create` stores the upstream manifest byte-identical under the
 # upstream digest (the mirror's tag points at a wrapping index), and FROM
 # <mirror>@digest pulls that manifest by digest — the upstream image or a failure.
-# The copy is made only when the mirror says it has never heard of the digest: a
-# mirror read that fails would otherwise send a build that could use the copy to
-# ECR, the very pull that 429s (#840). fleet-status.sh `exists` keeps the two apart.
+# The copy is made only when the mirror answers that it lacks the digest — a
+# missing digest reads `not found`, a package not yet created `403`/`denied` at
+# the token step. Any other failed read (EOF, timeout, 5xx) fails the build for
+# retry() to rerun: copying then would send a build that could use the copy to
+# ECR, the very pull that 429s (#840). The read's error is not echoed, for the
+# same retry() reason as above.
 BASE="${TASK_BASE%:*}@${DIGEST}"
 if [ -n "${EVAL_BASE_MIRROR:-}" ]; then
   repo="${TASK_BASE%:*}"; mirror="${EVAL_BASE_MIRROR}/${repo#*/}"
-  rc=0; bash "${HERE}/../../scripts/fleet-status.sh" exists "${mirror}@${DIGEST}" >/dev/null || rc=$?
-  case "${rc}" in
-    0) ;;
-    1) docker buildx imagetools create --tag "${mirror}:${TASK_BASE##*:}" "${BASE}" ;;
-    *) echo "ERROR: cannot read ${mirror}@${DIGEST}; not copying a base the mirror may already hold" >&2; exit 1 ;;
-  esac
+  if ! err="$(docker buildx imagetools inspect "${mirror}@${DIGEST}" 2>&1 >/dev/null)"; then
+    grep -qiE 'not found|MANIFEST_UNKNOWN|NAME_UNKNOWN|403 Forbidden|denied' <<< "${err}" || {
+      echo "ERROR: cannot read ${mirror}@${DIGEST}; not copying a base the mirror may already hold" >&2; exit 1; }
+    docker buildx imagetools create --tag "${mirror}:${TASK_BASE##*:}" "${BASE}"
+  fi
   BASE="${mirror}@${DIGEST}"
 fi
 
