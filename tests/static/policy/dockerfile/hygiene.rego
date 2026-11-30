@@ -6,6 +6,7 @@
 #     - legacy_env_var      $TASK_ID / $BENCHMARK must be $EVAL_*
 #     - todo_or_fixme       a # comment with a standalone TODO/FIXME/XXX (FUTURE: exempt)
 #     - silent_pip_fallback pip install with 2>/dev/null or || true
+#     - copy_link_into_tmp  COPY --link whose destination is under /tmp
 #   warn  (yellow):
 #     - python_full_base    FROM python:X without -slim/-alpine/-dev
 #     - stale_data_revision eval.benchmark.data_revision is ''/latest/main/master/HEAD
@@ -69,6 +70,20 @@ deny contains msg if {
 	not contains(tok, "FUTURE:")
 	regex.match(todo_re, tok)
 	msg := "Dockerfile comment contains TODO/FIXME/XXX — use FUTURE: for explicit future work (dockerfile_inspection todo_or_fixme)"
+}
+
+# ── copy_link_into_tmp (red) ────────────────────────────────────────
+# A `COPY --link` layer is built on scratch, so it creates the destination's
+# parent dirs as root 0755. Merged over the base, that /tmp replaces its 1777:
+# apt's `_apt` user can no longer write there and every apt-get fails (#851).
+
+deny contains msg if {
+	some instr in input
+	instr.Cmd == "copy"
+	"--link" in instr.Flags
+	dest := instr.Value[count(instr.Value) - 1]
+	startswith(dest, "/tmp")
+	msg := sprintf("COPY --link into %s resets /tmp to root 0755, so apt-get fails (#851) — copy it elsewhere (copy_link_into_tmp)", [dest])
 }
 
 # ── silent_pip_fallback (red) ───────────────────────────────────────
