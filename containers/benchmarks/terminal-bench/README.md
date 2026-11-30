@@ -6,7 +6,7 @@ Terminal-Bench 2.1 (Harbor) — terminal tasks, built from upstream source.
 
 | Field | Value |
 |-------|-------|
-| Tasks | 89 (`tasks/<task>` upstream) |
+| Tasks | 89 (`tasks/<task>` upstream); 84 published — `excluded.txt` drops 5 that cannot build or need a root agent |
 | Environment | per-task |
 | Internet required | false (agent) · true (build) |
 | Released | no |
@@ -19,6 +19,12 @@ Each task is a terminal environment plus an instruction. The instruction is the
 task's `instruction.md`, copied to `/task/instruction.md` and passed to the agent
 via the `TASK` env var. The agent works in `/app` (the env's workdir) and must
 modify files in place.
+
+The agent runs as uid 1002 with no sudo, where upstream's agent is root. Beyond
+`/app` it can write the global Python dirs, and, for the few tasks whose grader
+runs what the agent installed (#827), exactly that: an agent-owned placeholder
+`/usr/local/bin/pmars`, `povray`, `sqlite3` or `Rscript` to copy its build over,
+or (mcmc-sampling-stan) R's site library. `/usr/local/bin` itself stays root's.
 
 ## How it's graded
 
