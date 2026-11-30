@@ -16,7 +16,7 @@ drawn from active open-source repositories.
 | Upstream | [github.com/datacurve-ai/deep-swe](https://github.com/datacurve-ai/deep-swe) |
 | Dataset | `datacurve/deep-swe-1-1` |
 | Dataset revision | `0b9fabbb63b9104d678fe965e1632f2dd9eaa2ea` |
-| Upstream base | `public.ecr.aws/d3j8x8q7/swe-bench-202605:<ext_id>-v1.1` (per task) |
+| Upstream base | `public.ecr.aws/d3j8x8q7/swe-bench-202605:<ext_id>-v1.1` (per task), built by the digest pinned in `bases.tsv` |
 | Canonical agent | `claude-code` |
 
 > **v1.1 is not tagged upstream** (only `v1.0.0` is). The revision is pinned by
@@ -53,7 +53,11 @@ See `AUDIT.md` for the three deliberate deviations from upstream's topology.
 
 ## Files
 
-- `build.sh` — resolves the task's pinned base from its own `task.toml`, then overlays.
+- `build.sh` — resolves the task's base from its own `task.toml`, pins it to the digest in
+  `bases.tsv` (failing if upstream has re-pushed the tag), then overlays. In a release it
+  builds from a copy in `ghcr.io/exgentic/mirror/`, made once per base: ECR Public caps
+  anonymous pulls per IP, and GitHub runners share theirs (#840).
+- `bases.tsv` — `ref<TAB>digest` for each task's base. Refresh a row with `crane digest <ref>`.
 - `Dockerfile` — the overlay (`FROM ${TASK_BASE}`): instruction, root-only tests, grader.
 - `grade.sh` / `entrypoint.sh` — the verifier sequence and task setup.
 - `solution.sh` — the oracle: fetches this task's reference solution fresh at the pinned ref.
