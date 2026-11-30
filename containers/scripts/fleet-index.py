@@ -179,8 +179,9 @@ def task_ids(family: str) -> list[str]:
     """
     d = os.path.join(CONTAINERS, "benchmarks", family)
     # excluded.txt: ids this benchmark does not publish, because the task cannot
-    # be built at all. Dropped from both lists so the sweep does not go looking
-    # for images nothing builds (release-images.yml drops them too).
+    # be built at all or cannot be completed by a non-root agent. Dropped from
+    # both lists so the sweep does not go looking for images nothing builds
+    # (release-images.yml drops them too).
     skip = _lines(os.path.join(d, "excluded.txt"))
     published = os.path.join(d, "publish.txt")
     listed = os.path.join(d, "tasks.txt")
