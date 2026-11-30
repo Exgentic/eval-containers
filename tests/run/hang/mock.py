@@ -262,9 +262,12 @@ class Handler(BaseHTTPRequestHandler):
         result = tool_result(req, wire)
         call = None
         if MODE == "budget":
-            # `agent`: the call offers the shell tool, so it is the agent's own
-            # turn, not a title or summary side call with its own retries.
-            log("budget", agent=tool is not None)
+            # `agent`: the call offers the shell tool and asks for no summary, so
+            # it is the agent's own turn, not a title or summary side call.
+            asks_summary = "summarize the conversation" in json.dumps(
+                req.get("messages") or []
+            )
+            log("budget", agent=tool is not None and not asks_summary)
             error = {
                 "message": BUDGET,
                 "type": "budget_exceeded",
