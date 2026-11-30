@@ -1563,7 +1563,7 @@ jobs:
           # exactly what the serial loop produced (and still cannot be lost to a
           # subshell, which is what the process substitution here used to guard).
           stitch_one() {
-            local B=$1 A=$2 TASK=$3 tid ref srcs a suffix got missing want
+            local B=$1 A=$2 TASK=$3 tid ref srcs a suffix got exp missing want rc
             tid=$(printf '%s' "$TASK" | tr '[:upper:]' '[:lower:]')
             for suffix in "" $([ "$STANDALONE" != "true" ] || echo -standalone); do
               ref="${REGISTRY}/evals/${B}-${tid}--${A}${suffix}"
@@ -1593,17 +1593,25 @@ jobs:
               # goes to the job log on stderr, not into the status stream stdout
               # carries — parallelising this must not cost the record of what each
               # merge actually did, which is the only way to tell a real write from
-              # a manifest that was already correct.
-              if bash containers/scripts/fleet-tag.sh "$ref" "$TAG" "${srcs[@]}" >&2; then
+              # a manifest that was already correct. EXPECT_HASH again: fleet-tag
+              # pins each source to its digest and re-checks the hash there, since
+              # a concurrent run can overwrite a :TAG-<arch> after the check above.
+              # Exit 3 (nothing records the hash any more) is a skip, as in merge.
+              rc=0; EXPECT_HASH="$want" bash containers/scripts/fleet-tag.sh "$ref" "$TAG" "${srcs[@]}" >&2 || rc=$?
+              if [ "$rc" -eq 3 ]; then echo "skipped ${ref}:${TAG}"; continue; fi
+              if [ "$rc" -eq 0 ]; then
                 # Rule 17 (a zero exit is not evidence): read :TAG back and
-                # require every arch just joined. The expected set is what
-                # combos-pertask pushed, not both arches: it skips an arch its
-                # base lacks (deepswe and hwe-bench are amd64-only by label,
-                # upstream-pinned swe-bench tasks by their base) and leaves the
-                # merge to keep such a combo single-arch rather than fail.
-                got=$(docker buildx imagetools inspect "${ref}:${TAG}" --raw 2>/dev/null \
-                  | jq -r '.manifests[]?|select(.platform.os!="unknown")|.platform.architecture')
-                missing=$(comm -23 <(printf '%s\n' "${srcs[@]##*-}" | LC_ALL=C sort) <(LC_ALL=C sort -u <<< "$got") | paste -sd, -)
+                # require every arch the hash tag holds. That is the expected
+                # set, not the arches found above: fleet-tag.sh can still drop
+                # one (overwritten after the check, with a warning), and a
+                # combo can be single-arch by design (combos-pertask skips an
+                # arch its base lacks: deepswe and hwe-bench are amd64-only by
+                # label, upstream-pinned swe-bench tasks by their base).
+                arches() { docker buildx imagetools inspect "$1" --raw 2>/dev/null \
+                  | jq -r '.manifests[]?|select(.platform.os!="unknown")|.platform.architecture' | LC_ALL=C sort -u; }
+                exp=$(arches "${ref}:${want}"); got=$(arches "${ref}:${TAG}")
+                if [ -z "$exp" ]; then echo "failed ${ref}:${want} unreadable after merge"; continue; fi
+                missing=$(comm -23 <(printf '%s\n' "$exp") <(printf '%s\n' "$got") | paste -sd, -)
                 if [ -z "$missing" ]; then echo "merged ${ref}:${TAG}"
                 else echo "failed ${ref}:${TAG} lacks [${missing}] after merge"; fi
               else echo "failed merge failed: ${ref}:${TAG}"; fi

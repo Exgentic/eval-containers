@@ -3228,11 +3228,15 @@ fn combos_build_from_their_parents_hash_tags() {
             .unwrap_or_else(|| panic!("no `{name}` job in release-images.yml"))
             .to_string()
     };
-    for (name, next) in [("combos", "combos-pertask"), ("combos-pertask", "merge-pertask-combos")] {
+    for (name, next) in [
+        ("combos", "combos-pertask"),
+        ("combos-pertask", "merge-pertask-combos"),
+    ] {
         let body = job(name, next);
         assert!(
-            body.contains(r#"bench_img="${REGISTRY}/$1:${HASH[$1]}"; agent_img="${REGISTRY}/$2:${HASH[$2]}""#)
-                && body.contains(r#"parents "benchmarks/"#)
+            body.contains(
+                r#"bench_img="${REGISTRY}/$1:${HASH[$1]}"; agent_img="${REGISTRY}/$2:${HASH[$2]}""#
+            ) && body.contains(r#"parents "benchmarks/"#)
                 && body.contains(r#" "agents/${A}" || { fails=$((fails+1)); continue; }"#)
                 && body.contains(r#"BENCHMARK_IMAGE="$bench_img" AGENT_IMAGE="$agent_img""#),
             "the `{name}` job must build each combo FROM its parents' hash tags (via \
@@ -3249,15 +3253,22 @@ fn combos_build_from_their_parents_hash_tags() {
     let merge = job("merge", "compose");
     assert!(
         merge.contains(r#"EXPECT_HASH="$want" bash containers/scripts/fleet-tag.sh"#)
-            && merge.contains(r#"echo "::error::no input-hash for ${ref#"${REGISTRY}"/} in hashes.tsv""#),
+            && merge.contains(
+                r#"echo "::error::no input-hash for ${ref#"${REGISTRY}"/} in hashes.tsv""#
+            ),
         "`merge` must pass each image's expected hash to fleet-tag.sh, and fail an image \
          with none, so a per-arch tag a failed build left from an earlier run cannot join \
          the new hash tag (#837)"
     );
     // Both combo jobs take the standalone gateway from its hash tag too.
-    for (name, next) in [("combos", "combos-pertask"), ("combos-pertask", "merge-pertask-combos")] {
+    for (name, next) in [
+        ("combos", "combos-pertask"),
+        ("combos-pertask", "merge-pertask-combos"),
+    ] {
         assert!(
-            job(name, next).contains(r#"export MODEL_IMAGE="${REGISTRY}/models/bifrost:${HASH[models/bifrost]}""#),
+            job(name, next).contains(
+                r#"export MODEL_IMAGE="${REGISTRY}/models/bifrost:${HASH[models/bifrost]}""#
+            ),
             "the `{name}` job must pin MODEL_IMAGE to models/bifrost's hash tag: a failed \
              bifrost build leaves its :TAG on the old gateway (#837)"
         );

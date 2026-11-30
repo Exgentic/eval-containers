@@ -46,6 +46,23 @@ plat_digests() {
 # all 17 of its labels a minute later. Every other registry call in this script
 # already goes through retry; this one did not.
 read_hash() { h=$(bash "$HERE/fleet-status.sh" hash "$1"); }
+# Every source is pinned to its digest before its hash is read, and only digests
+# are read and published from here on. A source tag (:TAG-<arch>, a combo's
+# :TAG-build) is mutable, and a dispatch run has its own concurrency lane: read
+# by name, another run could overwrite it between the hash check and the publish,
+# putting that run's image under this hash. With EXPECT_HASH a source that can't
+# be resolved is left out, like one whose hash can't be read.
+digest_of() { d=$(docker buildx imagetools inspect "$1" --format '{{json .Manifest}}' | jq -r '.digest // empty') && [ -n "$d" ]; }
+pinned=()
+for src in "$@"; do
+  case "$src" in *@sha256:*) pinned+=("$src"); continue ;; esac
+  if retry digest_of "$src"; then pinned+=("${src%:*}@${d}")
+  elif [ -n "${EXPECT_HASH:-}" ]; then echo "::warning::${src} cannot be resolved to a digest: left out of ${ref}:${EXPECT_HASH:0:12}"
+  else die "cannot resolve $src to a digest"
+  fi
+done
+[ "${#pinned[@]}" -gt 0 ] || { echo "fleet-tag: no source of ${ref} resolves to a digest" >&2; exit 3; }
+set -- "${pinned[@]}"
 # EXPECT_HASH, when set, is the hash the sources were built for. Only the sources
 # that record it are published: a per-arch tag a failed build left behind from an
 # earlier run records other inputs, and joining it would put an old image under
@@ -88,7 +105,9 @@ if [ "$rc" -eq 0 ]; then
   # above) never shrinks it. A source whose platforms are all missing joins
   # whole, attestations included; one that shares a platform with the tag (a
   # combo's two-platform :TAG-build over a one-arch tag) adds only its missing
-  # platforms, by digest, rather than being skipped for the one it shares.
+  # platforms, by digest, rather than being skipped for the one it shares. A
+  # platform added by digest comes without its attestation manifest, so that
+  # arch of the hash tag carries no provenance (#838).
   published=$(cut -f1 <<< "$old"); srcs=("${ref}:${h}")
   for src in "$@"; do
     add=(); shared=0
