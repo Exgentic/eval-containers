@@ -194,7 +194,7 @@ fn fleet_tag_with(
             Some((format!("{REF}@{}", f.next()?), f.next()?.to_string()))
         })
         .collect();
-    pins.sort_by(|a, b| b.0.len().cmp(&a.0.len()));
+    pins.sort_by_key(|a| std::cmp::Reverse(a.0.len()));
     let created = raw
         .iter()
         .map(|l| pins.iter().fold(l.clone(), |acc, (d, n)| acc.replace(d, n)))
