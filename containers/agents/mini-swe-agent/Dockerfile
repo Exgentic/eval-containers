@@ -1,5 +1,6 @@
 # syntax=docker/dockerfile:1
 # mini-swe-agent — lightweight AI coding agent
+# Rebuilt once so its combos rebuild on their parents' hash tags (#838).
 ARG REGISTRY=ghcr.io/exgentic
 ARG REGISTRY_SUFFIX=/
 FROM ${REGISTRY}/core${REGISTRY_SUFFIX}agent-base-python:latest
