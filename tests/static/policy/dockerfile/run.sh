@@ -33,14 +33,15 @@ for arg in "$@"; do
 done
 
 if [ "${#files[@]}" -eq 0 ]; then
-  while IFS= read -r f; do files+=("${f}"); done < <(
+  while IFS= read -r f; do files+=("${f}"); done < <({
     find "${REPO_ROOT}/containers/benchmarks" \
       "${REPO_ROOT}/containers/agents" \
       "${REPO_ROOT}/containers/models" \
       "${REPO_ROOT}/containers/gateways" \
       "${REPO_ROOT}/containers/core" \
-      -maxdepth 2 -name Dockerfile 2>/dev/null | sort
-  )
+      -maxdepth 2 -name Dockerfile 2>/dev/null
+    echo "${REPO_ROOT}/containers/core/combination.Dockerfile"
+  } | sort)
 fi
 [ "${#files[@]}" -gt 0 ] ||
   { echo "no Dockerfiles found under containers/{benchmarks,agents,models,gateways,core}" >&2; exit 1; }

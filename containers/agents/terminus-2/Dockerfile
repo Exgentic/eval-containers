@@ -19,7 +19,9 @@ RUN cat > /opt/agent/install.sh <<'I' && chmod +x /opt/agent/install.sh && echo 
 #!/bin/bash
 set -euo pipefail
 # tmux is invoked by harbor's terminal session controller at runtime.
-apt-get update && apt-get install -y --no-install-recommends tmux && rm -rf /var/lib/apt/lists/*
+apt-get update
+apt-get install -y --no-install-recommends tmux
+rm -rf /var/lib/apt/lists/*
 /opt/agent/setup-uv-venv.sh /opt/terminus2-venv harbor==${AGENT_VERSION} asciinema
 I
 
