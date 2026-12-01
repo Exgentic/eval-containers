@@ -3,7 +3,7 @@
 ARG REGISTRY=ghcr.io/exgentic
 ARG REGISTRY_SUFFIX=/
 FROM ${REGISTRY}/core${REGISTRY_SUFFIX}agent-base-python:latest
-ARG AGENT_VERSION=0.6.4
+ARG AGENT_VERSION=0.27.0
 LABEL eval.type="agent"
 LABEL eval.agent.name="terminus-2"
 LABEL eval.agent.description="Harbor Terminus-2 reference agent"
@@ -35,7 +35,7 @@ RUN cat > /run.sh <<'E' && chmod +x /run.sh
 set -euo pipefail
 export OPENAI_API_KEY="${OPENAI_API_KEY:-sk-proxy}"
 export OPENAI_BASE_URL="${OPENAI_BASE_URL:-http://model:4000}"
-# run.py reads EVAL_MODEL_CONTEXT_WINDOW.
+# run.py reads EVAL_MODEL_CONTEXT_WINDOW and EVAL_AGENT_REASONING_EFFORT.
 exec /opt/terminus2-venv/bin/python /opt/agent/run.py
 E
 
