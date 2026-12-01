@@ -64,9 +64,9 @@ spec:
       {{- end }}
       # Nothing in this pod calls the k8s API, and the runner executes code
       # under test (the agent's tools, the task's own tests). A mounted token
-      # would hand that code cluster credentials, and makes every client-go
-      # program in it (helm, kubectl) default to this pod's namespace instead
-      # of `default`, which fails tests that expect `default` (#853).
+      # would hand that code cluster credentials, and makes client-go (helm,
+      # kubectl) default to this pod's namespace when no kubeconfig names one,
+      # which fails tests that expect `default` (#853).
       automountServiceAccountToken: false
       # otelcol + gateway are native sidecars (restartPolicy: Always), so k8s
       # starts them in order and holds the runner behind both — compose's graph:

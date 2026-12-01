@@ -101,7 +101,7 @@ fi
 
 # 4. one policy run over all renders (the gateway readiness gate, #18/#21).
 if ! cf=$(conftest test "$OUT"/*.yaml --policy "$POLICY" 2>&1); then
-  echo "conftest: readiness policy denied:"
+  echo "conftest: helm policy denied:"
   printf '%s\n' "$cf" | grep -E 'FAIL|failure' | sed 's/^/  /'
   fail=$((fail + 1))
 fi
