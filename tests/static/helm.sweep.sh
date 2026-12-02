@@ -101,6 +101,15 @@ else
   esac
 fi
 
+# 2c. an offline run whose way out is the egress gateway (#861), rendered into
+# the set 3 and 4 validate: egress.rego holds the run's token to the edge's own
+# container. 10 checks what each container is given.
+EGRESS=(--set offlineGateway.proxy=probe-egress:3128 --set offlineGateway.tokenSecret=probe-run)
+if ! helm template egress-probe "$CHART" -f "$GW" --set benchmark=humaneval --set ephemeral=true \
+     "${EGRESS[@]}" >"$OUT/egress-probe.yaml" 2>"$OUT/egress-probe.err"; then
+  echo "FAIL egress-gateway render failed:"; sed 's/^/  /' "$OUT/egress-probe.err"; fail=$((fail + 1))
+fi
+
 # 3. one schema validation over all renders (kubeconform's native -n parallelism).
 if ! kc=$(kubeconform -strict -n "$JOBS" "$OUT"/*.yaml 2>&1); then
   echo "kubeconform: schema-invalid documents:"
@@ -424,6 +433,31 @@ if out=$(helm template egress-probe "$CHART" -f "$GW" --set benchmark=$offline -
 elif [[ "$out" != *'offlineGateway.url names a gateway'* ]]; then
   echo "FAIL egress: the apiKeyHeader/offlineGateway.url refusal was unclear: $out"; fail=$((fail + 1))
 fi
+# offlineGateway.proxy: the edge runs in a container of its own, holding the
+# run's token, the upstream and its credential; the runner holds none of them.
+edge=$(sed -n '/^        - name: edge$/,/^        - name: /p' "$OUT/egress-probe.yaml")
+runner=$(sed -n '/^        - name: runner$/,$p' "$OUT/egress-probe.yaml")
+for want in 'secretKeyRef: { name: "probe-run", key: token }' \
+            '{ name: HTTPS_PROXY,                 value: "http://run:$(EGRESS_TOKEN)@probe-egress:3128" }' \
+            'secretKeyRef: { name: eval-secrets, key: OPENAI_API_KEY }' \
+            '{ name: EDGE_UPSTREAM,               value: "provider" }'; do
+  grep -qF "$want" <<<"$edge" || { echo "FAIL egress: offlineGateway.proxy's edge container lacks $want"; fail=$((fail + 1)); }
+done
+for unwanted in 'probe-run' 'eval-secrets' 'EDGE_UPSTREAM'; do
+  ! grep -qF "$unwanted" <<<"$runner" || { echo "FAIL egress: offlineGateway.proxy still gives the runner $unwanted"; fail=$((fail + 1)); }
+done
+helm template egress-probe "$CHART" --set benchmark="$online" --set ephemeral=true "${EGRESS[@]}" 2>&1 |
+  grep -q '^        - name: edge$' &&
+  { echo "FAIL egress: offlineGateway.proxy gave an online run an edge container"; fail=$((fail + 1)); }
+for bad in "--set offlineGateway.tokenSecret= |offlineGateway.tokenSecret to the run's own Secret" \
+           "--set offlineGateway.url=http://probe-gateway:4000|Set one"; do
+  if out=$(helm template egress-probe "$CHART" -f "$GW" --set benchmark=$offline --set ephemeral=true \
+       "${EGRESS[@]}" ${bad%%|*} 2>&1); then
+    echo "FAIL egress: offlineGateway.proxy with ${bad%%|*} rendered instead of being refused"; fail=$((fail + 1))
+  elif [[ "$out" != *"${bad#*|}"* ]]; then
+    echo "FAIL egress: the refusal of offlineGateway.proxy with ${bad%%|*} was unclear: $out"; fail=$((fail + 1))
+  fi
+done
 # The label is the truth: a --set cannot take an offline benchmark online.
 helm template egress-probe "$CHART" -f "$GW" --set benchmark=$offline --set ephemeral=true \
   --set internet=true 2>&1 | grep -q '^kind: NetworkPolicy$' ||

@@ -11,7 +11,9 @@
 # The agent makes no model call — recorded traffic and real traces are the replay
 # suite's job — but it does probe its endpoint, so this also settles that the
 # gateway Service is reachable from the runner through the egress policy an
-# offline benchmark runs under, and that the public internet is not (#753).
+# offline benchmark runs under, and that the public internet is not (#753);
+# and, last, that an offline run whose way out is the egress gateway reaches its
+# model through it, with a token only its edge holds (#861).
 #
 # It is affordable because both halves are the smallest of their kind:
 # benchmarks/agents-smoke (~33 MB, unconditional-pass grader) and agents/mock (a
@@ -38,7 +40,7 @@ require_tools
 command -v zstd >/dev/null || { echo "zstd not found"; exit 1; }
 
 step "build eval image (agents-smoke + mock)"
-build_stubs gateway otel
+build_stubs gateway otel tls
 docker build -q --load -t eval-e2e/mock:latest "$ROOT/containers/agents/mock" >/dev/null || exit 1
 # From source, not ghcr: the combination image defaults EDGE_IMAGE to the
 # PUBLISHED edge, so without this the run exercises whatever was last released
@@ -46,6 +48,8 @@ docker build -q --load -t eval-e2e/mock:latest "$ROOT/containers/agents/mock" >/
 # Dockerfile runs go vet and go test, so this builds and checks it in one step.
 docker build -q --load -t eval-e2e/edge:latest "$ROOT/containers/core/edge" >/dev/null ||
   { echo "edge build failed"; exit 1; }
+docker build -q --load -t eval-e2e/egress:latest "$ROOT/containers/core/egress" >/dev/null ||
+  { echo "egress build failed"; exit 1; }
 # The combination image is what a launcher actually runs: benchmark base, the
 # agent's /run.sh installed onto it, the runner and grading scripts.
 docker build -q --load -t eval-e2e/eval:latest \
@@ -56,7 +60,8 @@ docker build -q --load -t eval-e2e/eval:latest \
   "$ROOT/containers/core" >/dev/null || { echo "combination build failed"; exit 1; }
 
 step "create cluster"
-start_cluster eval-e2e/eval:latest eval-e2e/gateway:stub eval-e2e/otel:stub
+start_cluster eval-e2e/eval:latest eval-e2e/gateway:stub eval-e2e/otel:stub \
+  eval-e2e/edge:latest eval-e2e/egress:latest eval-e2e/tls:stub
 
 step "run the eval"
 helm template real "$CHART" \
@@ -352,6 +357,117 @@ fi
 # this one proves the launcher can apply and address one at all. Clean it up so a
 # doomed pod is not left retrying.
 [ -n "$named" ] && kubectl delete job "$named" --wait=false >/dev/null 2>&1
+
+# ── the egress gateway: an offline run's one way out, to its model alone ────
+# (#861) The edge, in a container of its own, calls a provider over HTTPS
+# through the egress gateway, with the run's token as its proxy credential. The
+# agent beside it shares its address and has no token. Last, because it points
+# eval-secrets at that provider and agents-smoke's egress policy at the gateway.
+step "an offline run reaches its model through the egress gateway alone"
+TOKEN=$(od -An -tx1 -N16 /dev/urandom | tr -d ' \n')
+ca=$(mktemp)
+docker run --rm --entrypoint cat eval-e2e/tls:stub /cert.pem > "$ca"
+kubectl create configmap stub-tls-ca --from-file=ca.pem="$ca" >/dev/null
+rm -f "$ca"
+# The run's own Secret, and the gateway's: one key per run, `<token> <host>`.
+kubectl create secret generic eval-run-egress --from-literal=token="$TOKEN" >/dev/null
+kubectl create secret generic eval-egress-tokens --from-literal=egress="$TOKEN stub-tls" >/dev/null
+kubectl create deployment stub-tls --image=eval-e2e/tls:stub --port=443 >/dev/null
+kubectl expose deployment stub-tls --port=443 >/dev/null
+# Its pods carry no eval-internet label, so no egress policy holds them.
+kubectl apply -f - >/dev/null <<'YAML'
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: eval-egress }
+spec:
+  selector: { matchLabels: { app: eval-egress } }
+  template:
+    metadata: { labels: { app: eval-egress } }
+    spec:
+      containers:
+        - name: egress
+          image: eval-e2e/egress:latest
+          imagePullPolicy: Never
+          env: [{ name: EGRESS_TOKENS, value: /etc/egress }]
+          volumeMounts: [{ name: tokens, mountPath: /etc/egress, readOnly: true }]
+          readinessProbe: { exec: { command: [/opt/egress/start, health] }, periodSeconds: 1 }
+      volumes: [{ name: tokens, secret: { secretName: eval-egress-tokens } }]
+---
+apiVersion: v1
+kind: Service
+metadata: { name: eval-egress }
+spec:
+  selector: { app: eval-egress }
+  ports: [{ port: 3128 }]
+YAML
+kubectl rollout status deployment/stub-tls deployment/eval-egress --timeout=60s >/dev/null ||
+  bad "the egress gateway or its HTTPS upstream did not come up"
+kubectl create secret generic eval-secrets --from-literal=OPENAI_API_KEY=stub \
+  --from-literal=OPENAI_API_BASE=https://stub-tls --dry-run=client -o yaml | kubectl apply -f - >/dev/null
+EGRESSSUB=runs/agents-smoke/mock/egress
+helm template egress "$CHART" \
+  --set benchmark=agents-smoke --set agent=mock --set task=0 --set nameSuffix=-egress \
+  --set otelImage=eval-e2e/otel:stub \
+  --set offlineGateway.podSelector.app=eval-egress --set offlineGateway.port=3128 \
+  --set offlineGateway.proxy=eval-egress:3128 --set offlineGateway.tokenSecret=eval-run-egress \
+  --set edgeImageRef=eval-e2e/edge:latest \
+  --set runnerImageRef=eval-e2e/eval:latest \
+  --set outputVolume.hostPath.path="$OUT" \
+  --set outputVolume.hostPath.type=DirectoryOrCreate \
+  --set outputSubPath="$EGRESSSUB" --set runId="$RUN" \
+  --set-string maxTokens=1000000 \
+  --set-json 'extraVolumes=[{"name":"stub-tls-ca","configMap":{"name":"stub-tls-ca"}}]' \
+  --set-json 'edgeExtraVolumeMounts=[{"name":"stub-tls-ca","mountPath":"/etc/stub-tls","readOnly":true}]' \
+  --set-json 'edgeExtraEnv=[{"name":"SSL_CERT_FILE","value":"/etc/stub-tls/ca.pem"}]' \
+  --set-json "agentEnv=[{\"name\":\"MOCK_REACH\",\"value\":\"$REACH\"},{\"name\":\"MOCK_VIA\",\"value\":\"eval-egress:3128\"}]" |
+  kubectl apply -f - >/dev/null || bad "the egress render did not apply"
+case "$(settle agents-smoke-mock-task-0-egress 180)" in
+  *Complete*)
+    out=$(onnode cat "$OUT/$EGRESSSUB/$RUN/0/agent/stdout.log")
+    # The model call: agent → edge → egress gateway → stub-tls, over HTTPS.
+    case "$out" in
+      *"gateway:up"*) ;;
+      *) bad "the agent's model call did not get through the edge and the egress gateway (got: ${out:-<empty>})"
+         kubectl logs deployment/eval-egress --tail=5 ;;
+    esac
+    case "$(kubectl logs deployment/eval-egress 2>/dev/null)" in
+      *"tunnel stub-tls:443"*) ;;
+      *) bad "the egress gateway never tunnelled to stub-tls, so the call did not cross it" ;;
+    esac
+    case "$(decode "$EGRESSSUB")" in
+      *'"status":200'*) ;;
+      *) bad "the edge in its own container recorded no answered call" ;;
+    esac
+    case "$(kubectl logs job/agents-smoke-mock-task-0-egress -c edge 2>/dev/null)" in
+      *"cap 1000000 tokens"*) ;;
+      *) bad "the edge in its own container never saw maxTokens" ;;
+    esac
+    for u in $REACH; do
+      case "$out" in
+        *"reach:$u:down"*) ;;
+        *) bad "the agent of an egress-gateway run reached $u, or never tried it" ;;
+      esac
+      # The agent reaches the gateway itself, which refuses it: no token.
+      case "$out" in
+        *"via:$u:407"*) ;;
+        *) bad "the egress gateway did not refuse the agent's CONNECT to $u, without the token, with a 407" ;;
+      esac
+    done ;;
+  *) bad "the egress-gateway run did not complete"; diagnose agents-smoke-mock-task-0-egress ;;
+esac
+# The token itself names one host, and the gateway refuses it every other one.
+kubectl run via-control --image=eval-e2e/eval:latest --image-pull-policy=Never \
+  --restart=Never --env "MOCK_REACH=$REACH" --env "MOCK_VIA=run:$TOKEN@eval-egress:3128" \
+  --command -- /run.sh >/dev/null
+kubectl wait --for=jsonpath='{.status.phase}'=Succeeded pod/via-control --timeout=120s >/dev/null 2>&1
+ctl=$(kubectl logs via-control 2>/dev/null)
+for u in $REACH; do
+  case "$ctl" in
+    *"via:$u:403"*) ;;
+    *) bad "the egress gateway did not refuse the run's token for $u with a 403 (got: ${ctl:-<empty>})" ;;
+  esac
+done
+kubectl delete pod via-control --wait=false >/dev/null 2>&1
 
 [ "$fail" -eq 0 ] && echo "PASS: all output-contract artifacts present, and deploy/kind/run.sh drives a run end to end"
 printf '\ntotal: %ss, %s failed\n' "$SECONDS" "$fail"

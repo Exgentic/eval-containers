@@ -80,10 +80,18 @@ gatewayEnabled: false
 # (deploy/kind/create.sh runs one). The offline runner's edge then forwards to
 # it with the protocol namespace kept and no credential. Empty: eval-secrets'
 # OPENAI_API_BASE names it, and it serves a provider's own paths (litellm-rits).
+# offlineGateway.proxy: set, as <host>:<port>, when that Service is the egress
+# gateway (containers/core/egress, #861). The offline run's edge then runs in a
+# container of its own and calls eval-secrets' OPENAI_API_BASE, any provider,
+# through it, with the run's token as its proxy credential. The token is the
+# `token` key of offlineGateway.tokenSecret, the run's own Secret, URL-safe,
+# and only the edge's container is given it: not the runner, nor the agent.
 offlineGateway:
   podSelector: {}
   port: ""
   url: ""
+  proxy: ""
+  tokenSecret: ""
 # dnsNamespace: where the cluster DNS runs, the one namespace that policy lets
 # an offline pod reach, on the DNS ports only. OpenShift's is openshift-dns. A
 # namespace selector matches pods, not the host network, so a DNS served on
@@ -93,6 +101,9 @@ otelEnabled: true
 otelImage: ""
 gatewayImageRef: ""
 runnerImageRef: ""
+# The edge's own container, which only offlineGateway.proxy runs; everywhere
+# else the edge is a process in the runner. Its image defaults to core/edge.
+edgeImageRef: ""
 # Isolation for `--test` runs: imageSuffix selects -test gateway/runner
 # imagestreams (production untouched); nameSuffix keeps the test Job name from
 # colliding with the production one. Empty for normal runs.
@@ -236,6 +247,8 @@ initContainers: []          # e.g. a wait-for-<service> gate
 runnerExtraEnv: []          # e.g. EVAL_DESKTOP_HOST for osworld-verified
 gatewayExtraEnv: []
 runnerExtraVolumeMounts: []
+edgeExtraEnv: []            # the edge's own container (offlineGateway.proxy); e.g. SSL_CERT_FILE for a private-CA upstream
+edgeExtraVolumeMounts: []
 gatewayExtraVolumeMounts: []  # e.g. mount a private-CA ConfigMap at /etc/eval-ca for an internal upstream; the gateway's start script appends it to the system roots (do NOT set SSL_CERT_FILE to the CA-only file — that var sets the whole trust store, dropping the public roots)
 extraVolumes: []
 extraManifests: []          # extra Deployments/Services (full manifests)
