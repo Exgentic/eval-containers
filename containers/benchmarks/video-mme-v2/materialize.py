@@ -18,6 +18,7 @@ import os
 import shutil
 import subprocess
 import sys
+import time
 import urllib.request
 import zipfile
 
@@ -28,12 +29,30 @@ BASE = f"https://huggingface.co/datasets/MME-Benchmarks/Video-MME-v2/resolve/{re
 NFRAME = 64
 
 
+def fetch(req):
+    """urlopen + read with a timeout and retries: a stalled read otherwise hangs
+    the build forever (seen in an OpenShift build pod)."""
+    for attempt in range(5):
+        try:
+            with urllib.request.urlopen(req, timeout=60) as r:
+                return r, r.read()
+        except OSError as e:
+            print(
+                f"fetch {req.full_url} failed ({e}); retry {attempt + 1}/5",
+                file=sys.stderr,
+            )
+            time.sleep(5 * (attempt + 1))
+    raise RuntimeError(f"could not fetch {req.full_url}")
+
+
 class HttpFile(io.RawIOBase):
     """A seekable read-only file over HTTP range requests."""
 
     def __init__(self, url):
-        with urllib.request.urlopen(urllib.request.Request(url, method="HEAD")) as r:
-            self.url, self.size = r.url, int(r.headers["Content-Length"])
+        # Keep the HF url, not the CDN redirect it resolves to: the redirect is a
+        # signed URL that expires, and each range read re-resolves it.
+        r, _ = fetch(urllib.request.Request(url, method="HEAD"))
+        self.url, self.size = url, int(r.headers["Content-Length"])
         self.pos = 0
 
     def readable(self):
@@ -54,14 +73,14 @@ class HttpFile(io.RawIOBase):
         if n <= 0:
             return 0
         rng = {"Range": f"bytes={self.pos}-{self.pos + n - 1}"}
-        with urllib.request.urlopen(urllib.request.Request(self.url, headers=rng)) as r:
-            data = r.read()
+        _, data = fetch(urllib.request.Request(self.url, headers=rng))
         b[: len(data)] = data
         self.pos += len(data)
         return len(data)
 
 
-urllib.request.urlretrieve(f"{BASE}/test.parquet", "/tmp/test.parquet")
+with open("/tmp/test.parquet", "wb") as f:
+    f.write(fetch(urllib.request.Request(f"{BASE}/test.parquet"))[1])
 rows = [
     r
     for r in pq.read_table("/tmp/test.parquet").to_pylist()
@@ -73,8 +92,7 @@ os.makedirs(f"{out}/frames", exist_ok=True)
 with open(f"{out}/id.txt", "w") as f:
     f.write(video_id)
 with open(f"{out}/questions.jsonl", "w") as f:
-    for r in rows:
-        f.write(json.dumps(r) + "\n")
+    f.writelines(json.dumps(r) + "\n" for r in rows)
 
 archive = f"{BASE}/videos/{(int(video_id) - 1) // 20 + 1:03d}.zip"
 with zipfile.ZipFile(io.BufferedReader(HttpFile(archive), 8 << 20)) as z:
