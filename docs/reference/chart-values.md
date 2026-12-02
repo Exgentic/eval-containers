@@ -24,7 +24,7 @@ in the chart. Per-run axes arrive via `--set` (or the CLI). See
 | `model` | — *(required)* | `--model` — the `<provider>/<model>` handle the gateway routes (the runner's clean label is derived from it) |
 | `apiKeyHeader` | `""` | `--api-key-header` — upstream credential header; empty uses wire-native auth; Bifrost requires `EVAL_MODEL_API=openai` in `gatewayExtraEnv`; see [edge configuration](../../containers/core/edge/README.md#configuration) |
 | `gatewayEnabled` | `false` | set by `--gateway` / `--gateway-tag` — run the gateway sidecar; off, the edge forwards straight to the upstream |
-| `offlineGateway` | `{podSelector: {}, port: "", url: ""}` | the platform overlay — the labels and port of the in-namespace gateway Service an offline benchmark's egress NetworkPolicy allows; an offline run without it, or with `gatewayEnabled`, is refused (#753). `url` is set when it is one of this repo's gateways (kind's `eval-gateway`): the runner's edge then keeps the protocol namespace and holds no credential |
+| `offlineGateway` | `{podSelector: {}, port: "", url: "", proxy: "", tokenSecret: ""}` | the platform overlay — the labels and port of the in-namespace gateway Service an offline benchmark's egress NetworkPolicy allows; an offline run without it, or with `gatewayEnabled`, is refused (#753). `url` is set when it is one of this repo's gateways (kind's `eval-gateway`): the runner's edge then keeps the protocol namespace and holds no credential. `proxy` (`<host>:<port>`) is set when it is the [egress gateway](../../containers/core/egress/README.md) (#861): the edge then runs in a container of its own and calls `eval-secrets`' provider through it, with the `token` key of `tokenSecret`, the run's own Secret, which only that container is given |
 | `dnsNamespace` | `kube-system` | the platform overlay (`openshift-dns`) — the namespace of the cluster DNS, the only one that policy lets an offline pod reach, on the DNS ports |
 | `gatewayImage` | `bifrost` | `--gateway` — the proxy backend (`bifrost` / `litellm` / `portkey`, or a pinned per-model image) |
 | `gatewayTag` | `latest` | `--gateway-tag` |
@@ -69,6 +69,8 @@ visualwebarena, webarena) use them to add sidecars, Deployments, and Services.
 | `initContainers` | `[]` | a wait-for-`<service>` gate |
 | `runnerExtraEnv` | `[]` | `EVAL_DESKTOP_HOST` for osworld-verified |
 | `gatewayExtraEnv` | `[]` | |
+| `edgeExtraEnv` | `[]` | the edge's own container (`offlineGateway.proxy`): `SSL_CERT_FILE` for a private-CA upstream |
+| `edgeExtraVolumeMounts` | `[]` | the CA that `SSL_CERT_FILE` names |
 | `runnerExtraVolumeMounts` | `[]` | |
 | `extraVolumes` | `[]` | |
 | `extraManifests` | `[]` | extra Deployments/Services (full manifests) |

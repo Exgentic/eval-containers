@@ -6,6 +6,7 @@
 {{- $taskmap := $.Files.Get (printf "task-profiles/%s.json" $v.benchmark) | default "{}" | fromJson -}}
 {{- $active := index $taskmap (toString $v.task) | default list -}}
 {{- $offlineURL := and (eq $v.internet "false") $v.offlineGateway.url | default "" -}}
+{{- $egress := and (eq $v.internet "false") $v.offlineGateway.proxy | default "" -}}
 {{- if and ($v.perTask | default false) $v.datasetSize -}}
 {{- fail "per-task benchmarks bake one eval image per task and cannot use a dataset (Indexed) Job — run one Job per task (omit datasetSize)" -}}
 {{- end -}}
@@ -21,6 +22,12 @@
 {{- end -}}
 {{- if and $v.offlineGateway.url $v.apiKeyHeader -}}
 {{- fail "apiKeyHeader is for a provider upstream; offlineGateway.url names a gateway, which holds the credential itself" -}}
+{{- end -}}
+{{- if and $v.offlineGateway.proxy $v.offlineGateway.url -}}
+{{- fail "offlineGateway.proxy names the egress gateway, which carries the edge's own calls to the provider; offlineGateway.url names a gateway the edge calls instead. Set one" -}}
+{{- end -}}
+{{- if and $v.offlineGateway.proxy (not $v.offlineGateway.tokenSecret) -}}
+{{- fail "offlineGateway.proxy is set, so the egress gateway tunnels only for this run's token: set offlineGateway.tokenSecret to the run's own Secret, whose `token` key holds it" -}}
 {{- end -}}
 {{- if or (empty $v.offlineGateway.podSelector) (not $v.offlineGateway.port) -}}
 {{- fail (printf "%s is offline (EVAL_INTERNET=false), so its only way out is an in-namespace gateway Service, which eval-secrets' OPENAI_API_BASE names; set offlineGateway.podSelector to its pods' labels and offlineGateway.port to its port (deploy/values-openshift.yaml does)" $v.benchmark) -}}
@@ -120,6 +127,60 @@ spec:
             {{- include "eval.outputMount" (dict "v" $v "sub" "model") | nindent 12 }}
         {{- end }}
 
+        {{- if $egress }}
+        # The edge in a container of its own (#861): the egress gateway tunnels
+        # only for the run's token, and all of a pod's containers share one
+        # address, so the token is what tells the edge from the agent. It is
+        # given to this container alone. The runner's start-edge finds it
+        # answering on :4100 and only points the agent at it.
+        - name: edge
+          restartPolicy: Always
+          image: {{ include "eval.edgeImage" $v }}
+          imagePullPolicy: {{ $v.imagePullPolicy | default "IfNotPresent" }}
+          startupProbe:
+            exec: { command: ["/opt/edge/start", "health"] }
+            periodSeconds: 1
+            failureThreshold: 30
+          env:
+            - name: EGRESS_TOKEN
+              valueFrom:
+                secretKeyRef: { name: {{ $v.offlineGateway.tokenSecret | quote }}, key: token }
+            # Go's transport reads it, and sends the token as the proxy's Basic
+            # credential on every CONNECT.
+            - { name: HTTPS_PROXY,                 value: {{ printf "http://run:$(EGRESS_TOKEN)@%s" $egress | quote }} }
+            - name: EDGE_API_BASE
+              valueFrom:
+                secretKeyRef: { name: eval-secrets, key: OPENAI_API_BASE }
+            - name: EDGE_API_KEY
+              valueFrom:
+                secretKeyRef: { name: eval-secrets, key: OPENAI_API_KEY }
+            - { name: EDGE_UPSTREAM,               value: "provider" }
+            - { name: EDGE_MODEL,                  value: {{ $v.model | quote }} }
+            - { name: EDGE_OUT,                    value: "/output/model/calls.jsonl.zst" }
+            {{- with $v.apiKeyHeader }}
+            - { name: EDGE_API_KEY_HEADER,         value: {{ . | quote }} }
+            {{- end }}
+            {{- with $v.maxTokens }}
+            - { name: EDGE_MAX_TOKENS,             value: {{ . | int64 | quote }} }
+            {{- end }}
+            {{- /* The spend knobs a launch passes as EVAL_* in runnerExtraEnv, in
+                   the edge's own names, as runner/edge-env maps them in-process. */}}
+            {{- range $v.runnerExtraEnv }}
+            {{- $knob := trimPrefix "EVAL_" .name }}
+            {{- if has $knob (list "MAX_COST_USD" "PRICE_IN" "PRICE_CACHE_READ" "PRICE_CACHE_WRITE" "PRICE_OUT" "COST_HEADER" "ON_LIMIT") }}
+            - {{ merge (dict "name" (printf "EDGE_%s" $knob)) (omit . "name") | toJson }}
+            {{- end }}
+            {{- end }}
+            {{- with $v.edgeExtraEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          volumeMounts:
+            {{- include "eval.outputMount" (dict "v" $v "sub" "model") | nindent 12 }}
+            {{- with $v.edgeExtraVolumeMounts }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+        {{- end }}
+
         {{- if $v.gatewayEnabled }}
         - name: gateway
           restartPolicy: Always
@@ -188,6 +249,9 @@ spec:
             - { name: EVAL_MODEL,                  value: {{ $v.model | quote }} }
             {{- if $v.gatewayEnabled }}
             - { name: OPENAI_API_BASE,             value: "http://localhost:4000" }
+            {{- else if $egress }}
+            # The edge is its own container here, holding the upstream and its
+            # credential; the runner gets neither (#861).
             {{- else if $offlineURL }}
             # An offline run whose gateway Service is one of this repo's gateways:
             # it serves the protocol namespaces and holds the credential (#753).
@@ -215,7 +279,7 @@ spec:
             - { name: OPENAI_BASE_URL,             value: "http://localhost:4000/openai/v1" }
             - { name: GOOGLE_GEMINI_BASE_URL,      value: "http://localhost:4000/genai" }
             - { name: ANTHROPIC_API_KEY,           value: "sk-proxy" }
-            {{- if or $v.gatewayEnabled $offlineURL }}
+            {{- if or $v.gatewayEnabled $offlineURL $egress }}
             - { name: OPENAI_API_KEY,              value: "sk-proxy" }
             {{- else }}
             - name: OPENAI_API_KEY

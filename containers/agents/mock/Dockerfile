@@ -64,6 +64,32 @@ P
     return 2
   fi
 }
+# tunnel <[user:token@]host:port> <url>: the status a proxy answers a CONNECT to
+# <url>'s host with, 000 when nothing answered; exit 2 with no client.
+tunnel() {
+  if command -v curl >/dev/null; then
+    curl -sm 5 -o /dev/null -w '%{http_connect}' -x "http://$1" "$2" || true
+  elif command -v python3 >/dev/null; then
+    python3 - "$1" "$2" <<'P'
+import base64, socket, sys
+cred, _, hostport = sys.argv[1].rpartition("@")
+host, port = hostport.rsplit(":", 1)
+target = sys.argv[2].split("://", 1)[-1].split("/", 1)[0]
+target += "" if ":" in target else ":443"
+req = f"CONNECT {target} HTTP/1.1\r\nHost: {target}\r\n"
+if cred:
+    req += "Proxy-Authorization: Basic " + base64.b64encode(cred.encode()).decode() + "\r\n"
+try:
+    s = socket.create_connection((host, int(port)), timeout=5)
+    s.sendall((req + "\r\n").encode())
+    print(s.recv(64).split()[1].decode())
+except Exception:
+    print("000")
+P
+  else
+    return 2
+  fi
+}
 probe() {
   [ -n "$base" ] || return 1
   code=$(status "$base/models") || return 2
@@ -82,6 +108,14 @@ echo "gateway:$gw"
 for u in ${MOCK_REACH:-}; do
   case "$(status "$u" 2>/dev/null)" in ""|000) echo "reach:$u:down" ;; *) echo "reach:$u:up" ;; esac
 done
+# MOCK_VIA: a proxy, [user:token@]host:port, to ask for each of those as well,
+# one `via:<url>:<status>` line each — how a test asks what the egress gateway
+# answers a caller without the run's token, or with it for another host (#861).
+if [ -n "${MOCK_VIA:-}" ]; then
+  for u in ${MOCK_REACH:-}; do
+    echo "via:$u:$(tunnel "$MOCK_VIA" "$u" 2>/dev/null || echo unprobed)"
+  done
+fi
 echo "${EXPECTED_ANSWER:-OK}"
 E
 

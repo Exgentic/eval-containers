@@ -189,6 +189,9 @@ emptyDir: {}
 {{- define "eval.otelImage" -}}
 {{- if .otelImage }}{{ .otelImage }}{{ else if .flatImages }}{{ .registry }}/core-otel:latest{{ else }}{{ .registry }}/core/otel:latest{{ end -}}
 {{- end -}}
+{{- define "eval.edgeImage" -}}
+{{- if .edgeImageRef }}{{ .edgeImageRef }}{{ else if .flatImages }}{{ .registry }}/core-edge:latest{{ else }}{{ .registry }}/core/edge:latest{{ end -}}
+{{- end -}}
 {{- define "eval.gatewayImage" -}}
 {{- if .gatewayImageRef }}{{ .gatewayImageRef }}{{ else if .flatImages }}{{ .registry }}/{{ include "eval.flat" .gatewayImage }}{{ .imageSuffix }}:{{ .gatewayTag }}{{ else }}{{ .registry }}/models/{{ .gatewayImage }}:{{ .gatewayTag }}{{ end -}}
 {{- end -}}

@@ -92,3 +92,23 @@ deny contains msg if {
 	c.name == "gateway"
 	msg := sprintf("%s/%s: an offline pod carries a gateway sidecar, which shares the agent's way out (#753)", [input.kind, np_name])
 }
+
+# The egress gateway tunnels for a run's token, and every container of a pod
+# shares its address, so the token is all that tells the edge from the agent
+# (#861). It reaches the edge's container and no other.
+deny contains msg if {
+	input.kind in {"Job", "Deployment"}
+	some c in array.concat(
+		object.get(input, ["spec", "template", "spec", "initContainers"], []),
+		object.get(input, ["spec", "template", "spec", "containers"], []),
+	)
+	c.name != "edge"
+	some e in object.get(c, "env", [])
+	carries_token(e)
+	msg := sprintf("%s/%s: container %s is given the run's egress token (%s); only the edge's container may hold it (#861)", [input.kind, np_name, c.name, e.name])
+}
+
+carries_token(e) if e.name == "EGRESS_TOKEN"
+
+# A benchmark's own HTTPS_PROXY (webarena's site proxy) is not the token.
+carries_token(e) if contains(object.get(e, "value", ""), "$(EGRESS_TOKEN)")
