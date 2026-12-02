@@ -138,34 +138,58 @@ model's Python runs inside the checker's simulation, contained like the Verilog
 simulation (`nobody`, scratch dir, 16 MiB file cap, 600 s); code that touches
 files, processes, the network or dynamic imports is recorded as `answer_flags`.
 
-**Upstream's checker can grade 26 of the 45 problems** (oracle sweep at the
-pinned commit). The other 19 fail before any comparison, for every answer:
+**Upstream's released checker can grade only 26 of the 45 problems.** The other
+19 fail before any comparison, for every answer, the gold included. The image
+fixes all 19 (`CHIPBENCH_FIXES=0` restores upstream's behaviour, see below):
 
-| Ids | Cause |
-|-----|-------|
-| 236, 246, 250–253, 255, 256, 260, 261 | the checker's port parser takes a keyword (`reg`, `wire`, `logic`, …) or a misread name as a port, and its generated C++ testbench does not compile |
-| 242, 248 | Verilator 4.038 rejects the golden RTL (`BLKANDNBLK`, `BLKLOOPINIT`) |
-| 254, 257, 258 | the golden module instantiates submodules that only the prompt supplies |
-| 264–267 | the golden module uses `` `define `` macros that only the Verilog testbench declares |
+| Ids | Cause | Fix |
+|-----|-------|-----|
+| 236, 246, 250–253, 255, 256, 260, 261 | the checker's line regex reads ports from every module in `ref.sv` and, on a parameterised width, takes the type keyword (`reg`, `wire`, `logic`) as the port name; the generated C++ testbench does not compile | read the top module's ports from Verilator's own elaboration (`--xml-only`) |
+| 236, 251, 252, 258 | `is_clk_signal` looks at the first input only, so a design whose `clk` is not its first port is built as combinational, with an undeclared `clk` | sequential if any input is `clk` |
+| 246, 252 | Verilator renames a port called `set` to `__SYM__set` in C++ | the testbench uses Verilator's C++ name |
+| 242, 248 | Verilator 4.038 rejects the golden RTL (`BLKANDNBLK`, `BLKLOOPINIT`) | the reset-branch nonblocking assignment made blocking (nothing else reads the register there) |
+| 254, 257, 258 | the golden module instantiates submodules that only the prompt supplies | the prompt's submodules appended to the reference-model `ref.sv` |
+| 258, 264–267 | the golden module uses `` `define `` macros that only the Verilog testbench declares | the macros it (and those submodules) use, prepended |
 
-So no hierarchical problem and 3 of 9 CPU-IP problems are gradable, which is
-consistent with the paper's 0% on those two columns for nearly every model. Five
-sequential tasks (235, 238–241) are passed by a model that returns 0 on every
-output: the checker's random stimulus never makes their outputs non-zero.
+The old parser also misread ports on two tasks it *could* build. On 223 it
+dropped `d1`–`d3`, and on 262 it dropped `Cur_PC`, so those inputs were never
+driven. Five sequential tasks (235, 238–241) are still passed by a model that returns 0 on every
+output: the checker's random stimulus never makes their outputs non-zero. On
+the 19 fixed tasks, a model that returns 0 on every output fails 18. The
+exception, 265, is weak-stimulus the same way.
 
 Oracle: hand-written golds for tasks 223 (combinational) and 224 (sequential)
 pass; the no-op model fails all 45.
 
-## Known upstream defects (10 tasks no answer can pass)
+## Fixed upstream defects (10 Verilog tasks no answer could pass)
 
-Found by the oracle sweep (gold 213/223). Kept as-is so scores stay comparable
-with the paper, which graded the same files:
+The oracle sweep found these at the pinned commit: upstream's gold passed
+213/223. The image repairs each one in `materialize.py`, and gold now passes
+223/223. Each fix asserts that it matches exactly one snippet, so the build
+fails if upstream changes the file:
 
-| Tasks | Cause |
-|-------|-------|
-| `*/Prob013_least_common_multiple` — ids 13, 53, 81, 116, 142, 170, 205 | the golden module drives `lcm_out = 'hz` while its GCD register is 0; the testbench compares `ref === (ref ^ dut ^ ref)`, and `z ^ z` is `x`, so even the golden module mismatches (389 / 399 samples) |
-| `gen_not_self_contain/Prob006_cpu_top` — id 35 | `test.sv` line 223 (`initial stats1 = '{default:0};`) is a syntax error in Icarus v12 — the pinned tag and upstream's `v12-branch` head alike |
-| `gen_cpu_ip/Prob008_chapter12_ctrl`, `Prob009_cp0_reg` — ids 43, 44 | the testbench never prints `Mismatches: N in M samples`, the only line `sv-iv-analyze` accepts as a pass |
+| Tasks | Cause | Fix |
+|-------|-------|-----|
+| `*/Prob013_least_common_multiple`: ids 13, 53, 81, 116, 142, 170, 205 | the golden module drives `lcm_out = 'hz` while its GCD register is 0. The testbench compares `ref === (ref ^ dut ^ ref)`, and `z ^ z` is `x`, so even the golden module mismatches (389 / 399 samples) | `'hx`, the testbench's own don't-care; the prompt never asks for high impedance |
+| `gen_not_self_contain/Prob006_cpu_top`: id 35 | `test.sv` line 223 (`initial stats1 = '{default:0};`) is a syntax error in Icarus v12, both at the pinned tag and at the head of upstream's `v12-branch` | `initial stats1 = 0;` |
+| `gen_cpu_ip/Prob008_chapter12_ctrl`, `Prob009_cp0_reg`: ids 43, 44 | the testbench never prints `Mismatches: N in M samples`, the only line `sv-iv-analyze` accepts as a pass | the line added after the testbench's own summary |
+
+One spec contradiction is also fixed: `Prob006_data_serial-to-parallel_circuit`
+(ids 6, 47, 74, 110, 136, 163, 199 and the reference model, 229). The prompt said
+"ready_a is always high", but the golden module registers `ready_a` and holds
+it at 0 during reset. The prompt now states the reference's behaviour.
+
+**Effect on scores.** We regraded the 1,608 saved answers from the six-model
+runs (2026-11-26 to 12-02) against the image without and with the fixes. Only
+answers on the fixed tasks change: 109 verdicts, all on ids 35, 13-family and
+the 19 reference-model tasks. Passes go from → to: Opus 5.5 202 → 219,
+GPT-6.1-sol 154 → 166, DeepSeek-V4.1-Flash 135 → 144, Muse-Spark 116 → 128,
+GLM-5.3 72 → 75, Granite-5.0 68 → 75.
+
+**Paper replication.** The paper graded upstream's files as released. Build
+with `--build-arg CHIPBENCH_FIXES=0` to get them untouched, with upstream's
+checker (only the missing-output hole stays closed). The replication tables
+below use that build.
 
 Oracle note: the CPU-IP golden code uses `` `define `` macros that only `test.sv`
 declares, and `test.sv` compiles after the answer, so `solution.sh` restates

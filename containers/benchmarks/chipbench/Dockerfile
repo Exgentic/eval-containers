@@ -37,11 +37,14 @@ RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-ins
 FROM python:3.12-slim AS data
 ARG BENCHMARK_VERSION
 ARG TOOLBOX_REF
+# 1 = repair the upstream task defects that no answer could pass (README,
+# "Fixed upstream defects"); 0 = upstream's files untouched, for paper replication.
+ARG CHIPBENCH_FIXES=1
 COPY materialize.py /materialize.py
 RUN python3 -c "import urllib.request as u; u.urlretrieve('https://codeload.github.com/zhongkaiyu/ChipBench/tar.gz/${BENCHMARK_VERSION}', '/tmp/cb.tgz'); u.urlretrieve('https://codeload.github.com/zhongkaiyu/ChipBench/tar.gz/${TOOLBOX_REF}', '/tmp/tb.tgz')" && \
     mkdir /src /tb && tar -xzf /tmp/cb.tgz -C /src --strip-components=1 && \
     tar -xzf /tmp/tb.tgz -C /tb --strip-components=1 && \
-    python3 /materialize.py /src /tasks && \
+    CHIPBENCH_FIXES=${CHIPBENCH_FIXES} python3 /materialize.py /src /tasks && \
     cp -r /tb/Tool_Box/crosslang_verify /crosslang_verify && \
     find /crosslang_verify -name __pycache__ -prune -exec rm -rf {} +
 # One deviation, closing a hole: the checker's Python comparison skips any output
@@ -62,6 +65,80 @@ new = """                if (it == py_outputs[i].end()) {{
 """
 assert src.count(old) == 1, "crosslang_verify's Python comparison changed"
 open(p, "w").write(src.replace(old, new))
+PY
+
+# Second deviation, checker bugs that kept 15 tasks from ever building (README):
+# - its line regex read ports from every module in ref.sv and, on a
+#   parameterised width ([DATA_W-1:0]), took the type keyword (wire/reg/logic)
+#   as the port name. Read the top module's ports from Verilator's own
+#   elaboration instead, and the C++ names Verilator gives ports it renames
+#   (`set` -> `__SYM__set`), which the generated testbench then uses;
+# - is_clk_signal looks at the first input only, so a design whose clk is not
+#   its first port was built as combinational, referencing an undeclared clk.
+# Skipped with CHIPBENCH_FIXES=0, like the task fixes.
+RUN python3 - <<'PY'
+import os, sys
+if os.environ["CHIPBENCH_FIXES"] == "0":
+    sys.exit()
+p = "/crosslang_verify/tools/extract_ports.py"
+src = open(p).read()
+head = "def extract_ports_from_verilog(verilog_path):"
+tail = "def extract_ports_from_json(json_path):"
+assert src.count(head) == 1 and src.count(tail) == 1, "crosslang_verify's port parser changed"
+new = '''CPP_RENAMED = []  # ports Verilator renames in C++, set by the call below
+
+
+def extract_ports_from_verilog(verilog_path):
+    """Ports of the top module, as Verilator elaborates them: [(name, width)]."""
+    import os, re, subprocess, tempfile, xml.etree.ElementTree as ET
+    with tempfile.TemporaryDirectory() as tmp:
+        subprocess.run(
+            ["verilator", "--xml-only", "-Wno-fatal", "--top-module", "RefModule",
+             "-Mdir", tmp, os.path.abspath(verilog_path)],
+            check=True, capture_output=True)
+        root = ET.parse(f"{tmp}/VRefModule.xml").getroot()
+        subprocess.run(
+            ["verilator", "--cc", "-Wno-fatal", "--top-module", "RefModule",
+             "-Mdir", tmp, os.path.abspath(verilog_path)],
+            check=True, capture_output=True)
+        CPP_RENAMED[:] = re.findall(r"__SYM__(\\w+)", open(f"{tmp}/VRefModule.h").read())
+    types = {t.get("id"): t for t in root.iter() if t.get("id")}
+
+    def width(dtype_id):
+        t = types[dtype_id]
+        if t.get("left") is not None:
+            return abs(int(t.get("left")) - int(t.get("right"))) + 1
+        return width(t.get("sub_dtype_id")) if t.get("sub_dtype_id") else 1
+
+    top = next(m for m in root.iter("module") if m.get("origName") == "RefModule")
+    inputs, outputs = [], []
+    for v in top.findall("var"):
+        if v.get("dir") in ("input", "output"):
+            (inputs if v.get("dir") == "input" else outputs).append(
+                (v.get("origName") or v.get("name"), width(v.get("dtype_id"))))
+    return inputs, outputs
+
+
+'''
+open(p, "w").write(src[: src.index(head)] + new + src[src.index(tail):])
+
+p = "/crosslang_verify/tools/clk.py"
+src = open(p).read()
+old = "    for input in inputs:\n"
+new = "    if any(name.lower() == 'clk' for name, _ in inputs):\n        return True\n" + old
+assert src.count(old) == 1, "crosslang_verify's clock detection changed"
+open(p, "w").write(src.replace(old, new))
+
+p = "/crosslang_verify/src/generate_testbench.py"
+src = open(p).read()
+old = "    code += _gen_results(duts, is_sequential)\n    return code\n"
+new = """    code += _gen_results(duts, is_sequential)
+    for name in extract_ports.CPP_RENAMED:
+        code = re.sub(rf"\\b(ref|dut)->{name}\\b", rf"\\1->__SYM__{name}", code)
+    return code
+"""
+assert src.count(old) == 1, "crosslang_verify's testbench generator changed"
+open(p, "w").write("import re\n" + src.replace(old, new))
 PY
 
 FROM ubuntu:22.04
