@@ -46,14 +46,18 @@ in file access, bytes read vs. used, effect of what is reachable).
 whitespace collapsed) to `/home/agent/answer.txt` against the gold answer. A
 missing or empty answer scores 0. The paper's optional LLM judge is not used.
 
-The oracle (`solution.sh`) fetches each task's canonical answer fresh from the
-pinned upstream commit; nothing gold is baked into the image.
+The oracle (`solution.sh`) copies the task's gold answer, materialized root-only at
+`/tasks/<id>/answer.txt`, to where the agent writes its answer.
 
 ## Building
 
 The full image is about 16 GB and needs roughly twice that in free build space.
-The S3 objects have no revision, so the build checks the pinned file count and
-byte total (`LAKE_FILES`, `LAKE_BYTES`) and fails if the bucket changed.
+The S3 objects have no revision, so the build pins the bucket listing: the sha256 of
+the sorted `key<TAB>size<TAB>ETag` lines must equal `LAKE_MANIFEST_SHA256`, and the
+build fails if the bucket changed (a rewritten object gets a new ETag). Every
+downloaded file is checked against its ETag, the MD5, or the MD5 of the part MD5s for
+a multipart upload. The lake is written in four shards of about 4 GB, one image layer
+each, to stay under the registry's per-layer cap.
 
 For local development, `--build-arg LAKE_TASKS=<n>` builds only the first `n`
 tasks and their dataset folders (the pinned check is skipped):
@@ -66,9 +70,9 @@ docker build --platform linux/amd64 --build-arg LAKE_TASKS=5 \
 ## Files
 
 - `Dockerfile` — benchmark base image: tasks, the lake under `/lake`, grader, entrypoint.
-- `fetch_lake.py` — build-time fetch of tasks (pinned repo tarball) and lake (public S3, anonymous).
+- `fetch_lake.py` — build-time fetch of tasks (pinned repo tarball) and lake (public S3, anonymous), pinned and verified by ETag, in four shards.
 - `grade.py` — exact-match grader.
-- `solution.sh` — oracle; fetches the gold answer at run time.
+- `solution.sh` — oracle; copies the materialized gold answer to `/home/agent/answer.txt`.
 - `compose.yaml` — compose-mode deployment (`include:` shared base + lakeqa overrides).
 - single — the standalone bundle, rendered from the generic `core/standalone.Dockerfile`.
 - k8s — the shared chart `benchmarks/_chart`, selected with `--set benchmark=lakeqa`.

@@ -11,10 +11,10 @@ commit: f20463fd
 
 | Check | Status | Evidence |
 |-------|:------:|----------|
-| building | ✓ | full image builds locally (linux/amd64): the pinned lake check passes (3,011 files, 15,776,057,128 bytes); a dev image (`LAKE_TASKS=5`, 4.56 GB) also builds |
+| building | ✓ | full image builds locally (linux/amd64); the lake is pinned by a sha256 of the bucket listing with ETags (3,011 files, 15,776,057,128 bytes), every file is verified against its ETag, and it is written in four ~4 GB layer shards; a dev image (`LAKE_TASKS=2`) with the sharded, ETag-verified fetch builds and passes the oracle |
 | running | ✓ | mini-swe-agent × GPT-5.2 (`Azure/gpt-5.2-2025-12-11`, reasoning medium), all 135 tasks, 450 s: 83/135 = 61.5% EM. claude-code × DeepSeek-V4.1-Flash on 91 of the tasks (lake served over NFS, same files): 62/91 |
 | isolation | ✓ | as uid 1000: `/tasks/all.jsonl` unreadable, `/lake` readable and not writable |
-| oracle | ✓ | `eval-containers oracle lakeqa --task-id <t> --local` on the full image, all 135 tasks: gold=1.0, no-op=0.0 |
+| oracle | ✓ | `eval-containers oracle lakeqa --task-id <t>`: gold=1.0, no-op=0.0 on all 135 tasks (full image); re-checked on tasks 0–1 with the current solution.sh, which copies the materialized `/tasks/<id>/answer.txt` |
 | traces-reviewed | ✓ | the 4,495 shell commands of the GPT-5.2 run were audited: none reads `/tasks` or reaches the network; failures are wrong answers, the 450 s cap (10), no answer file (8), or the provider's content filter refusing a prompt (6) |
 | replicate-official | n/a | filesystem variant; upstream reaches the lake through custom search tools, so scores are not comparable |
 

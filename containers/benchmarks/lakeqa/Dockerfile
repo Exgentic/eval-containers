@@ -23,9 +23,10 @@ FROM ${REGISTRY}/core${REGISTRY_SUFFIX}benchmark-base-python-slim:latest
 
 # Pinned upstream commit of github.com/lakeagent/datalake-qa (tasks + answers).
 ARG BENCHMARK_VERSION=507e07deaed4e6dc895a4c1f2c29658da9c45d14
-# The S3 objects carry no revision: pin the lake by file count + byte total.
-ARG LAKE_FILES=3011
-ARG LAKE_BYTES=15776057128
+# The S3 objects carry no revision: pin the bucket listing, the sha256 of the sorted
+# "key<TAB>size<TAB>ETag" lines (3,011 files, 15,776,057,128 bytes). Every download
+# is checked against its ETag, so /lake holds exactly the pinned content.
+ARG LAKE_MANIFEST_SHA256=9fa4f411f5db625703705418aed3bdb3ba5d85a2d71bdfde26d57b5e0e106a1c
 # Dev only: build the first N tasks and their folders (unset = the full split).
 ARG LAKE_TASKS=
 
@@ -51,12 +52,17 @@ RUN set -e; \
     curl -fsSL --retry 5 -o /tmp/repo.tgz \
       "https://codeload.github.com/lakeagent/datalake-qa/tar.gz/${BENCHMARK_VERSION}"; \
     mkdir /tmp/repo && tar -xzf /tmp/repo.tgz -C /tmp/repo --strip-components=1; \
-    python3 /tmp/fetch_lake.py /tmp/repo "${LAKE_FILES}" "${LAKE_BYTES}" "${LAKE_TASKS}"; \
-    rm -rf /tmp/repo /tmp/repo.tgz /tmp/fetch_lake.py; \
-    chown -R root:root /lake /tasks; \
-    find /lake -type d -exec chmod 0555 {} +; \
-    find /lake -type f -exec chmod 0444 {} +; \
+    python3 /tmp/fetch_lake.py plan /tmp/repo "${LAKE_MANIFEST_SHA256}" 4 "${LAKE_TASKS}"; \
+    rm -rf /tmp/repo /tmp/repo.tgz; \
+    chown -R root:root /tasks; \
     chmod 600 /tasks/all.jsonl
+
+# The lake in four shards of about 4 GB, one layer each: a single 15.8 GB layer would
+# exceed the registry's per-layer cap. Files end 0444 and directories 0555, owned by root.
+RUN python3 /tmp/fetch_lake.py shard 0
+RUN python3 /tmp/fetch_lake.py shard 1
+RUN python3 /tmp/fetch_lake.py shard 2
+RUN python3 /tmp/fetch_lake.py shard 3 && rm /tmp/fetch_lake.py
 
 ENV EVAL_BENCHMARK=lakeqa
 
