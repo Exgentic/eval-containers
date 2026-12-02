@@ -57,6 +57,7 @@
  "itbench": 10,
  "kernelbench": 250,
  "kumo": 250,
+ "lakeqa": 135,
  "legalbench": 19000,
  "livecodebench": 880,
  "longbench": 3750,
