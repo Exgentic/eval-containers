@@ -7,7 +7,7 @@ Anthropic Claude Code: Anthropic's official command-line coding agent.
 | Field | Value |
 |-------|-------|
 | Upstream | [anthropics/claude-code](https://github.com/anthropics/claude-code) |
-| Version | `2.1.329` |
+| Version | `2.1.334` |
 | Install mechanism | npm (`@anthropic-ai/claude-code`) |
 | Language runtime | Node.js 22 |
 
@@ -23,7 +23,7 @@ When the launch sets `EVAL_MODEL_CONTEXT_WINDOW` ([agents rules 25–26](../../.
 
 ## Version
 
-Pinned to `2.1.329` at image build time. Override with `EVAL_AGENT_VERSION=<ref>` at build or run time — see [RULES.md](../RULES.md) principle 9.
+Pinned to `2.1.334` at image build time. Override with `EVAL_AGENT_VERSION=<ref>` at build or run time — see [RULES.md](../RULES.md) principle 9.
 
 ## Files
 
