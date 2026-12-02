@@ -37,22 +37,22 @@ commit: (pending)
 
 | Metric | Value |
 |--------|-------|
-| image | ? (~5.8 GB expected: 5.7 GB of 48 kHz wav) |
+| image | 4.3 GB compressed, 5.5 GB unpacked (5.4 GB of wav under `/tasks`) |
 | per-task multiplier | shared-env (×1) |
 
 ## Speed
 
 | Metric | Value |
 |--------|-------|
-| build | ? (one 5.3 GB download) |
+| build | ~6.5 min locally, mostly the one 5.3 GB download |
 | grade | ? (one judge call per rubric, 3.8 on average) |
-| end-to-end | ? (one model request per task) |
+| end-to-end | 51 s for task 0 on exgentic-ns (gemini-3.1-pro-preview; one retried empty reply) |
 
 ## Cost
 
 | Metric | Value |
 |--------|-------|
-| per task | ? (one audio completion + ~3.8 text judge calls) |
+| per task | $0.029 for task 0 (gemini-3.1-pro-preview; 2 audio completions, 1 judge call) |
 | full suite | ? (452 audio completions + 1,712 judge calls) |
 
 ## Distribution — is it shipped?

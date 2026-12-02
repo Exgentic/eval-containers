@@ -61,11 +61,18 @@ The harness prints the reply, and the launcher keeps it as
 task scores 0. Upstream's history builder skips an empty assistant turn, and
 the harness does the same. One conversation has one.
 
-The audio is 48 kHz wav, kept byte-for-byte as upstream ships it. The largest
-conversation is about 92 MB once base64'd. The image therefore raises the
-edge's request cap to 128 MiB (`EDGE_MAX_REQUEST_BYTES`; the default of 64 MiB
-would refuse 9 conversations). That still fits Gemini's 100 MB inline-request
-limit and bifrost's default 100 MB body limit.
+The audio is mono 16-bit wav, kept byte-for-byte as upstream ships it: mostly
+48 kHz, with some files at 24, 44.1, 96 and 192 kHz. A request is 12 MB at the
+median and 92 MB at most once base64'd. The image therefore raises the edge's
+request cap to 128 MiB (`EDGE_MAX_REQUEST_BYTES`; the default of 64 MiB would
+refuse 9 conversations).
+
+**The endpoint must accept requests of about 93 MB.** A smaller body limit
+refuses the longest conversations before the model sees them. The harness then
+exits non-zero, so the task is recorded as errored, not scored. On the
+ete-litellm proxy, which caps a request at 50 MB (`HTTP 413`), that is 13 tasks:
+26, 29, 139, 176, 177, 179, 264, 271, 282, 341, 344, 379 and 418. Ten of them
+are Voice Editing. The audio is not resampled to fit.
 
 Knobs (runtime env, read by the harness):
 

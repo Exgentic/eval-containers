@@ -12,7 +12,7 @@
 # to the gateway as `input_audio` parts and prints the reply; /grade.sh
 # (grade.py) runs upstream's rubric judge on it. Pairs only with `native` (12b).
 #
-# Data: HuggingFace ScaleAI/audiomc (MIT, ungated), one 5.3 GB parquet of 48 kHz
+# Data: HuggingFace ScaleAI/audiomc (MIT, ungated), one 5.3 GB parquet of mono
 # wav. The audio is kept byte-for-byte as upstream ships it.
 
 ARG REGISTRY=ghcr.io/exgentic
@@ -26,7 +26,7 @@ ENV BENCHMARK_VERSION=${BENCHMARK_VERSION}
 # One flat directory per task (rules 15, 16): id.txt, axis.txt, rubric.json,
 # turns.json ([{audio, user, assistant}] — `user` is the transcript, for the
 # judge only) and user_<n>.wav. Read a row group at a time: the table is 5.3 GB.
-# chmod in the same layer, so the 5.7 GB of wav is not stored twice.
+# chmod in the same layer, so the 5.4 GB of wav is not stored twice.
 RUN python3 <<'PYEOF' && chmod -R go-rwx /tasks
 import json, os, urllib.request, pyarrow.parquet as pq
 
