@@ -2,8 +2,9 @@
 name: add-benchmark
 description: >-
   Use when adding a new benchmark image to the fleet — a Dockerized task plus
-  verifier that evaluates an agent. Starts by checking with the user that the
-  benchmark's license lets us publish it in our public GHCR, then walks the
+  verifier that evaluates an agent. Starts by checking the benchmark's licenses
+  and telling the user whether it can likely be redistributed in our public
+  GHCR, then walks the
   directory layout, the five
   authored files, the two version knobs, required labels, and the three
   deployment surfaces. For packaging the AI system that runs *inside* a
@@ -19,29 +20,31 @@ before starting. A copyable starting point lives at
 [`assets/TEMPLATE.md`](assets/TEMPLATE.md) — the steps below tell you how to use
 it and why each piece exists.
 
-## Before you start: ask the legal question
+## Before you start: check the license
 
 Do this every time, before writing any file. Adding a benchmark publishes it in
-our public GHCR, so skipping this means it could ship there without anyone
-having agreed that its license allows it.
+our public GHCR, so skipping this could ship data there that its license does
+not let us redistribute.
 
-1. **Find every license involved.** That means the dataset (the Hugging Face
-   card or repo `LICENSE`), the upstream harness or grader code, and any
-   third-party base image the `FROM` line pulls. Note each license and any
-   terms the dataset card adds, such as "research use only", "no
-   redistribution", a gated-access agreement, or a ban on training.
-2. **Ask the user and stop until they answer.** Show what you found with
-   links, then ask whether these licenses let us publish the benchmark's data
-   and code in our public GHCR (`ghcr.io/exgentic`). Ask even when the license
-   looks permissive, because the user makes this call and you don't. Don't
-   treat a missing license as permission.
-3. **Act on the answer.** If it is no, stop and tell the user that the
-   benchmark can't be added. No mechanism keeps a benchmark out of GHCR, and
-   the nightly channel publishes every changed image from `main`, so merging it
-   publishes it (`.agents/benchmarks/RULES.md:30a`).
-4. **Keep the answer for the README.** When you write `README.md` in step 1
-   below, give it a `## License` section with each license and its link, the
-   answer, who gave it, and the date (`.agents/benchmarks/RULES.md:30`).
+1. **Collect the license details.** Look at the dataset card, the upstream
+   repository and any third-party base image the `FROM` line pulls, and note:
+   - the dataset license and the code license, separately, each with a link;
+   - the creators' country;
+   - any extra terms: a gate, non-commercial or research-only use, a DMCA
+     notice or a withdrawn dataset, encrypted or canary data, third-party
+     content inside the dataset, or a request not to expose it publicly.
+
+   Don't treat a missing license as permission.
+2. **Tell the user the likely outcome.** Show the details with links, then
+   give one of two verdicts:
+   - **Should be OK to redistribute.** Continue with the steps below.
+   - **Can't be redistributed.** Stop and tell the user why. No mechanism keeps
+     a benchmark out of GHCR, and the nightly channel publishes every changed
+     image from `main`, so merging it would publish the data
+     (`.agents/benchmarks/RULES.md:30a`).
+3. **Keep the details for the README.** When you write `README.md` in step 1
+   below, give it a `## License` section with the details, the verdict and the
+   date (`.agents/benchmarks/RULES.md:30`).
 
 ## Pick the benchmark shape
 
@@ -251,8 +254,8 @@ answer, and any attached files from `EVAL_TASK_ID` alone
   benchmark contract this skill produces (self-contained, version knobs,
   isolation, three-phase execution, task format, scoring, labels, the three
   deployment surfaces, and testing).
-- `.agents/benchmarks/RULES.md:30-30a` — license clearance before the benchmark
-  merges.
+- `.agents/benchmarks/RULES.md:30-30a` — the license record, and no merge of
+  data that can't be redistributed.
 
 ## References
 
