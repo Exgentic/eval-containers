@@ -3,7 +3,7 @@
 ARG REGISTRY=ghcr.io/exgentic
 ARG REGISTRY_SUFFIX=/
 FROM ${REGISTRY}/core${REGISTRY_SUFFIX}agent-base-node:latest
-ARG AGENT_VERSION=2.1.329
+ARG AGENT_VERSION=2.1.334
 LABEL eval.type="agent"
 LABEL eval.agent.name="claude-code"
 LABEL eval.agent.description="Anthropic Claude Code CLI"
