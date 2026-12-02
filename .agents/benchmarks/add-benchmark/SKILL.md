@@ -2,8 +2,8 @@
 name: add-benchmark
 description: >-
   Use when adding a new benchmark image to the fleet — a Dockerized task plus
-  verifier that evaluates an agent. Starts by asking the user whether we may
-  use the benchmark and redistribute it in our public GHCR, then walks the
+  verifier that evaluates an agent. Starts by checking with the user that the
+  benchmark's license lets us publish it in our public GHCR, then walks the
   directory layout, the five
   authored files, the two version knobs, required labels, and the three
   deployment surfaces. For packaging the AI system that runs *inside* a
@@ -21,29 +21,27 @@ it and why each piece exists.
 
 ## Before you start: ask the legal question
 
-Do this every time, before writing any file. Skipping it means a benchmark can
-reach the public registry without anyone having agreed that we may ship it.
+Do this every time, before writing any file. Adding a benchmark publishes it in
+our public GHCR, so skipping this means it could ship there without anyone
+having agreed that its license allows it.
 
 1. **Find every license involved.** That means the dataset (the Hugging Face
    card or repo `LICENSE`), the upstream harness or grader code, and any
    third-party base image the `FROM` line pulls. Note each license and any
    terms the dataset card adds, such as "research use only", "no
    redistribution", a gated-access agreement, or a ban on training.
-2. **Ask the user two questions and stop until they answer.** Show what you
-   found with links, then ask:
-   - **Use:** may we use this benchmark to run evaluations?
-   - **Redistribute:** may we publish images that contain its data or code in
-     our GHCR (`ghcr.io/exgentic`), which is public?
-
-   Ask these even when the license looks permissive, because the user makes
-   this call and you don't. Don't treat a missing license as permission.
-3. **Act on the answers.** If either answer is no, stop and tell the user that
-   the benchmark can't be added. No mechanism keeps a benchmark out of GHCR, and
+2. **Ask the user and stop until they answer.** Show what you found with
+   links, then ask whether these licenses let us publish the benchmark's data
+   and code in our public GHCR (`ghcr.io/exgentic`). Ask even when the license
+   looks permissive, because the user makes this call and you don't. Don't
+   treat a missing license as permission.
+3. **Act on the answer.** If it is no, stop and tell the user that the
+   benchmark can't be added. No mechanism keeps a benchmark out of GHCR, and
    the nightly channel publishes every changed image from `main`, so merging it
    publishes it (`.agents/benchmarks/RULES.md:30a`).
-4. **Keep the answers for the README.** When you write `README.md` in step 1
-   below, give it a `## License` section with each license and its link, both
-   answers, who gave them, and the date (`.agents/benchmarks/RULES.md:30`).
+4. **Keep the answer for the README.** When you write `README.md` in step 1
+   below, give it a `## License` section with each license and its link, the
+   answer, who gave it, and the date (`.agents/benchmarks/RULES.md:30`).
 
 ## Pick the benchmark shape
 
