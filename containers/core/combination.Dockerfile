@@ -55,17 +55,19 @@ FROM ${BENCHMARK_IMAGE}
 ARG AGENT_VERSION
 
 # ─── Agent layer ─────────────────────────────────────────────────────
-COPY --link --from=agent /opt/agent/install.sh /tmp/agent-install.sh
 COPY --link --from=agent /opt/agent/ /opt/agent/
 # Agent launch script lives at the image root, not under /opt/agent/ — copy it too.
 COPY --link --from=agent /run.sh /run.sh
 RUN chmod +x /run.sh
+# apt's `_apt` user writes to /tmp; a COPY --link into /tmp once reset it to
+# 0755 and every agent's apt-get failed silently (#851).
+RUN test "$(stat -c '%a' /tmp)" = 1777
 # Reinstalling agents resolve their version from the agent image's
 # /opt/agent/VERSION (written from the agent's ARG AGENT_VERSION), unless this
 # build overrides it via --build-arg AGENT_VERSION. Single source of truth, so
 # install and label can never disagree (RULES.md principle 9).
 RUN AGENT_VERSION="${AGENT_VERSION:-$(cat /opt/agent/VERSION 2>/dev/null)}" \
-      bash /tmp/agent-install.sh && rm /tmp/agent-install.sh
+      bash /opt/agent/install.sh
 
 # ─── Drop-privileges helper ──────────────────────────────────────────
 # gosu lets `run`/`run-agent` switch root → agent uid before launching the

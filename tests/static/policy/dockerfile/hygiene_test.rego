@@ -52,6 +52,22 @@ test_todo_substring_not_flagged if {
 	count(deny) == 0 with input as [comment("TODOS and myTODO are fine")]
 }
 
+# ── copy_link_into_tmp ──────────────────────────────────────────────
+
+copy(flags, src, dest) := {"Cmd": "copy", "Flags": flags, "Value": [src, dest]}
+
+test_copy_link_into_tmp_fires if {
+	count(deny) == 1 with input as [copy(["--link", "--from=agent"], "/opt/agent/install.sh", "/tmp/agent-install.sh")]
+}
+
+test_copy_link_elsewhere_passes if {
+	count(deny) == 0 with input as [copy(["--link", "--from=agent"], "/opt/agent/", "/opt/agent/")]
+}
+
+test_plain_copy_into_tmp_passes if {
+	count(deny) == 0 with input as [copy([], "install.sh", "/tmp/install.sh")]
+}
+
 # ── silent_pip_fallback ─────────────────────────────────────────────
 
 test_silent_pip_devnull_fires if {

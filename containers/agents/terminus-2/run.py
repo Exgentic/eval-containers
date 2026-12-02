@@ -69,10 +69,10 @@ class LocalEnvironmentShim:
     async def attach(self):
         pass
 
-    def is_dir(self, path, user=None):
+    async def is_dir(self, path, user=None):
         return Path(path).is_dir()
 
-    def is_file(self, path, user=None):
+    async def is_file(self, path, user=None):
         return Path(path).is_file()
 
     async def upload_file(self, source_path, target_path):
@@ -121,12 +121,16 @@ async def main():
     # cap on chat completions, so nothing is reserved.
     window = os.environ.get("EVAL_MODEL_CONTEXT_WINDOW")
     model_info = {"max_input_tokens": int(window)} if window else None
+    # EVAL_AGENT_REASONING_EFFORT goes to Terminus-2's reasoning_effort, which
+    # it sends as is on every chat completion (unset -> nothing sent).
+    effort = os.environ.get("EVAL_AGENT_REASONING_EFFORT") or None
 
     agent = Terminus2(
         logs_dir=logs_dir,
         model_name=model,
         api_base=api_base,
         temperature=0.7,
+        reasoning_effort=effort,
         llm_kwargs=llm_kwargs,
         model_info=model_info,
     )

@@ -6,7 +6,7 @@ Read `RULES.md` first. Every benchmark ships two authored files plus the Dockerf
 |------|---------|-------|
 | `Dockerfile` | Build the benchmark base image (tasks + verifier) | Per-benchmark |
 | `compose.yaml` | Compose-mode deployment artifact | ~7 lines — `include:` shared base + benchmark overrides |
-| `README.md` | Docs | At-a-glance table + agent contract + grading + run examples |
+| `README.md` | Docs | At-a-glance table + agent contract + grading + run examples + `## License` (licenses, extra terms, redistribution verdict, date) |
 | `benchmarks/_chart/presets/<name>.yaml` *(optional)* | k8s bespoke topology | Only for complex benchmarks — adds sidecars/Deployments/Services via the chart's composition hooks |
 
 The **single-container** surface (the standalone bundle) renders from the one generic `core/standalone.Dockerfile` and the **k8s** surface from the shared chart `benchmarks/_chart` (`--set benchmark=<name>`) — neither needs a per-benchmark file. So `compose.yaml` is the only per-benchmark deploy file, and it's uniform across simple benchmarks — copy `benchmarks/aime/` and substitute the name. Complex benchmarks (with bespoke services) diverge in `compose.yaml` (extra services after the `include:`) and add a `benchmarks/_chart/presets/<name>.yaml` (Deployments/Services via the chart's `extraManifests` and other hooks). See `benchmarks/aime/` for the canonical reference and `benchmarks/_chart/` for the shared k8s chart.
