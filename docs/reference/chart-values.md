@@ -24,7 +24,7 @@ in the chart. Per-run axes arrive via `--set` (or the CLI). See
 | `model` | — *(required)* | `--model` — the `<provider>/<model>` handle the gateway routes (the runner's clean label is derived from it) |
 | `apiKeyHeader` | `""` | `--api-key-header` — upstream credential header; empty uses wire-native auth; Bifrost requires `EVAL_MODEL_API=openai` in `gatewayExtraEnv`; see [edge configuration](../../containers/core/edge/README.md#configuration) |
 | `gatewayEnabled` | `false` | set by `--gateway` / `--gateway-tag` — run the gateway sidecar; off, the edge forwards straight to the upstream |
-| `offlineGateway` | `{podSelector: {}, port: ""}` | the platform overlay — the labels and port of the in-namespace gateway Service an offline benchmark's egress NetworkPolicy allows; an offline run without it, or with `gatewayEnabled`, is refused (#753) |
+| `offlineGateway` | `{podSelector: {}, port: "", url: ""}` | the platform overlay — the labels and port of the in-namespace gateway Service an offline benchmark's egress NetworkPolicy allows; an offline run without it, or with `gatewayEnabled`, is refused (#753). `url` is set when it is one of this repo's gateways (kind's `eval-gateway`): the runner's edge then keeps the protocol namespace and holds no credential |
 | `dnsNamespace` | `kube-system` | the platform overlay (`openshift-dns`) — the namespace of the cluster DNS, the only one that policy lets an offline pod reach, on the DNS ports |
 | `gatewayImage` | `bifrost` | `--gateway` — the proxy backend (`bifrost` / `litellm` / `portkey`, or a pinned per-model image) |
 | `gatewayTag` | `latest` | `--gateway-tag` |

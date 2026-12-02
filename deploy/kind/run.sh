@@ -44,9 +44,9 @@ Cluster / output:
   --cluster <name>      kind cluster name (default: eval)
   --output-path <p>     node dir mounted at /output (default: /eval-output)
   --repo-dir <p>        repo root (default: two levels up from this script)
-  --values <f>          an extra chart values file (repeatable) — an offline
-                        benchmark needs one naming offlineGateway, the
-                        in-cluster gateway Service its egress is limited to
+  --values <f>          an extra chart values file (repeatable), over
+                        values-kind.yaml, which names create.sh's eval-gateway
+                        as the offline gateway
 
 Build / run control:
   --run-id <id>         name this run; rerunning an id skips tasks it already
@@ -211,7 +211,7 @@ SET=(--set "benchmark=$BENCHMARK" --set "agent=$AGENT" --set "task=$TASK"
      --set "model=$MODEL" --set "gatewayImage=$GATEWAY"
      --set "registry=$REGISTRY"
      --set "outputVolume.hostPath.path=$OUTPUT_PATH" --set "outputSubPath=$SUB"
-     --set "runId=$RUN_ID" ${VALUES[@]+"${VALUES[@]}"})
+     --set "runId=$RUN_ID" -f "$REPO_DIR/deploy/kind/values-kind.yaml" ${VALUES[@]+"${VALUES[@]}"})
 # Rerun a task the run id already holds a result for, instead of skipping it.
 ${FORCE_RUN:-false} && SET+=(--set "force=true")
 # The chart runs no gateway sidecar unless asked; naming one with --gateway asks.

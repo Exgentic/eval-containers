@@ -404,6 +404,26 @@ if out=$(helm template egress-probe "$CHART" -f "$GW" --set benchmark=$offline -
 elif [[ "$out" != *'omit --gateway'* ]]; then
   echo "FAIL egress: the gateway-sidecar refusal was unclear: $out"; fail=$((fail + 1))
 fi
+# offlineGateway.url names one of this repo's gateways: the offline runner's edge
+# forwards to it keeping the namespace, and holds no credential. An online run
+# is unchanged by it, and a provider's custom auth header is refused with it.
+URL=(--set offlineGateway.url=http://probe-gateway:4000)
+out=$(helm template egress-probe "$CHART" -f "$GW" --set benchmark=$offline --set ephemeral=true "${URL[@]}" 2>&1)
+for want in '{ name: EDGE_UPSTREAM,               value: "gateway" }' \
+            '{ name: OPENAI_API_BASE,             value: "http://probe-gateway:4000" }' \
+            '{ name: OPENAI_API_KEY,              value: "sk-proxy" }'; do
+  grep -qF "$want" <<<"$out" || { echo "FAIL egress: offlineGateway.url did not render $want"; fail=$((fail + 1)); }
+done
+read -r online _ <<<"$ONLINE"
+helm template egress-probe "$CHART" --set benchmark="$online" --set ephemeral=true "${URL[@]}" 2>&1 |
+  grep -qF '{ name: EDGE_UPSTREAM,               value: "provider" }' ||
+  { echo "FAIL egress: offlineGateway.url changed an online run's upstream"; fail=$((fail + 1)); }
+if out=$(helm template egress-probe "$CHART" -f "$GW" --set benchmark=$offline --set ephemeral=true "${URL[@]}" \
+  --set apiKeyHeader=CUSTOM_API_KEY 2>&1); then
+  echo "FAIL egress: apiKeyHeader with offlineGateway.url rendered instead of being refused"; fail=$((fail + 1))
+elif [[ "$out" != *'offlineGateway.url names a gateway'* ]]; then
+  echo "FAIL egress: the apiKeyHeader/offlineGateway.url refusal was unclear: $out"; fail=$((fail + 1))
+fi
 # The label is the truth: a --set cannot take an offline benchmark online.
 helm template egress-probe "$CHART" -f "$GW" --set benchmark=$offline --set ephemeral=true \
   --set internet=true 2>&1 | grep -q '^kind: NetworkPolicy$' ||

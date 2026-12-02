@@ -5,6 +5,7 @@
        without a map. (benchmarks/RULES.md 24h.) */ -}}
 {{- $taskmap := $.Files.Get (printf "task-profiles/%s.json" $v.benchmark) | default "{}" | fromJson -}}
 {{- $active := index $taskmap (toString $v.task) | default list -}}
+{{- $offlineURL := and (eq $v.internet "false") $v.offlineGateway.url | default "" -}}
 {{- if and ($v.perTask | default false) $v.datasetSize -}}
 {{- fail "per-task benchmarks bake one eval image per task and cannot use a dataset (Indexed) Job — run one Job per task (omit datasetSize)" -}}
 {{- end -}}
@@ -17,6 +18,9 @@
 {{- if eq $v.internet "false" -}}
 {{- if $v.gatewayEnabled -}}
 {{- fail (printf "%s is offline (EVAL_INTERNET=false), and a gateway sidecar would share the agent's way out; omit --gateway (or set gatewayEnabled=false), so the runner reaches the offline gateway" $v.benchmark) -}}
+{{- end -}}
+{{- if and $v.offlineGateway.url $v.apiKeyHeader -}}
+{{- fail "apiKeyHeader is for a provider upstream; offlineGateway.url names a gateway, which holds the credential itself" -}}
 {{- end -}}
 {{- if or (empty $v.offlineGateway.podSelector) (not $v.offlineGateway.port) -}}
 {{- fail (printf "%s is offline (EVAL_INTERNET=false), so its only way out is an in-namespace gateway Service, which eval-secrets' OPENAI_API_BASE names; set offlineGateway.podSelector to its pods' labels and offlineGateway.port to its port (deploy/values-openshift.yaml does)" $v.benchmark) -}}
@@ -184,6 +188,11 @@ spec:
             - { name: EVAL_MODEL,                  value: {{ $v.model | quote }} }
             {{- if $v.gatewayEnabled }}
             - { name: OPENAI_API_BASE,             value: "http://localhost:4000" }
+            {{- else if $offlineURL }}
+            # An offline run whose gateway Service is one of this repo's gateways:
+            # it serves the protocol namespaces and holds the credential (#753).
+            - { name: EDGE_UPSTREAM,               value: "gateway" }
+            - { name: OPENAI_API_BASE,             value: {{ $offlineURL | quote }} }
             {{- else }}
             # No gateway: the edge is the only proxy, so it gets the real upstream
             # and credential, and must not keep the protocol namespace on the wire.
@@ -206,7 +215,7 @@ spec:
             - { name: OPENAI_BASE_URL,             value: "http://localhost:4000/openai/v1" }
             - { name: GOOGLE_GEMINI_BASE_URL,      value: "http://localhost:4000/genai" }
             - { name: ANTHROPIC_API_KEY,           value: "sk-proxy" }
-            {{- if $v.gatewayEnabled }}
+            {{- if or $v.gatewayEnabled $offlineURL }}
             - { name: OPENAI_API_KEY,              value: "sk-proxy" }
             {{- else }}
             - name: OPENAI_API_KEY

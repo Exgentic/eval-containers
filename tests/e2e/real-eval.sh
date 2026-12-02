@@ -281,17 +281,20 @@ esac
 # refs, loads them into the node, reads the dataset size off an image label and
 # composes the output path — several hundred lines that only a cluster can
 # exercise. Give it the images it will look for and let it drive.
-step "drive deploy/kind/run.sh"
-# The offline gateway as a values file, the way an operator layers one.
-GWV=$(mktemp)
-printf 'offlineGateway:\n  podSelector: { app: stub-upstream }\n  port: 4000\n' >"$GWV"
+step "drive deploy/kind/create.sh and run.sh"
+# create.sh runs the real gateway image as the offline gateway, upstream of
+# stub-upstream, and run.sh points the offline run at it by default (#753).
+# The upstream is reachable only from the cluster, so the probe is skipped.
+OPENAI_API_KEY=stub OPENAI_API_BASE=http://stub-upstream:4000 \
+  bash "$ROOT/deploy/kind/create.sh" --cluster "$CLUSTER" --no-probe >/dev/null 2>&1 ||
+  { bad "deploy/kind/create.sh did not bring up the offline gateway"; kubectl describe deployment eval-gateway | tail -20; }
 kubectl delete job agents-smoke-mock-task-0 --wait=true >/dev/null 2>&1
 docker tag eval-e2e/eval:latest  local/evals/agents-smoke--mock:latest
 docker tag eval-e2e/otel:stub    local/core/otel:latest
 
 if bash "$ROOT/deploy/kind/run.sh" \
      --benchmark agents-smoke --agent mock --model azure/gpt-5-mini \
-     --values "$GWV" --registry local --cluster "$CLUSTER" \
+     --registry local --cluster "$CLUSTER" \
      --output-path "$OUT" --task 0 --no-build >/dev/null 2>&1; then
   case "$(settle agents-smoke-mock-task-0 180)" in
     *Complete*)
@@ -300,14 +303,19 @@ if bash "$ROOT/deploy/kind/run.sh" \
       # one run directory under <benchmark>/<agent>/<model>, and the task under it.
       found=$(onnode sh -c "ls $OUT/agents-smoke/mock/*/*/0/task/result.json 2>/dev/null | head -1")
       [ -n "$found" ] \
-        || bad "the launcher's Job completed but left no result under $OUT/agents-smoke/mock/*/*/0/" ;;
+        || bad "the launcher's Job completed but left no result under $OUT/agents-smoke/mock/*/*/0/"
+      # Its agent reached the model through eval-gateway, the only way out.
+      case "$(onnode sh -c "cat $OUT/agents-smoke/mock/*/*/0/agent/stdout.log 2>/dev/null")" in
+        *"gateway:up"*) ;;
+        *) bad "the launcher's offline run could not reach eval-gateway" ;;
+      esac ;;
     *) bad "the Job deploy/kind/run.sh applied did not complete"
        diagnose agents-smoke-mock-task-0 ;;
   esac
 else
   bad "deploy/kind/run.sh failed to apply a Job"
   bash "$ROOT/deploy/kind/run.sh" --benchmark agents-smoke --agent mock \
-    --model azure/gpt-5-mini --values "$GWV" --registry local \
+    --model azure/gpt-5-mini --registry local \
     --cluster "$CLUSTER" --output-path "$OUT" --task 0 --no-build 2>&1 | tail -15
 fi
 
@@ -327,7 +335,7 @@ step "an RFC-1123-hostile task id still launches and is addressable"
 HOSTILE='Sympy__Sympy-24066-with-a-long-tail-to-pass-fifty-three-chars'
 launch=$(bash "$ROOT/deploy/kind/run.sh" \
            --benchmark agents-smoke --agent mock --model azure/gpt-5-mini \
-           --values "$GWV" --registry local --cluster "$CLUSTER" \
+           --registry local --cluster "$CLUSTER" \
            --output-path "$OUT" --task "$HOSTILE" --no-build 2>&1) && rc=0 || rc=1
 named=$(sed -n 's/^.*job: \(.*\)$/\1/p' <<<"$launch" | head -1)
 if [ "$rc" -ne 0 ]; then

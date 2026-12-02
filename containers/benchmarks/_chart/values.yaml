@@ -76,9 +76,14 @@ gatewayEnabled: false
 # run applied sets the gateway for every run of that benchmark there. Without
 # it, an offline run is refused, and so is one with gatewayEnabled. The
 # platform sets it (deploy/values-openshift.yaml).
+# offlineGateway.url: set when that Service is one of this repo's gateways
+# (deploy/kind/create.sh runs one). The offline runner's edge then forwards to
+# it with the protocol namespace kept and no credential. Empty: eval-secrets'
+# OPENAI_API_BASE names it, and it serves a provider's own paths (litellm-rits).
 offlineGateway:
   podSelector: {}
   port: ""
+  url: ""
 # dnsNamespace: where the cluster DNS runs, the one namespace that policy lets
 # an offline pod reach, on the DNS ports only. OpenShift's is openshift-dns. A
 # namespace selector matches pods, not the host network, so a DNS served on
