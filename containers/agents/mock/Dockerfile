@@ -32,34 +32,43 @@ RUN mkdir -p /opt/agent && echo "${AGENT_VERSION}" > /opt/agent/VERSION \
 # One request at the configured endpoint, with whatever HTTP client the base
 # image happens to carry (agents/RULES.md 11 — assume no runtime). It is not a
 # model call and does not pretend to be: it answers the one question a real agent
-# asks first — is there anything at OPENAI_API_BASE — and reports the answer on
+# asks first — does the endpoint it was given answer — and reports the answer on
 # stdout, where a smoke test can read it instead of inferring it.
 #
-# Any HTTP status counts as reachable. What the endpoint thinks of this
-# particular path is a different question, and in a real pod the agent is talking
-# to the edge recorder rather than the gateway directly.
+# GET <OPENAI_BASE_URL>/models, the path an OpenAI client lists models at, and
+# only a 2xx counts as up. In a real pod the agent talks to the edge recorder,
+# which answers 502 itself when the gateway behind it does not, so any status
+# would have reported a dead gateway as up.
 RUN cat > /run.sh <<'E' && chmod +x /run.sh
 #!/bin/sh
 set -eu
-base="${OPENAI_BASE_URL:-${OPENAI_API_BASE:-}}"
-get() {
+base="${OPENAI_BASE_URL:-${OPENAI_API_BASE:+${OPENAI_API_BASE%/}/v1}}"
+# status <url>: the HTTP status, 000 when nothing answered; exit 2 with no client.
+status() {
   if command -v curl >/dev/null; then
-    curl -sSm 5 -o /dev/null "$1"
+    curl -sm 5 -o /dev/null -w '%{http_code}' "$1" || true
   elif command -v python3 >/dev/null; then
     python3 - "$1" <<'P'
 import sys, urllib.request, urllib.error
 try:
-    urllib.request.urlopen(sys.argv[1], timeout=5)
-except urllib.error.HTTPError:
-    pass   # an answer is an answer
+    print(urllib.request.urlopen(sys.argv[1], timeout=5).status)
+except urllib.error.HTTPError as e:
+    print(e.code)
+except Exception:
+    print("000")
 P
   elif command -v wget >/dev/null; then
-    wget -qT 5 -O- "$1" >/dev/null
+    # busybox wget hides the status; it fails on anything but a 2xx.
+    if wget -qT 5 -O /dev/null "$1" 2>/dev/null; then echo 200; else echo 000; fi
   else
     return 2
   fi
 }
-probe() { [ -n "$base" ] || return 1; get "$base/v1/models"; }
+probe() {
+  [ -n "$base" ] || return 1
+  code=$(status "$base/models") || return 2
+  case "$code" in 2??) return 0 ;; *) return 1 ;; esac
+}
 if probe; then gw=up; elif [ $? = 2 ]; then gw=unprobed; else gw=down; fi
 # A second, identical call. Nothing here needs it — a spend cap does: it is
 # checked BEFORE a call, so the first one always goes through and only a second
@@ -69,8 +78,9 @@ echo "mock agent, task: ${EVAL_TASK_ID:-?}, gateway: $gw at ${base:-<unset>}" >&
 echo "gateway:$gw"
 # MOCK_REACH: URLs to try beyond the gateway, one `reach:<url>:<up|down>` line
 # each — how a test asks whether the agent can get out of an offline run (#753).
+# Any answer counts here: what is asked is whether the request got out.
 for u in ${MOCK_REACH:-}; do
-  if get "$u" >/dev/null 2>&1; then echo "reach:$u:up"; else echo "reach:$u:down"; fi
+  case "$(status "$u" 2>/dev/null)" in ""|000) echo "reach:$u:down" ;; *) echo "reach:$u:up" ;; esac
 done
 echo "${EXPECTED_ANSWER:-OK}"
 E

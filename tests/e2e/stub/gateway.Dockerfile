@@ -7,12 +7,12 @@
 # bug a real gateway's health contract exists to prevent.
 #
 # The same payload on every path a caller here can ask for: the health probe
-# hits the gateway directly at /v1/models, while an agent's call crosses the
-# edge — and mock's OPENAI_BASE_URL already ends in /openai/v1 before it appends
-# /v1/models. Behind a sidecar the edge keeps the protocol namespace; as an
-# offline run's upstream Service (#753) it strips it, as for a provider.
-# Whatever 404s reports no usage, and a spend cap that counts nothing never
-# fires, which is how this stub silently disabled one.
+# hits the gateway directly at /v1/models, while mock's GET <OPENAI_BASE_URL>/
+# models crosses the edge. Behind a sidecar the edge keeps the protocol
+# namespace (/openai/v1/models); as an offline run's upstream Service (#753) it
+# strips it, as for a provider (/v1/models). Whatever 404s reports no usage,
+# and a spend cap that counts nothing never fires, which is how this stub
+# silently disabled one.
 #
 # It reports `usage` the way a provider does, which is not decoration: the edge
 # counts a call from what the response says, so a stub that reports nothing makes
@@ -24,11 +24,9 @@
 # Recorded traffic and real traces are the replay model's job (models/replay,
 # tests/run/replay).
 FROM busybox:1.37
-RUN mkdir -p /opt/gateway /www/v1/v1 /www/openai/v1/v1 \
+RUN mkdir -p /opt/gateway /www/v1 /www/openai/v1 \
  && printf '#!/bin/sh\nwget -qO- http://127.0.0.1:4000/v1/models >/dev/null\n' > /opt/gateway/health \
  && chmod +x /opt/gateway/health \
  && printf '{"object":"list","data":[{"id":"stub","object":"model"}],"usage":{"prompt_tokens":11,"completion_tokens":3,"total_tokens":14}}\n' > /www/v1/models \
- && cp /www/v1/models /www/openai/v1/models \
- && cp /www/v1/models /www/openai/v1/v1/models \
- && cp /www/v1/models /www/v1/v1/models
+ && cp /www/v1/models /www/openai/v1/models
 CMD ["httpd", "-f", "-p", "4000", "-h", "/www"]

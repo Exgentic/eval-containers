@@ -134,14 +134,15 @@ case "$out" in
   *"OK"*) ;;
   *) bad "agent/stdout.log did not capture the agent's answer (got: ${out:-<empty>})" ;;
 esac
-# The agent reached the gateway at the address the chart handed it. That is the
-# first thing every real agent does and the first thing that breaks: a gateway
-# the runner cannot reach fails every run for one reason and reports it as the
-# agent's fault.
+# The agent's call was answered with a 2xx at the address the chart handed it
+# — mock says `up` on nothing less, since the edge answers 502 itself when its
+# upstream does not. That is the first thing every real agent does and the
+# first thing that breaks: a gateway the runner cannot reach fails every run for
+# one reason and reports it as the agent's fault.
 case "$out" in
   *"gateway:up"*) ;;
   *"gateway:unprobed"*) bad "the base image had no HTTP client, so the endpoint was never probed" ;;
-  *) bad "the agent could not reach the gateway at its OPENAI_API_BASE"
+  *) bad "the gateway at the agent's OPENAI_API_BASE did not answer its call with a 2xx"
      echo "    stdout: ${out:-<empty>}"
      echo "    stderr: ${err:-<empty>}" ;;
 esac
@@ -304,10 +305,11 @@ if bash "$ROOT/deploy/kind/run.sh" \
       found=$(onnode sh -c "ls $OUT/agents-smoke/mock/*/*/0/task/result.json 2>/dev/null | head -1")
       [ -n "$found" ] \
         || bad "the launcher's Job completed but left no result under $OUT/agents-smoke/mock/*/*/0/"
-      # Its agent reached the model through eval-gateway, the only way out.
+      # Its agent's call was answered, with a 2xx, by eval-gateway: the only
+      # way out, and the real gateway image in front of stub-upstream.
       case "$(onnode sh -c "cat $OUT/agents-smoke/mock/*/*/0/agent/stdout.log 2>/dev/null")" in
         *"gateway:up"*) ;;
-        *) bad "the launcher's offline run could not reach eval-gateway" ;;
+        *) bad "eval-gateway did not answer the launcher's offline run with a 2xx" ;;
       esac ;;
     *) bad "the Job deploy/kind/run.sh applied did not complete"
        diagnose agents-smoke-mock-task-0 ;;
