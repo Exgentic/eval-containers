@@ -45,6 +45,12 @@ LABEL eval.benchmark.data_revision="${BENCHMARK_VERSION}"
 LABEL eval.benchmark.url="https://github.com/MME-Benchmarks/Video-MME-v2"
 LABEL eval.benchmark.paper="https://arxiv.org/abs/2604.05015"
 ENV EVAL_BENCHMARK=video-mme-v2
+# Each question is one request carrying all 64 frames as base64: ~9.8 MB for a
+# 1080p video, more for larger ones. The edge's default 8 MiB record cap cut that
+# off before the question and options, so the recorded call could not be read or
+# replayed. 64 MiB keeps every request whole (the edge reads EDGE_MAX_RECORD_BYTES;
+# the combination image inherits this ENV).
+ENV EDGE_MAX_RECORD_BYTES=67108864
 
 COPY --from=data /tasks /tasks
 COPY grade.py /tests/grade.py
