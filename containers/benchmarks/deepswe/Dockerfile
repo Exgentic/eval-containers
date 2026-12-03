@@ -46,11 +46,6 @@ LABEL eval.benchmark.url="https://github.com/datacurve-ai/deep-swe"
 # rather than omitted, so a reader can tell "none exists" from "nobody checked".
 LABEL eval.benchmark.paper="n/a"
 LABEL eval.benchmark.upstream_base="public.ecr.aws/d3j8x8q7/swe-bench-202605 (per-task tag from task.toml)"
-# Every per-task base upstream publishes is a single amd64 manifest (no manifest
-# list), so arm64 cannot be built at all: its /bin/sh is x86 and the first RUN
-# dies "exec format error". build.sh pins --platform linux/amd64 for the same
-# reason; this label is what the release job reads to stop demanding arm64.
-LABEL eval.platforms="linux/amd64"
 
 # EVAL_TASK_ID is consumed here (the per-task marker, rules 24a/24f).
 # DEEPSWE_TASK pins the real task name for solution.sh: the oracle/runner
@@ -73,6 +68,51 @@ COPY instruction.md /task/instruction.md
 # An agent that could read config.json would know exactly which tests are graded.
 COPY tests /tests
 RUN chmod -R 700 /tests && chown -R root:root /tests
+
+# The Rust toolchain, for the agent too (#828). The Rust tasks' base installs
+# rustup as root with its defaults, so the toolchain and the crates the base
+# pre-fetched sit in /root/.rustup and /root/.cargo, behind /root's 0700, and the
+# agent finds no cargo at all. Move both to /usr/local, root-owned and writable
+# by no one else (the agent's gid is 0, so not by group either), and leave
+# symlinks behind so the root grader resolves the same paths
+# (PATH=/root/.cargo/bin, rustup's default homes) and runs as before.
+# The agent gets the proxies on run-agent's PATH through /usr/local/bin and the
+# shared toolchain as its default RUSTUP_HOME ($HOME/.rustup). Its default
+# CARGO_HOME ($HOME/.cargo) is its own — core/combination.Dockerfile chowns
+# /home/agent to the agent — writable for cargo's locks and caches, with the
+# pre-fetched crates linked in read-only, so it builds offline while nothing it
+# writes is ever read by the grader. It builds into its own target dir too: it
+# reaches the crates by a different path than the base's warm /app/target was
+# built from, so building there would dirty every dependency and make the
+# grader rebuild them all. Only a task with a Cargo.toml at /app is touched; no
+# other task's image changes, and a Rust base laid out otherwise fails the build.
+# The move copies the toolchain into this layer (~1 GB unpacked, without the
+# offline HTML docs neither side needs); the base's copy stays in its layers.
+RUN set -e; \
+    if [ -f /app/Cargo.toml ]; then \
+      for d in /root/.rustup /root/.cargo; do \
+        if [ ! -d "$d" ] || [ -L "$d" ]; then \
+          echo "deepswe: expected rustup's default $d (a real directory) in this Rust task's base" >&2; exit 1; \
+        fi; \
+      done; \
+      if grep -qsiE 'token|credential|password' /root/.cargo/config /root/.cargo/config.toml; then \
+        echo "deepswe: the base's cargo config holds a credential; refusing to make it world-readable" >&2; exit 1; \
+      fi; \
+      mv /root/.rustup /usr/local/rustup; mv /root/.cargo /usr/local/cargo; \
+      ln -s /usr/local/rustup /root/.rustup; ln -s /usr/local/cargo /root/.cargo; \
+      rm -rf /usr/local/rustup/toolchains/*/share/doc/rust/html; \
+      rm -f /usr/local/cargo/credentials /usr/local/cargo/credentials.toml; \
+      chown -R root:root /usr/local/rustup /usr/local/cargo; \
+      chmod -R go-w,a+rX /usr/local/rustup /usr/local/cargo; \
+      for b in /usr/local/cargo/bin/*; do \
+        [ -e "/usr/local/bin/${b##*/}" ] || ln -s "$b" "/usr/local/bin/${b##*/}"; \
+      done; \
+      mkdir -p /home/agent/.cargo; ln -s /usr/local/rustup /home/agent/.rustup; \
+      for d in registry git; do \
+        [ ! -d "/usr/local/cargo/$d" ] || ln -s "/usr/local/cargo/$d" "/home/agent/.cargo/$d"; \
+      done; \
+      printf '[build]\ntarget-dir = "/home/agent/target"\n' > /home/agent/.cargo/config.toml; \
+    fi
 
 # Grader: reproduce upstream's verifier sequence in-place.
 #   1. collect — the task.toml [[verifier.collect]] command: diff the agent's work

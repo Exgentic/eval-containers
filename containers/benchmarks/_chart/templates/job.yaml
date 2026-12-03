@@ -62,6 +62,12 @@ spec:
       {{- with $v.serviceAccountName }}
       serviceAccountName: {{ . }}
       {{- end }}
+      # Nothing in this pod calls the k8s API, and the runner executes code
+      # under test (the agent's tools, the task's own tests). A mounted token
+      # would hand that code cluster credentials, and makes client-go (helm,
+      # kubectl) default to this pod's namespace when no kubeconfig names one,
+      # which fails tests that expect `default` (#853).
+      automountServiceAccountToken: false
       # otelcol + gateway are native sidecars (restartPolicy: Always), so k8s
       # starts them in order and holds the runner behind both — compose's graph:
       # otelcol started, then gateway healthy (its startupProbe), then runner.
@@ -256,7 +262,13 @@ spec:
       volumes:
         - name: output
           {{- include "eval.outputVolume" $v | nindent 10 }}
+        {{- if eq $v.tmpVolume "disk" }}
+        - { name: tmp,    emptyDir: {} }
+        {{- else if eq $v.tmpVolume "memory" }}
         - { name: tmp,    emptyDir: { medium: Memory, sizeLimit: 1Gi } }
+        {{- else }}
+        {{- fail (printf "tmpVolume must be memory or disk, got %q" $v.tmpVolume) }}
+        {{- end }}
         - { name: logs,   emptyDir: { medium: Memory, sizeLimit: 100Mi } }
         {{- with $v.extraVolumes }}
         {{- toYaml . | nindent 8 }}
