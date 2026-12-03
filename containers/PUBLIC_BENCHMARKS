@@ -6,13 +6,14 @@
 # A benchmark must be cleared (dataset, harness and third-party licences — see the
 # add-benchmark skill's legal check) BEFORE it is added to this list.
 #
-# One benchmark directory name (containers/benchmarks/<name>) per line.
+# One benchmark directory name (containers/benchmarks/<name>) per line. An entry
+# with no matching directory fails the release run, so add a benchmark here in
+# the PR that adds it, never before.
 aime
 aider-polyglot
 algotune
 arc-agi
 automationbench
-bvb
 chipbench
 cvdp
 cvdp-agentic
@@ -20,7 +21,6 @@ cvdp-agentic-heavy
 cybergym
 deepswe
 gsm8k
-hle-diamond
 hwe-bench
 kernelbench
 lakeqa
@@ -28,13 +28,11 @@ longbench
 longbench-v2
 mmmu-pro
 mmmu-pro-vision
-musp-bench
 osworld-verified-offline
 swe-bench-multimodal
 swe-bench-pro
 swefficiency
 terminal-bench
-video-mme-v2
 walle
 zerobench
 zerobench-agentic
