@@ -37,6 +37,11 @@ command -v zstd >/dev/null || { echo "zstd not found"; exit 1; }
 step "build eval image (agents-smoke + mock)"
 build_stubs gateway otel
 docker build -q --load -t eval-e2e/mock:latest "$ROOT/containers/agents/mock" >/dev/null || exit 1
+# From source too: agents-smoke is a test-only carrier, not on
+# containers/PUBLIC_BENCHMARKS, so it is never published to ghcr.
+docker build -q --load -t eval-e2e/agents-smoke:latest \
+  "$ROOT/containers/benchmarks/agents-smoke" >/dev/null ||
+  { echo "agents-smoke build failed"; exit 1; }
 # From source, not ghcr: the combination image defaults EDGE_IMAGE to the
 # PUBLISHED edge, so without this the run exercises whatever was last released
 # and no change under containers/core/edge is testable here at all. Its own
@@ -47,7 +52,7 @@ docker build -q --load -t eval-e2e/edge:latest "$ROOT/containers/core/edge" >/de
 # agent's /run.sh installed onto it, the runner and grading scripts.
 docker build -q --load -t eval-e2e/eval:latest \
   -f "$ROOT/containers/core/combination.Dockerfile" \
-  --build-arg BENCHMARK_IMAGE=ghcr.io/exgentic/benchmarks/agents-smoke:latest \
+  --build-arg BENCHMARK_IMAGE=eval-e2e/agents-smoke:latest \
   --build-arg AGENT_IMAGE=eval-e2e/mock:latest \
   --build-arg EDGE_IMAGE=eval-e2e/edge:latest \
   "$ROOT/containers/core" >/dev/null || { echo "combination build failed"; exit 1; }
