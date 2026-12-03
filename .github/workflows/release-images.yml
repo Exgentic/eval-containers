@@ -279,6 +279,15 @@ jobs:
             comm -12 <(printf '%s\n' "$STALE_TARGETS" | sort -u) <(printf '%s\n' "$deps_now") \
               | grep -q . && BASES_DIRTY=true
           fi
+          # ── public allowlist (fail closed) ──────────────────────────────────────
+          # Only benchmarks in containers/PUBLIC_BENCHMARKS are published to the
+          # public registry. Every list below (leaves, shared benchmarks, per-task
+          # images, combos) is filtered through it, so a benchmark that is not
+          # cleared cannot be pushed by a nightly, a tag or a workflow_dispatch.
+          [ -s containers/PUBLIC_BENCHMARKS ] \
+            || { echo "::error::containers/PUBLIC_BENCHMARKS missing or empty - refusing to publish"; exit 1; }
+          PUBLIC=$(grep -vE '^[[:space:]]*(#|$)' containers/PUBLIC_BENCHMARKS | sort -u)
+          PUBLIC_JSON=$(printf '%s\n' "$PUBLIC" | jq -Rsc 'split("\n")|map(select(length>0))')
           all=$(find containers -name docker-bake.hcl -not -name 'combination*' \
             -exec grep -hoE '^target "[^"]+"' {} + | sed -E 's/^target "([^"]+)"/\1/' | sort -u)
           deps=$(find containers/core containers/gateways -name docker-bake.hcl \
@@ -287,6 +296,11 @@ jobs:
             | sed -E 's#.*/benchmarks/([^/]+)/Dockerfile#benchmark-\1#' | sort -u)
           # Leaves = everything minus shared deps minus per-task (those build below).
           leaf_list=$(comm -23 <(printf '%s\n' "$all") <(printf '%s\n' "$deps" "$pertaskdirs" | sort -u))
+          # Drop benchmark leaves that are not on the public allowlist (agents,
+          # gateways and models are not benchmarks and pass through).
+          leaf_list=$(printf '%s\n' "$leaf_list" | while read -r t; do
+            case "$t" in benchmark-*) printf '%s\n' "$PUBLIC" | grep -qxF "${t#benchmark-}" || continue;; esac
+            printf '%s\n' "$t"; done)
           # Debug: --only restricts every matrix to a handful of named leaf targets.
           if [ -n "${ONLY:-}" ]; then
             leaf_list=$(comm -12 <(printf '%s\n' "$leaf_list" | sort -u) <(tr ' ' '\n' <<< "$ONLY" | sort -u))
@@ -319,6 +333,7 @@ jobs:
           bench_all=$(comm -23 \
             <(find containers/benchmarks -mindepth 1 -maxdepth 1 -type d | sed -E 's#.*/##' | sort -u) \
             <(printf '%s\n' "$pertaskdirs" | sed 's/^benchmark-//' | sort -u))
+          bench_all=$(comm -12 <(printf '%s\n' "$bench_all" | sort -u) <(printf '%s\n' "$PUBLIC"))
           # A channel run publishes the artifacts that actually moved. An eval-<b>
           # artifact is the flattened compose bytes, whose inputs include the
           # shared containers/compose/ half that sits in no image's build context
@@ -410,7 +425,9 @@ jobs:
               tks=$(jq -Rn --arg B "$B" --arg K "$K" '[inputs | select(length>0 and (startswith("#") | not)) | {b:$B, task:., kind:$K}]' < "$pf")
               acc=$(printf '%s\n%s' "$acc" "$tks" | jq -cs 'add')   # stdin: arrays too big for argv
             done
-            pertask="$acc"
+            # Only public-allowlisted per-task benchmarks (swe-bench, skills-bench, ...
+            # not on the list are never enumerated, so never built or pushed).
+            pertask=$(jq -c --argjson ok "$PUBLIC_JSON" 'map(select(.b as $b | $ok | index($b)))' <<< "$acc")
             # `only` names leaf targets, and a per-task benchmark is named there
             # as benchmark-<b>. Restrict the per-task list to those benchmarks
             # FIRST: without this, naming one benchmark in `only` still built (and
