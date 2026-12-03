@@ -51,6 +51,28 @@ It replaces rather than supplements the wire's default credential header. The
 agent still calls the edge with its SDK's ordinary placeholder credential;
 neither that placeholder nor the upstream credential is recorded.
 
+## Images in the record
+
+The record keeps every request, but not its images. Each inline base64 image is
+replaced in the recorded copy by a placeholder:
+
+```
+edge-image:<media type>:<sha256 of the decoded bytes>:<decoded size>
+```
+
+The placeholder sits where the base64 was, in the wire's own shape:
+- an openai chat `image_url.url` or responses `input_image.image_url` data URL;
+- an anthropic `source.data` (inside a `tool_result` too);
+- a gemini `inlineData.data`.
+
+Each png, jpeg, gif, webp or bmp image is written once to `images/<sha>.<ext>`,
+beside the record. Other media types get a placeholder and no file.
+
+The upstream always gets the agent's original bytes: only the record changes.
+Before this, a request with many images (Video-MME-v2's 64 frames, ~9.8 MB) went
+past `EDGE_MAX_RECORD_BYTES` and lost its text. An agent that resends earlier
+screenshots on every turn had records that grew with the square of its turns.
+
 ## Caps
 
 With `EDGE_MAX_TOKENS` or `EDGE_MAX_COST_USD` set, the edge counts what every

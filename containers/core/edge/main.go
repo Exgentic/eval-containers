@@ -56,6 +56,10 @@ type call struct {
 	// reported one, else the tokens at the configured prices. The tokens are in
 	// the response already — this is the one number that is not.
 	CostUSD float64 `json:"cost_usd,omitempty"`
+	// The agent's request body, recorded as Request with its images replaced
+	// by placeholders (images.go). Kept raw until record(), so that work is
+	// not done before the call is forwarded.
+	body []byte
 }
 
 var (
@@ -507,6 +511,10 @@ func clip(b []byte) (string, bool) {
 }
 
 func record(c call) {
+	if c.body != nil {
+		req, cut := clip(placeholders(c.body))
+		c.Request, c.Truncated = req, c.Truncated || cut
+	}
 	mu.Lock()
 	defer mu.Unlock()
 	// The record lives beside the other model-service output, in a directory the
@@ -652,7 +660,7 @@ func handle(w http.ResponseWriter, r *http.Request) {
 		Path: r.URL.Path, Wire: wire, StartUnix: float64(start.UnixNano()) / 1e9,
 		Model: model, Headers: safeHeaders(r.Header), RespHead: map[string]string{},
 	}
-	c.Request, c.Truncated = clip(agentBody)
+	c.body = agentBody
 
 	resp, retries, err := forward(r, upstreamPath, wire, upstreamBody)
 	c.Retries = retries
