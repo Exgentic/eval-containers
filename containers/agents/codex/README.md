@@ -23,7 +23,7 @@ When the launch sets `EVAL_MODEL_CONTEXT_WINDOW` ([agents rules 25–26](../../.
 
 ## Version
 
-Pinned to `0.173.0` at image build time. Override with `EVAL_AGENT_VERSION=<ref>` at build or run time — see [RULES.md](../RULES.md) principle 9.
+Pinned to `0.173.0` at image build time. Override at build with `build agent --agent-version <x>`; there is no runtime override — see [agents rule 13](../../../.agents/agents/RULES.md).
 
 ## Files
 

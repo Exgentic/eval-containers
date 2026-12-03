@@ -25,9 +25,10 @@ RUN cat > /run.sh <<'E' && chmod +x /run.sh
 #!/bin/bash
 # web_search must be the top-level key (codex ignores [tools].web_search);
 # view_image is on by default.
-# EVAL_MODEL_CONTEXT_WINDOW (agents rules 25-26) is codex's model_context_window (272k
-# unless told). codex lowers a told window to the model's own maximum (272k for
-# a model it doesn't know), and keeps its own compaction: at 90% of it, counting
+# EVAL_MODEL_CONTEXT_WINDOW (agents rules 25-26) is codex's model_context_window
+# (unless told, the model's own; 272k for a model codex doesn't know). codex lowers
+# a told window to the model's own maximum (272k for a model it doesn't know),
+# and keeps its own compaction: at 90% of it, counting
 # the tool results it is about to send (bytes/4), so a large one compacts before
 # the next request. codex sends no reply cap, so nothing is reserved; a reply
 # uses what is left of the window.
