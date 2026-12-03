@@ -7,7 +7,7 @@
 # no shell is needed for the probe (rule 16).
 FROM golang:1.26.5-alpine AS build
 WORKDIR /src
-COPY go.mod go.sum main.go main_test.go ./
+COPY go.mod go.sum *.go ./
 RUN CGO_ENABLED=0 go vet ./... \
  && CGO_ENABLED=0 go test ./... \
  && CGO_ENABLED=0 go build -ldflags="-w -s" -trimpath -o /opt/edge/start .
