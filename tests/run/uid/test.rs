@@ -248,7 +248,8 @@ fn agent_may_refuse_to_run_as_root() {
 
 /// The anti-cheat boundary is root-vs-non-root file permissions: 52 benchmarks
 /// ship `chmod 600 /tasks/all.jsonl` (the answers) and 16 add `chmod -R 700
-/// /tests` + `chown root:root` (the grading code). Root reads them, the agent's
+/// /tests` + `chown root:root` (the grading code), and every eval image sets
+/// `/grade.sh` to `0700 root:root`. Root reads them, the agent's
 /// uid does not — benchmarks/RULES.md rules 6 and 7.
 ///
 /// Under a platform-assigned uid the verifier holds that same uid, so it is

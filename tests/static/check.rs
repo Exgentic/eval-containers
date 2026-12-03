@@ -927,6 +927,27 @@ fn model_axis_generic_default_no_silent_model() {
     );
 }
 
+/// /grade.sh names the test entrypoint, the reward bridge and, for some
+/// benchmarks, the pass criterion; agents that read it game or probe the grader
+/// (rule 5, #760). The agent's primary gid is 0, so only 0700 root:root hides it.
+/// The one place every eval image passes through is the combination.
+#[test]
+fn eval_image_makes_grade_sh_root_only() {
+    let combo = fs::read_to_string(repo_root().join("containers/core/combination.Dockerfile"))
+        .expect("missing containers/core/combination.Dockerfile");
+    assert!(
+        combo.contains("chown root:root /grade.sh && chmod 0700 /grade.sh"),
+        "combination.Dockerfile must `chown root:root /grade.sh && chmod 0700 /grade.sh`: \
+         the agent's gid is 0, so any group-readable mode still exposes the grader (#760)"
+    );
+    let agent_user = combo.find("agent:x:1002:0").expect("agent passwd line");
+    let tighten = combo.find("chmod 0700 /grade.sh").unwrap();
+    assert!(
+        tighten > agent_user,
+        "tighten /grade.sh after the benchmark layer is in place, in the stitch"
+    );
+}
+
 /// The stitched eval image must launch the pipeline (rule 12): the combination
 /// overrides CMD to /usr/local/bin/run and copies the agent's /run.sh (it lives
 /// at the image root, not /opt/agent/); the k8s Job invokes the launcher via

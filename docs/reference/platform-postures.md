@@ -35,7 +35,7 @@ only if the drop happens:
 | - | -------- | --------- |
 | B1 | Gateway credentials | `/opt/gateway` root-owned `0700` (rule 8) |
 | B2 | Grading artifacts | `/output` root-owned, not group-writable |
-| B3 | Answers and grading code | `chmod 600 /tasks/all.jsonl` (52 benchmarks); `chmod -R 700 /tests` + `chown root:root` (16) — rules 6 and 7 |
+| B3 | Answers and grading code | `chmod 600 /tasks/all.jsonl` (52 benchmarks); `chmod -R 700 /tests` + `chown root:root` (16); `/grade.sh` `0700 root:root` in every eval image (`combination.Dockerfile`) — rules 5, 6 and 7 |
 
 Two consequences of the drop failing, both measured:
 
@@ -104,7 +104,9 @@ container **start and run** under an assigned uid. What cannot be recovered is
 B3: agent and verifier then hold the **same uid**, so no file permission admits
 one and excludes the other. Measured under `--user 12345:0`,
 `/tasks/all.jsonl` is unreadable — the verifier cannot reach the answers it must
-grade against, and loosening the mode would hand them to the agent.
+grade against, and loosening the mode would hand them to the agent. `/grade.sh`
+is `0700 root:root` and follows the same logic: an assigned uid that is not root
+cannot read it, so `bash /grade.sh` fails there too. (This follows from the file mode and is not one of the measured rows.)
 
 A separate verifier container is the only mechanism that restores B3, and it does
 not generalize: code benchmarks grade **inside** the agent's mutated workspace
