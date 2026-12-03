@@ -104,6 +104,26 @@ can be computed.
 - **Timestamps.** Frame timestamps are `index / fps` with the stream's
   `avg_frame_rate`, which is what decord's `get_avg_fps()` reads.
 
+## License
+
+Assessed 2026-12-03 (`.agents/benchmarks/RULES.md` 30, 30a).
+
+- **Dataset license:** the Hugging Face card's metadata says `mit`. The upstream
+  README's License block overrides it for use: "Video-MME-v2 is only used for
+  academic research. Commercial use in any form is prohibited."
+- **Code license:** none. The upstream repository has no LICENSE file.
+- **Creators' country:** not stated. The paper, the dataset card and the project
+  page credit the "Video-MME Team" (contact bradyfu24@gmail.com) without
+  affiliations.
+- **Extra terms on the data:** "The copyright of all videos belongs to the video
+  owners", and the videos are collected from YouTube. "Without prior approval,
+  you cannot distribute, publish, copy, disseminate, or modify Video-MME-v2 in
+  whole or in part."
+- **Redistributable:** no. The per-task images bake frames and subtitles from
+  the dataset, so video-mme-v2 is not listed in `containers/PUBLIC_BENCHMARKS`
+  and no workflow publishes its images. Build it locally or into a private
+  registry.
+
 ## Oracle
 
 `solution.sh` prints each question's dataset answer in the harness's line
