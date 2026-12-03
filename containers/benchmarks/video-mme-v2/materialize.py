@@ -3,6 +3,10 @@
     /tasks/id.txt             upstream video id (e.g. 001)
     /tasks/questions.jsonl    the video's 4 rows of test.parquet, upstream order
     /tasks/frames/NN.jpg      the 64 frames upstream's default config samples
+    /tasks/frames.json        {fps, n_frames, indices}: each frame's timestamp is
+                              index / fps, as upstream's build_chat_messages has it
+    /tasks/subtitle.jsonl     the video's word-level subtitles (subtitle.zip),
+                              {text, start_time, end_time} per line
 
 The videos ship as 40 zips of 20 (videos/001.zip holds 001-020.mp4, 1-5 GB
 each), so the one mp4 is read out of its zip with HTTP range requests instead
@@ -99,7 +103,7 @@ with zipfile.ZipFile(io.BufferedReader(HttpFile(archive), 8 << 20)) as z:
     with z.open(f"{video_id}.mp4") as src, open("/tmp/video.mp4", "wb") as dst:
         shutil.copyfileobj(src, dst, 8 << 20)
 
-n = int(
+probe = json.loads(
     subprocess.check_output(
         [
             "ffprobe",
@@ -108,16 +112,24 @@ n = int(
             "-select_streams",
             "v:0",
             "-show_entries",
-            "stream=nb_frames",
+            "stream=nb_frames,avg_frame_rate",
             "-of",
-            "csv=p=0",
+            "json",
             "/tmp/video.mp4",
         ],
         text=True,
-    ).strip()
-)
+    )
+)["streams"][0]
+n = int(probe["nb_frames"])
+# decord's get_avg_fps() is the stream's avg_frame_rate, which upstream divides
+# each frame index by for that frame's timestamp.
+num, _, den = probe["avg_frame_rate"].partition("/")
+fps = float(num) / float(den or 1)
 step = n / (NFRAME + 1)
-select = "+".join(f"eq(n\\,{int(i * step)})" for i in range(1, NFRAME + 1))
+indices = [int(i * step) for i in range(1, NFRAME + 1)]
+with open(f"{out}/frames.json", "w") as f:
+    json.dump({"fps": fps, "n_frames": n, "indices": indices}, f)
+select = "+".join(f"eq(n\\,{i})" for i in indices)
 subprocess.run(
     [
         "ffmpeg",
@@ -139,4 +151,15 @@ subprocess.run(
 )
 got = len(os.listdir(f"{out}/frames"))
 assert got == NFRAME, f"video {video_id}: extracted {got} of {NFRAME} frames"
-print(f"video {video_id}: {n} frames, sampled {NFRAME}")
+
+# Subtitles: one 8 MB zip of 800 word-level JSONL files. Upstream's with-subtitle
+# setting is the one its leaderboard ranks by.
+with zipfile.ZipFile(io.BufferedReader(HttpFile(f"{BASE}/subtitle.zip"), 1 << 20)) as z:
+    name = f"subtitle/{video_id}.jsonl"
+    sub = z.read(name) if name in z.namelist() else b""
+with open(f"{out}/subtitle.jsonl", "wb") as f:
+    f.write(sub)
+words = sum(1 for line in sub.splitlines() if line.strip())
+print(
+    f"video {video_id}: {n} frames at {fps:.3f} fps, sampled {NFRAME}; {words} subtitle words"
+)

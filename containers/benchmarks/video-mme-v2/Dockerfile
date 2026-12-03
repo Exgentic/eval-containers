@@ -34,7 +34,7 @@ RUN python3 /materialize.py "${BENCHMARK_VERSION}" "${EVAL_TASK_ID:?video id, 00
 FROM ${REGISTRY}/core${REGISTRY_SUFFIX}benchmark-base-python-slim:latest
 LABEL eval.type="benchmark"
 LABEL eval.benchmark.name="video-mme-v2"
-LABEL eval.benchmark.description="Video-MME-v2 - 4 multiple-choice questions on one video, seen as 64 sampled frames; upstream's grouped non-linear rating. Model-only."
+LABEL eval.benchmark.description="Video-MME-v2 - 4 multiple-choice questions on one video, seen as 64 sampled frames with interleaved subtitles; upstream's grouped non-linear rating. Model-only."
 LABEL eval.benchmark.tasks="800"
 LABEL eval.benchmark.env="per-task"
 LABEL eval.benchmark.agent="native"

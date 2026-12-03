@@ -1,8 +1,8 @@
 # video-mme-v2
 
 Video-MME-v2 — video understanding: 4 multiple-choice questions (A–H) on one
-video, which the model sees as 64 sampled frames, scored with upstream's grouped
-non-linear rating. Model-only (native harness), one image per video.
+video, which the model sees as 64 sampled frames with the video's subtitles
+between them, scored with upstream's grouped non-linear rating. Model-only (native harness), one image per video.
 
 **Status:** Not yet released — no replay fixture landed (see
 [`.agents/benchmarks/RULES.md`](../../../.agents/benchmarks/RULES.md) rule 21a).
@@ -41,15 +41,32 @@ needed.
 Build (`materialize.py`): from the pinned revision, read the video's 4 rows of
 `test.parquet`. Read its mp4 out of the zip with HTTP range requests. Sample 64
 frames with ffmpeg at upstream's indices (`extract_frames`, `nframe=64`:
-`step = n / 65`, frames `int(i * step)` for `i` in 1..64). Only the frames
-(~7 MB of JPEG) and the questions ship; the mp4 does not.
+`step = n / 65`, frames `int(i * step)` for `i` in 1..64). Record the frame
+indices and the stream's frame rate (`frames.json`), and the video's word-level
+subtitles from `subtitle.zip` (`subtitle.jsonl`). Only the frames (~7 MB of
+JPEG), the subtitles and the questions ship; the mp4 does not.
 
 Run (`/harness.sh` → `run_video_mme_v2.py`): for each question, one
 `chat/completions` call through the gateway. The user message is upstream's
-`build_chat_messages` for the default config `Video-MME-v2_64frame`: the 64
-frames, then `These are the frames of a video.`, then
-`Question: <question>\n<options>\n` and upstream's instruction to answer with
-only the letter. Each request is ~9 MB. The harness prints one
+`build_chat_messages`, 64 frames, in the subtitle mode `VIDEO_MME_V2_SUBTITLES`
+selects:
+
+| Value | Upstream flags | What the model gets before the question |
+|---|---|---|
+| `interleave` (default) | `--with-subtitle --subtitle-interleave` | each frame, then `[Subtitle <start>s - <end>s]: <text>` for every subtitle segment overlapping the time until the next frame; then upstream's interleave prompt |
+| `concat` | `--with-subtitle` | the 64 frames, then `These are the frames of a video. This video's subtitles are listed below:` and the whole transcript |
+| `off` | (none) | the 64 frames, then `These are the frames of a video.` |
+
+Then `Question: <question>\n<options>\n` and upstream's instruction to answer
+with only the letter.
+
+The default is with subtitles because that is the setting upstream's leaderboard
+ranks by ("w. sub"), and the one published scores use (Meta's evaluation methodology
+for Muse Spark Open: "with subtitles in the prompt and no audio"). Upstream's script defaults
+to `off`. Audio is never sent; omni models on the leaderboard get raw audio
+under "w. sub", which this harness does not do.
+
+Each request is ~9 MB. The harness prints one
 `{question_id, prediction}` line per question. A failed call predicts `''`, as
 upstream's does, and makes the harness exit non-zero so the run records it.
 
@@ -82,8 +99,10 @@ can be computed.
   saves them at `-q:v 2`, full resolution (1080p); the provider resizes them,
   not upstream's processor. `n` is the stream's `nb_frames`, which is what
   decord's `len()` reads.
-- **Only the default config.** No subtitle modes, no reasoning prompt, no
-  1-fps sampling.
+- **Default subtitle mode.** Subtitles interleaved, where upstream's script
+  default is off (see above). No reasoning prompt and no 1-fps sampling.
+- **Timestamps.** Frame timestamps are `index / fps` with the stream's
+  `avg_frame_rate`, which is what decord's `get_avg_fps()` reads.
 
 ## Oracle
 
@@ -93,7 +112,7 @@ format, so gold scores `1.0`; a no-op predicts nothing and scores `0.0`.
 ## Files
 
 - `Dockerfile` — builder stage (`core/benchmark-base-hf` + ffmpeg) runs `materialize.py`; the final image is `core/benchmark-base-python-slim` with `/tasks`, the harness and the grader.
-- `materialize.py` — bakes one video's questions and frames into `/tasks`.
+- `materialize.py` — bakes one video's questions, frames, frame timestamps and subtitles into `/tasks`.
 - `run_video_mme_v2.py` — the native harness.
 - `grade.py` — upstream's extraction and group rating.
 - `solution.sh` — oracle gold (mounted, never baked).
