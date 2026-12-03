@@ -87,6 +87,9 @@ ENV EVAL_BENCHMARK=audiomc
 # The longest conversation is ~92 MB once its audio is base64'd; the edge
 # refuses requests over 64 MiB by default.
 ENV EDGE_MAX_REQUEST_BYTES=134217728
+# And records them whole: past its 8 MiB record cap a request is clipped, so the
+# dashboard cannot parse it and shows none of that call's turns or audio.
+ENV EDGE_MAX_RECORD_BYTES=134217728
 
 WORKDIR /app
 COPY run_audiomc.py /app/run_audiomc.py
