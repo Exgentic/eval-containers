@@ -80,6 +80,11 @@ func rewrite(v any) bool {
 						x[k], changed = p, true
 					}
 				case k == "data":
+					// A source of another type ("text", "url") holds its payload
+					// as is: a text document's data is the document itself.
+					if typ, ok := x["type"].(string); ok && typ != "base64" {
+						continue
+					}
 					media, _ := x["media_type"].(string)
 					if media == "" {
 						media, _ = x["mimeType"].(string)
@@ -99,10 +104,20 @@ func rewrite(v any) bool {
 	return changed
 }
 
+// normMedia lower-cases a media type and maps the common misspelling
+// image/jpg, so neither costs the image its file.
+func normMedia(media string) string {
+	media = strings.ToLower(strings.TrimSpace(media))
+	if media == "image/jpg" {
+		return "image/jpeg"
+	}
+	return media
+}
+
 func fromDataURL(u string) (string, bool) {
 	head, data, ok := strings.Cut(strings.TrimPrefix(u, "data:"), ",")
 	media, isB64 := strings.CutSuffix(head, ";base64")
-	if !ok || !isB64 || !strings.HasPrefix(media, "image/") {
+	if !ok || !isB64 || !strings.HasPrefix(strings.ToLower(media), "image/") {
 		return "", false
 	}
 	return keep(media, data)
@@ -111,6 +126,7 @@ func fromDataURL(u string) (string, bool) {
 // keep decodes one image, writes it under images/ if it is a servable type and
 // not already there, and returns its placeholder.
 func keep(media, b64 string) (string, bool) {
+	media = normMedia(media)
 	raw, err := base64.StdEncoding.DecodeString(b64)
 	if err != nil {
 		return "", false

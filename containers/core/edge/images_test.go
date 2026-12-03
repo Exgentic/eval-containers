@@ -157,3 +157,30 @@ func TestVideoSizedRequestRecordsWhole(t *testing.T) {
 		t.Errorf("want 64 image files, got %d", len(ents))
 	}
 }
+
+func TestJpgAndUpperCaseMediaAreKept(t *testing.T) {
+	dir := imagesDir(t)
+	b64 := base64.StdEncoding.EncodeToString(png1)
+	body := []byte(`{"messages":[{"role":"user","content":[{"type":"image_url","image_url":{"url":"data:image/jpg;base64,` + b64 + `"}},
+	  {"type":"image","source":{"type":"base64","media_type":"IMAGE/PNG","data":"` + b64 + `"}}]}]}`)
+	got := string(placeholders(body))
+	for _, want := range []string{"edge-image:image/jpeg:" + shaHex(png1), "edge-image:image/png:" + shaHex(png1)} {
+		if !strings.Contains(got, want) {
+			t.Errorf("want %s in %s", want, got)
+		}
+	}
+	for _, f := range []string{shaHex(png1) + ".jpg", shaHex(png1) + ".png"} {
+		if _, err := os.Stat(filepath.Join(dir, f)); err != nil {
+			t.Errorf("no file %s: %v", f, err)
+		}
+	}
+}
+
+// A text document's data is the document, not base64, even when it happens to decode.
+func TestTextDocumentDataIsLeftAlone(t *testing.T) {
+	imagesDir(t)
+	body := []byte(`{"messages":[{"role":"user","content":[{"type":"document","source":{"type":"text","media_type":"text/plain","data":"Test"}}]}]}`)
+	if got := placeholders(body); !bytes.Equal(got, body) {
+		t.Fatalf("a text document was rewritten: %s", got)
+	}
+}
