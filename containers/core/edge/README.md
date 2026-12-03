@@ -69,6 +69,9 @@ Each png, jpeg, gif, webp or bmp image is written once to `images/<sha>.<ext>`,
 beside the record. Other media types get a placeholder and no file.
 
 The upstream always gets the agent's original bytes: only the record changes.
+A recorded request that carried an image is re-encoded, so beyond the images its
+keys come out sorted and some characters escaped. A request with no image is
+recorded byte for byte.
 Before this, a request with many images (Video-MME-v2's 64 frames, ~9.8 MB) went
 past `EDGE_MAX_RECORD_BYTES` and lost its text. An agent that resends earlier
 screenshots on every turn had records that grew with the square of its turns.

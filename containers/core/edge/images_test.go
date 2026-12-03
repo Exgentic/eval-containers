@@ -5,7 +5,6 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
-	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -61,6 +60,16 @@ func TestRecordWithoutImagesIsVerbatim(t *testing.T) {
 	body := []byte(`{"model": "x",  "messages":[{"role":"user","content":"a <b> & c"}],"a":1}`)
 	if got := placeholders(body); !bytes.Equal(got, body) {
 		t.Fatalf("a body with no images changed:\n%s\n%s", body, got)
+	}
+}
+
+// Past the quick reject: a "data" key with no image beside it walks the whole
+// body, and must still come back as the agent's bytes, not a re-marshal.
+func TestDataKeyWithoutImageIsVerbatim(t *testing.T) {
+	imagesDir(t)
+	body := []byte(`{"z": 1.0, "data": "x",  "tools":[{"input":{"data":"AAAA","note":"<b>"}}], "a": 1e3}`)
+	if got := placeholders(body); !bytes.Equal(got, body) {
+		t.Fatalf("a body with a data key but no image changed:\n%s\n%s", body, got)
 	}
 }
 
@@ -148,10 +157,10 @@ func TestVideoSizedRequestRecordsWhole(t *testing.T) {
 	if !strings.Contains(c.Request, "Question: who?") || strings.Contains(c.Request, ";base64,") {
 		t.Fatalf("the record lost the question or kept base64 (%d bytes)", len(c.Request))
 	}
-	got := (*bods)[0]
-	var req map[string]any
-	if err := json.Unmarshal(got, &req); err != nil || !strings.Contains(string(got), ";base64,") {
-		t.Fatalf("the upstream did not get the original images: %v", err)
+	// Byte for byte what the edge forwarded before images were placeholdered:
+	// the agent's body with only its model pinned.
+	if got := (*bods)[0]; !bytes.Equal(got, pin([]byte(body), model)) {
+		t.Fatalf("the upstream body is not the agent's (%d vs %d bytes)", len(got), len(body))
 	}
 	if ents, _ := os.ReadDir(filepath.Join(filepath.Dir(out), "images")); len(ents) != 64 {
 		t.Errorf("want 64 image files, got %d", len(ents))
