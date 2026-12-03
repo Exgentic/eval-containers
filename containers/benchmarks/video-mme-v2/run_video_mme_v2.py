@@ -169,7 +169,6 @@ def main():
         info = json.load(f)
     entries = load_subtitle_jsonl("/tasks/subtitle.jsonl")
     head = video_content(mode, frames, info, entries)
-    print(f"[video-mme-v2] subtitles: {mode}", file=sys.stderr)
 
     failed = 0
     for line in open("/tasks/questions.jsonl"):
