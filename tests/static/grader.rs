@@ -449,3 +449,141 @@ fn longbench_v2_max_len_none_is_rejected() {
     assert_ne!(code, 0);
     assert_eq!(reward, "0");
 }
+
+// ─── the Audio MultiChallenge native harness (benchmarks/audiomc) ────
+//
+// run_audiomc.py sends the conversation; grade.py judges the reply per rubric.
+// Both talk to the gateway, so a loopback stand-in answers here and records
+// what was sent. The scripts' hardcoded /tasks and /output are re-rooted into a
+// sandbox; the logic that runs is the shipped scripts'.
+
+/// The request is upstream's fixed-context protocol: every user turn is an
+/// `input_audio` wav part and never its transcript, each earlier assistant
+/// turn is text (an empty one skipped), no system prompt. An empty reply is
+/// retried, AUDIOMC_EXTRA_BODY reaches the request, and a 4xx is not retried.
+/// The judge's fenced JSON verdict is parsed, the reward is 1 only when every
+/// rubric is met, and the per-rubric fraction is exported.
+#[test]
+fn audiomc_harness_and_judge() {
+    let sandbox = std::env::temp_dir().join(format!("eval-audiomc-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&sandbox);
+    std::fs::create_dir_all(&sandbox).unwrap();
+    let sb = sandbox.to_str().unwrap();
+    let dir = repo_root().join("containers/benchmarks/audiomc");
+    for name in ["run_audiomc.py", "grade.py"] {
+        let src = std::fs::read_to_string(dir.join(name))
+            .unwrap()
+            .replace("f\"/tasks/", &format!("f\"{sb}/tasks/"))
+            .replace("\"/output/", &format!("\"{sb}/output/"));
+        std::fs::write(sandbox.join(name), src).unwrap();
+    }
+    let script = r#"
+import base64, importlib.util, io, json, os, sys, threading
+from contextlib import redirect_stdout
+from http.server import BaseHTTPRequestHandler, HTTPServer
+
+sb = sys.argv[1]
+def load(name):
+    spec = importlib.util.spec_from_file_location(name, f"{sb}/{name}.py")
+    m = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(m)
+    return m
+
+task = f"{sb}/tasks/0"
+os.makedirs(task)
+os.makedirs(f"{sb}/output/task")
+wavs = [b"RIFF-one", b"RIFF-two", b"RIFF-three"]
+turns = [
+    {"audio": "user_1.wav", "user": "secret one", "assistant": "first reply"},
+    {"audio": "user_2.wav", "user": "secret two", "assistant": ""},
+    {"audio": "user_3.wav", "user": "secret three", "assistant": ""},
+]
+for n, b in enumerate(wavs, 1):
+    open(f"{task}/user_{n}.wav", "wb").write(b)
+json.dump(turns, open(f"{task}/turns.json", "w"))
+json.dump(["names the pie", "is polite"], open(f"{task}/rubric.json", "w"))
+
+replies, seen = [], []
+class Gateway(BaseHTTPRequestHandler):
+    def do_POST(self):
+        seen.append(json.loads(self.rfile.read(int(self.headers["Content-Length"]))))
+        code, content = replies.pop(0)
+        body = json.dumps({"error": "bad"} if code != 200 else
+                          {"choices": [{"message": {"content": content}}]}).encode()
+        self.send_response(code)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+    def log_message(self, *a):
+        pass
+srv = HTTPServer(("127.0.0.1", 0), Gateway)
+threading.Thread(target=srv.serve_forever, daemon=True).start()
+os.environ.update(OPENAI_BASE_URL=f"http://127.0.0.1:{srv.server_port}/v1",
+                  EVAL_TASK_ID="0", MODEL="m",
+                  AUDIOMC_TIMEOUT="10", AUDIOMC_EXTRA_BODY='{"temperature": 0}')
+
+h = load("run_audiomc")
+msgs = h.build_messages(task)
+assert [m["role"] for m in msgs] == ["user", "assistant", "user", "user"], msgs
+audio = [m["content"][0] for m in msgs if m["role"] == "user"]
+assert all(p["type"] == "input_audio" and p["input_audio"]["format"] == "wav"
+           for p in audio), audio
+assert [base64.b64decode(p["input_audio"]["data"]) for p in audio] == wavs
+assert msgs[1]["content"] == "first reply"
+assert "secret" not in json.dumps(msgs), "a transcript reached the model"
+
+h.time.sleep = lambda s: None
+replies[:] = [(200, None), (200, "It is a pie.")]
+out = io.StringIO()
+with redirect_stdout(out):
+    assert h.main() == 0
+assert out.getvalue().strip() == "It is a pie.", out.getvalue()
+assert len(seen) == 2 and seen[0]["model"] == "m" and seen[0]["temperature"] == 0
+assert not any(m["role"] == "system" for m in seen[0]["messages"])
+
+seen.clear()
+replies[:] = [(400, None)]
+with redirect_stdout(io.StringIO()):
+    assert h.main() == 1
+assert len(seen) == 1, "a 4xx was retried"
+
+g = load("grade")
+hist = g.build_grading_conversation_history(turns, "It is a pie.")
+assert hist == ("User: secret one\n\nAssistant: first reply\n\nUser: secret two"
+                "\n\nUser: secret three\n\nAssistant: It is a pie."), hist
+open(f"{sb}/reply.txt", "w").write("It is a pie.")
+verdict = lambda met: (200, '```json\n{"explanation": "x", "criteria_met": %s}\n```' % met)
+for judged, want, score in [(["true", "true"], "1.0", 1.0),
+                            (["true", "false"], "0.0", 0.5)]:
+    seen.clear()
+    replies[:] = [verdict(m) for m in judged]
+    sys.argv = ["grade.py", task, f"{sb}/reply.txt"]
+    out = io.StringIO()
+    with redirect_stdout(out):
+        g.main()
+    assert out.getvalue().strip() == want, (judged, out.getvalue())
+    assert [s["model"] for s in seen] == ["default", "default"]
+    d = json.load(open(f"{sb}/output/task/grading_details.json"))
+    assert d["rubric_score"] == score and d["passed"] == (want == "1.0"), d
+print("ok")
+"#;
+    let out = Command::new("python3")
+        .arg("-I")
+        .arg("-c")
+        .arg(script)
+        .arg(sb)
+        .env_remove("AUDIOMC_TIMEOUT")
+        .env("OPENAI_API_KEY", "sk-test")
+        .env("NO_PROXY", "*")
+        .env_remove("http_proxy")
+        .env_remove("HTTP_PROXY")
+        .output()
+        .expect("run python3");
+    let _ = std::fs::remove_dir_all(&sandbox);
+    assert!(
+        out.status.success(),
+        "audiomc harness check failed:\n{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
