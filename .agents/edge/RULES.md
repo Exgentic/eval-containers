@@ -44,7 +44,9 @@ written account of one call.
 ### Capture
 
 6. **Verbatim capture.** The edge **MUST** record every call as the agent sent
-   it, before the model is replaced.
+   it, before the model is replaced. An inline base64 image **MAY** be recorded
+   as an `edge-image:` placeholder, its bytes kept once beside the record under
+   `images/`; the forwarded body **MUST NOT** change.
 
 7. **Whole exchange.** Each record **MUST** contain the request body, the
    response body, and the response status.
@@ -116,6 +118,7 @@ written account of one call.
 
 | Date | Change |
 |------|--------|
+| 2026-12-03 | Rule 6 revised: an inline image may be recorded as a placeholder whose bytes sit beside the record. Base64 images made multimodal records unreadable, and past the record cap: Video-MME-v2's 64 frames (~9.8 MB) cut its question off, and agents resending screenshots grow records with the square of their turns. The forwarded body is untouched. |
 | 2026-09-23 | Rules 2, 5 and 17 revised: the edge is a component, not a part of this framework's vocabulary, and a launcher should not have to know its variables either. 2 no longer names `EVAL_MODEL` — it is the configured handle, whatever the surrounding system calls it; 17 now says the namespace is the edge's own, so translating an `EVAL_*` axis into it is the framework's job and not the component's. 5 now binds the configuration rather than the edge, so the refusal can live wherever that framework's own variable is in scope. None of the three changes what a run does; the names move, the obligations do not. |
 | 2026-09-23 | Added rules 19-22 (Budget): the single crossing is where a run's spend can actually be bounded. litellm's `EVAL_MODEL_MAX_BUDGET` (models 16) needs that gateway and its price map, counts dollars only, and sees nothing when the edge fronts a provider directly. Prices are stated rather than inferred, since rule 3 forbids identifying the model. |
 | 2026-09-23 | Added rule 18: the upstream address is as much the edge's to keep as the credential — an agent that has both can call the provider directly, off the record. Found by test: the 502 an unreachable upstream produced quoted the whole URL back to the caller. |
