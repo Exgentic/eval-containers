@@ -55,8 +55,11 @@ class HttpFile(io.RawIOBase):
     def __init__(self, url):
         # Keep the HF url, not the CDN redirect it resolves to: the redirect is a
         # signed URL that expires, and each range read re-resolves it.
-        r, _ = fetch(urllib.request.Request(url, method="HEAD"))
-        self.url, self.size = url, int(r.headers["Content-Length"])
+        # The size comes from a one-byte range read, not a HEAD: the image's
+        # Python 3.12 urllib follows a HEAD's redirect with a GET, which pulls the
+        # whole archive (3.4 GB for videos/003.zip) into memory.
+        r, _ = fetch(urllib.request.Request(url, headers={"Range": "bytes=0-0"}))
+        self.url, self.size = url, int(r.headers["Content-Range"].rpartition("/")[2])
         self.pos = 0
 
     def readable(self):
