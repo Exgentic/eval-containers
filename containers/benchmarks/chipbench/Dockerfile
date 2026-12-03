@@ -67,7 +67,7 @@ assert src.count(old) == 1, "crosslang_verify's Python comparison changed"
 open(p, "w").write(src.replace(old, new))
 PY
 
-# Second deviation, checker bugs that kept 15 tasks from ever building (README):
+# Second deviation, checker bugs that kept 11 tasks from ever building (README):
 # - its line regex read ports from every module in ref.sv and, on a
 #   parameterised width ([DATA_W-1:0]), took the type keyword (wire/reg/logic)
 #   as the port name. Read the top module's ports from Verilator's own
