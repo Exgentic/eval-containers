@@ -66,6 +66,13 @@ RUN cat > /run.sh <<'E' && chmod +x /run.sh
 set -euo pipefail
 export ANTHROPIC_BASE_URL="${ANTHROPIC_BASE_URL:-http://model:4000}"
 export ANTHROPIC_API_KEY="${ANTHROPIC_API_KEY:-sk-proxy}"
+# Telemetry off, so Claude Code never asks Anthropic for its feature flags. The
+# pods can't reach Anthropic, and a run that could would get whatever a rollout
+# had reached it: 2.1.334's ~400k compaction on a 1M Claude model is one, on
+# without flags and decided by a flag otherwise. Without flags every run takes
+# Claude Code's flag-free defaults, the same in a pod, compose or a laptop. A
+# launch's value wins (#855).
+export DISABLE_TELEMETRY="${DISABLE_TELEMETRY:-1}"
 # Run as the run's model (MODEL) — see containers/agents/claude-code/Dockerfile.
 claude_knows() {
   case "${1%%\[*}" in
@@ -105,6 +112,15 @@ mkdir -p "$HOME/.claude"
 rtk init -g --auto-patch >>/output/agent/stderr.log 2>&1 || true
 # EVAL_MODEL_CONTEXT_WINDOW (agents rules 25-26) sizes Claude Code to the window it is
 # told — see containers/agents/claude-code/Dockerfile for the derivation.
+# A Claude model told a window of 1M or more runs as Claude Code runs it, as a
+# user would: no Claude model has a larger window than Claude Code knows, so
+# the told one can't lower it, and sizing it here would only override Claude
+# Code's own reply cap (128000 on Opus 5.5) and compaction (near 400k on a 1M
+# model since 2.1.334). A smaller window is honoured below: the real window
+# behind a gateway can be smaller than the model's (#855).
+if [ "$REAL_KNOWN" = 1 ] && [[ "${EVAL_MODEL_CONTEXT_WINDOW:-}" =~ ^[1-9][0-9]{6,8}$ ]]; then
+  unset EVAL_MODEL_CONTEXT_WINDOW
+fi
 if [ -n "${EVAL_MODEL_CONTEXT_WINDOW:-}" ]; then
   W=$EVAL_MODEL_CONTEXT_WINDOW
   # A launch value is used only if it is 1-9 digits: a longer one wraps in bash
