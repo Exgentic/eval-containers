@@ -1,0 +1,40 @@
+# Benchmarks whose images may be published to the PUBLIC registry (ghcr.io/exgentic).
+#
+# release-images.yml publishes ONLY benchmarks named here — as benchmark images,
+# per-task images, eval combos and their compose artifacts. Every other benchmark
+# stays buildable locally / privately, but the release workflow will not push it.
+# A benchmark must be cleared (dataset, harness and third-party licences — see the
+# add-benchmark skill's legal check) BEFORE it is added to this list.
+#
+# One benchmark directory name (containers/benchmarks/<name>) per line.
+aime
+aider-polyglot
+algotune
+arc-agi
+automationbench
+bvb
+chipbench
+cvdp
+cvdp-agentic
+cvdp-agentic-heavy
+cybergym
+deepswe
+gsm8k
+hle-diamond
+hwe-bench
+kernelbench
+lakeqa
+longbench
+longbench-v2
+mmmu-pro
+mmmu-pro-vision
+musp-bench
+osworld-verified-offline
+swe-bench-multimodal
+swe-bench-pro
+swefficiency
+terminal-bench
+video-mme-v2
+walle
+zerobench
+zerobench-agentic
