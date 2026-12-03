@@ -150,6 +150,11 @@ const SPECIAL: &[(&str, &str)] = &[
     // letter through the harness's own extract_answer + judge (`--score`), and the
     // no-op leaves /grade.sh's fail-closed 0. Shared-env, so task 0 is representative.
     ("longbench-v2", "0"),
+    // lakeqa grades through its own grade.py (upstream's normalize_text exact match
+    // on /home/agent/answer.txt), not test-exact-match, so the auto-coverage above
+    // skips it; solution.sh writes the upstream gold answer there and the no-op
+    // leaves no answer file (fail-closed 0). Shared-env, so task 0 is representative.
+    ("lakeqa", "0"),
 ];
 
 fn oracle(args: &[&str]) -> bool {
