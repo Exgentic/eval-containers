@@ -18,12 +18,8 @@ if [ -f "$TASK_DIR/repo.txt" ]; then
   # so the agent (which inherits this cwd) starts in the new workspace.
   # Upstream copies `<root>/.` (cp -a); moving that directory is the same tree.
   cd / && rm -rf /code && mkdir -p /rundir/harness
-  # Fetching from a bundle keeps every object in it, so an `_ext_` .git, which the
-  # agent gets, also held the repo's other tasks' snapshots — one can be the fix.
-  if [ "$root" = "." ]; then
-    git -C "$ws" gc -q --prune=now || { echo "cvdp-agentic-heavy: cannot prune $repo" >&2; exit 1; }
-    mv "$ws" /code
-  else mv "$ws/$root" /code && rm -rf "$ws"; fi
+  # A bundle fetch keeps every task's snapshot; gc leaves the agent's .git only its own (#878).
+  if [ "$root" = "." ]; then git -C "$ws" gc -q --prune=now && mv "$ws" /code; else mv "$ws/$root" /code && rm -rf "$ws"; fi
   chown -R 1002:0 /code && chmod -R u+rwX,g+rwX /code
   cd /code || exit 1
 fi
