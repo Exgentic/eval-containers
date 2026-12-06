@@ -15,7 +15,8 @@
 //!   platform-assigned uid, GID 0               | oc `restricted`, k8s PSA      | partial
 //!
 //! `partial`: the container starts, but agent and verifier then share one uid, so
-//! the file-permission boundaries below collapse — the eval runs, it is not
+//! the file-permission boundaries below collapse. `/grade.sh` is root-only, so the
+//! container starts but cannot grade, and nothing it graded would be
 //! cheat-resistant. See `docs/reference/platform-postures.md`.
 //!
 //! A baked `USER` is not a substitute — it was tried and reverted because
@@ -243,6 +244,22 @@ fn agent_may_refuse_to_run_as_root() {
         out.contains("cannot be used with root"),
         "expected claude-code to refuse root — if this now passes, the drop may be \
          optional for this agent and the assertion needs revisiting:\n{out}"
+    );
+}
+
+/// `/grade.sh` is `0700 root:root` in every eval image (#760), and only root runs
+/// it. Under a platform-assigned uid the verifier is that same non-root uid, so
+/// `bash /grade.sh` is refused outright: no benchmark can be graded there.
+#[test]
+#[ignore = "needs a built standalone image"]
+fn assigned_uid_cannot_run_the_grader() {
+    let out = run_with(&["--user", ASSIGNED_UID], "bash /grade.sh 2>&1");
+    // The refusal must be on the script itself. The grader's own first step,
+    // `mkdir -p /logs/verifier`, is also denied to a non-root uid, so a bare
+    // "Permission denied" would pass even if /grade.sh were world-readable.
+    assert!(
+        out.contains("/grade.sh: Permission denied"),
+        "an assigned uid cannot read the 0700 root /grade.sh, so it cannot grade:\n{out}"
     );
 }
 

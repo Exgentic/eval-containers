@@ -927,25 +927,56 @@ fn model_axis_generic_default_no_silent_model() {
     );
 }
 
+/// Instruction lines in a Dockerfile that mention /grade.sh. Comments are skipped:
+/// the stitch explains the file in prose, and a mention there changes nothing.
+fn grade_sh_instructions(dockerfile: &str) -> Vec<String> {
+    dockerfile
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.starts_with('#') && l.contains("/grade.sh"))
+        .map(String::from)
+        .collect()
+}
+
 /// /grade.sh names the test entrypoint, the reward bridge and, for some
 /// benchmarks, the pass criterion; agents that read it game or probe the grader
 /// (rule 5, #760). The agent's primary gid is 0, so only 0700 root:root hides it.
-/// The one place every eval image passes through is the combination.
+/// The one place every eval image passes through is the combination, and the
+/// standalone bundle is built FROM it, so nothing after the tightening in either
+/// may touch the file again: a later COPY or chmod would quietly undo it.
 #[test]
 fn eval_image_makes_grade_sh_root_only() {
     let combo = fs::read_to_string(repo_root().join("containers/core/combination.Dockerfile"))
         .expect("missing containers/core/combination.Dockerfile");
+    let tighten = "RUN chown root:root /grade.sh && chmod 0700 /grade.sh";
     assert!(
-        combo.contains("chown root:root /grade.sh && chmod 0700 /grade.sh"),
-        "combination.Dockerfile must `chown root:root /grade.sh && chmod 0700 /grade.sh`: \
-         the agent's gid is 0, so any group-readable mode still exposes the grader (#760)"
+        combo.contains(tighten),
+        "combination.Dockerfile must `{tighten}`: the agent's gid is 0, so any \
+         group-readable mode still exposes the grader (#760)"
     );
-    let agent_user = combo.find("agent:x:1002:0").expect("agent passwd line");
-    let tighten = combo.find("chmod 0700 /grade.sh").unwrap();
-    assert!(
-        tighten > agent_user,
-        "tighten /grade.sh after the benchmark layer is in place, in the stitch"
+    let after = &combo[combo.find(tighten).unwrap() + tighten.len()..];
+    assert_eq!(
+        grade_sh_instructions(after),
+        Vec::<String>::new(),
+        "no instruction after the /grade.sh tightening in combination.Dockerfile may touch it"
     );
+    let standalone = fs::read_to_string(repo_root().join("containers/core/standalone.Dockerfile"))
+        .expect("missing containers/core/standalone.Dockerfile");
+    assert_eq!(
+        grade_sh_instructions(&standalone),
+        Vec::<String>::new(),
+        "standalone.Dockerfile builds FROM the stitched image; it must not touch /grade.sh"
+    );
+}
+
+/// The check above must fire on a layer that loosens the file and stay quiet on
+/// prose, so a comment explaining /grade.sh never trips it.
+#[test]
+fn grade_sh_instruction_scan_flags_a_loosening_layer() {
+    let bad = "FROM x\nCOPY grade.sh /grade.sh\nRUN chmod 0755 /grade.sh\n";
+    assert_eq!(grade_sh_instructions(bad).len(), 2);
+    let good = "FROM x\n# /grade.sh is root-only; see the stitch\nCMD [\"/usr/local/bin/run\"]\n";
+    assert!(grade_sh_instructions(good).is_empty());
 }
 
 /// The stitched eval image must launch the pipeline (rule 12): the combination

@@ -27,9 +27,9 @@ The key words "MUST", "MUST NOT", "REQUIRED", "SHALL", "SHALL NOT", "SHOULD", "S
 
 5. **Least privilege.** The agent MUST have access only to what it needs to perform the task — nothing more. Evaluation code, grading logic, expected answers, rubrics, and test infrastructure MUST be inaccessible to the agent. The agent MUST NOT be able to read or modify anything used by the test phase.
 
-5b. **The verifier script is root's alone.** `/grade.sh` names the test entrypoint, the reward bridge and sometimes the pass criterion, so it is grading logic under rule 5. The eval image's stitch (`core/combination.Dockerfile`) sets it to `0700 root:root`, because the agent's primary group is 0 and a group mode would still expose it. Only root runs it (`bash /grade.sh`), so a benchmark MUST NOT depend on the agent reading or executing it, and MUST NOT run it as any other user.
-
 5a. **The benchmark's definition governs what the agent needs.** Rule 5 bounds what a benchmark MAY expose, not what it MUST withhold: where the upstream benchmark's own definition includes returning something to the solver, reproducing it is the benchmark being correct, not a violation. Evaluative *output* — what a test run printed — is not evaluation code, and a benchmark whose upstream metric is defined after a round of test feedback MAY return it. The artifacts named in rule 5 stay inaccessible: the agent MUST NOT be able to read, enumerate, or modify the test files, the grading logic, or the expected answers, and the run that produces the output MUST NOT leave them reachable afterwards.
+
+5b. **The verifier script is root's alone.** `/grade.sh` names the test entrypoint, the reward bridge and sometimes the pass criterion, so it is grading logic under rule 5. The eval image's stitch (`core/combination.Dockerfile`) sets it to `0700 root:root`, because the agent's primary group is 0 and a group mode would still expose it. Only root runs it (`bash /grade.sh`), so a benchmark MUST NOT depend on the agent reading or executing it, and MUST NOT run it as any other user.
 
 6. **Simplest isolation.** Use the simplest mechanism that achieves the required isolation. File permissions over separate containers. User separation over network policies. Complexity is the enemy of security.
 

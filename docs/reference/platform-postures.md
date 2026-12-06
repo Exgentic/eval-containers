@@ -89,7 +89,7 @@ The AWS Foundational Security Best Practices control ECS.5 recommends
 `readonlyRootFilesystem: true`. Measured under `--read-only`: the runtime `mkdir
 /output` fails with *Read-only file system*.
 
-### Assigned-uid platforms — runs, but not cheat-resistant
+### Assigned-uid platforms — starts, but cannot grade
 
 OpenShift `restricted`/`nonroot` and Kubernetes PSA `restricted` assign an
 arbitrary uid (always with GID 0) and drop all capabilities. Red Hat's
@@ -106,16 +106,19 @@ one and excludes the other. Measured under `--user 12345:0`,
 `/tasks/all.jsonl` is unreadable — the verifier cannot reach the answers it must
 grade against, and loosening the mode would hand them to the agent. `/grade.sh`
 is `0700 root:root` and follows the same logic: an assigned uid that is not root
-cannot read it, so `bash /grade.sh` fails there too. (This follows from the file mode and is not one of the measured rows.)
+cannot read it, so `bash /grade.sh` is refused there and **no benchmark can be
+graded** (measured by `assigned_uid_cannot_run_the_grader` in
+`tests/run/uid/test.rs`). Before #760 a benchmark whose answers were not locked
+could still be graded on these platforms; that is no longer so.
 
 A separate verifier container is the only mechanism that restores B3, and it does
 not generalize: code benchmarks grade **inside** the agent's mutated workspace
 (swe-bench's `/grade.sh` does `cd /testbed`, `git diff`, reinstalls the patched
 package, reruns the baked tests), so there is no seam to split along.
 
-On these platforms an eval therefore **runs but is not cheat-resistant**. The
-current chart shares one `runner` container for agent and verifier, so this
-applies to k8s mode as built.
+On these platforms an eval therefore **starts but cannot grade**, and what it
+could grade would not be cheat-resistant. The current chart shares one `runner`
+container for agent and verifier, so this applies to k8s mode as built.
 
 ## Known gap: rule 24d is unimplemented
 
