@@ -20,7 +20,12 @@ replacement — follow the skill and the rules it links.
    ship it at `/harness.sh`, extend `compose/runner-native.yaml`, and pin
    `agent: native` in the preset — the benchmark pairs only with the `native`
    agent (`.agents/benchmarks/RULES.md` 12a–12d; `benchmarks/walle` is the model).
-5. **Open the PR** using the
+5. **Check the license, and ship it with the data** — the skill starts with the
+   license check; a benchmark cleared for the public registry is listed in
+   `containers/PUBLIC_BENCHMARKS` and carries its license texts and an
+   attribution file in the image, at `/licenses/`
+   (`.agents/benchmarks/RULES.md` 30–30b).
+6. **Open the PR** using the
    [benchmark PR template](../../.github/PULL_REQUEST_TEMPLATE/benchmark.md),
    which lists every required label, env var, and evidence step.
 

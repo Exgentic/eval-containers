@@ -255,6 +255,24 @@ answer, and any attached files from `EVAL_TASK_ID` alone
     `containers/PUBLIC_BENCHMARKS` in this pull request, once the verdict in
     "Before you start" is that it can be redistributed and the `## License`
     section of its `README.md` says so (`.agents/benchmarks/RULES.md:30-30a`).
+    In the same pull request, put the license and the attribution in the image
+    (`.agents/benchmarks/RULES.md:30b`), so whoever pulls it learns where the
+    data came from and on what terms:
+    - `LICENSE` — the upstream license texts, verbatim, from the upstream
+      repository's own file at the pinned revision where there is one (it keeps
+      the copyright line); one block per license, headed by what it covers, its
+      SPDX id and the URL the text came from.
+    - `ATTRIBUTION.md` — the shape in `assets/TEMPLATE.md`: the source URLs,
+      the authors as upstream credits them, the pinned revision, the licenses,
+      and every change this repository makes to the data (subset kept, fields
+      dropped, answers normalized, files re-laid out).
+    - One line in the Dockerfile's final stage:
+      `COPY --chmod=0600 LICENSE ATTRIBUTION.md /licenses/` (`--from=pipeline`
+      where the main build context is upstream's). Root-only, as the agent
+      needs neither.
+
+    `cargo test --test check license` checks all three, and that the version in
+    `ATTRIBUTION.md` is the Dockerfile's pinned revision — bump both together.
     An unlisted benchmark builds and runs locally but the nightly channel and
     dispatch runs skip it. Name the rules you checked in the pull request
     description (`.agents/contributing/RULES.md`).
@@ -265,8 +283,9 @@ answer, and any attached files from `EVAL_TASK_ID` alone
   benchmark contract this skill produces (self-contained, version knobs,
   isolation, three-phase execution, task format, scoring, labels, the three
   deployment surfaces, and testing).
-- `.agents/benchmarks/RULES.md:30-30a` — the license record, and the public
-  allowlist that decides whether a benchmark's images are published.
+- `.agents/benchmarks/RULES.md:30-30b` — the license record, the public
+  allowlist that decides whether a benchmark's images are published, and the
+  license and attribution a published image carries.
 
 ## References
 

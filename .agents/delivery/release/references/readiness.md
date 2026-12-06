@@ -38,6 +38,7 @@ step numbers are the procedural steps each gate corresponds to.
 | 8 | Dockerfile rule catalog — 0 red | mechanical (sanity) |
 | 9 | Trajectory rule catalog — fixtures healthy | mechanical (sanity) |
 | 10 | Count reconciliation — README ↔ filesystem | mechanical (sanity) |
+| 10a | License + attribution — every published image that carries benchmark data ships `/licenses/LICENSE` + `ATTRIBUTION.md` (`.agents/benchmarks/RULES.md:30b`) | mechanical (sanity) |
 | 11–14 | Build sweep — every buildable image | mechanical (build) |
 | 15 | Replay — recorded-trajectory sweep | mechanical (replay) |
 | 16–17 | Live smoke — full stack end-to-end | release (live) |
@@ -50,10 +51,11 @@ step numbers are the procedural steps each gate corresponds to.
 | 30–31 | README presence — every benchmark + agent | mechanical (sanity) |
 | 35 | Fleet report rendered | mechanical (fleet) |
 | 40 | Fleet freshness — every image `fresh` at the tag | mechanical (`fleet-status.sh <tag>`) |
+| 40a | Licenses shipped — a pulled benchmark image and one `evals/` image built on it hold `/licenses/LICENSE` + `ATTRIBUTION.md` | release (registry) |
 | — | Upstream drift reviewed — the nightly `drift` job reports no unwanted movement, or `containers/externals.tsv` was refreshed to take it | human judgment |
 
 Gate authorities by category:
-`tests/static/RULES.md` (steps 4–10, 30–31),
+`tests/static/RULES.md` (steps 4–10a, 30–31),
 `tests/build/RULES.md` (11–14),
 `tests/run/replay/RULES.md` (15),
 `tests/run/live/RULES.md` (16–17),

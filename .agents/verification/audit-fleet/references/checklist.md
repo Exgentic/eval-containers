@@ -2,7 +2,7 @@
 
 Reference material for the `audit-fleet` skill. This is the detailed
 whole-repository signal catalog, classification rules, and layered-checking
-model that back the ten-question walk in `SKILL.md`. Read it before walking the
+model that back the eleven-question walk in `SKILL.md`. Read it before walking the
 questions.
 
 ## The inspection unit
@@ -30,6 +30,10 @@ fleet health report.
   registry is empty.
 - **Unresolvable pin.** A benchmark's `eval.benchmark.data_revision` points at a
   sha that returns 404 upstream.
+- **Unattributed data.** A published image that carries a benchmark's data
+  lacks `/licenses/LICENSE` or `/licenses/ATTRIBUTION.md`, or its attribution no
+  longer matches the source, version or changes the image builds
+  (`benchmarks/RULES.md` 30b).
 
 ### Yellow signals (worth attention, not blocking)
 
@@ -66,8 +70,8 @@ elif any yellow:       fleet verdict = yellow  # ship with known gaps documented
 else:                  fleet verdict = green   # clean release
 ```
 
-Mapped to the ten questions (per `tests/run/fleet/RULES.md:4`): any
-**no** on questions 1–5 or 9 is red; any **no** on 6–8 is yellow; question 10 is
+Mapped to the eleven questions (per `tests/run/fleet/RULES.md:4`): any
+**no** on questions 1–5, 9 or 11 is red; any **no** on 6–8 is yellow; question 10 is
 informational but mandatory before shipping. A build failure that is inside
 `tests/build/known-broken.md` is yellow, not red.
 
@@ -79,7 +83,7 @@ informational but mandatory before shipping. A build failure that is inside
 Dockerfile `FROM` graph and check every referenced image exists. Deterministic
 and cheap — a shell script or a Rust test.
 
-**Layer 2 — procedural audit.** The ten-question walk in `SKILL.md`. Covers the
+**Layer 2 — procedural audit.** The eleven-question walk in `SKILL.md`. Covers the
 subjective drift questions: are these benchmarks still what we claim? Is the
 agent roster still representative of the field? Have any datasets silently
 changed upstream?
