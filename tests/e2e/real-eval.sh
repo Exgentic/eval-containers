@@ -43,11 +43,15 @@ docker build -q --load -t eval-e2e/mock:latest "$ROOT/containers/agents/mock" >/
 # Dockerfile runs go vet and go test, so this builds and checks it in one step.
 docker build -q --load -t eval-e2e/edge:latest "$ROOT/containers/core/edge" >/dev/null ||
   { echo "edge build failed"; exit 1; }
+# From source too: only benchmarks on containers/PUBLIC_BENCHMARKS are
+# published, so ghcr refuses an anonymous pull of agents-smoke (403).
+docker build -q --load -t eval-e2e/agents-smoke:latest "$ROOT/containers/benchmarks/agents-smoke" >/dev/null ||
+  { echo "agents-smoke build failed"; exit 1; }
 # The combination image is what a launcher actually runs: benchmark base, the
 # agent's /run.sh installed onto it, the runner and grading scripts.
 docker build -q --load -t eval-e2e/eval:latest \
   -f "$ROOT/containers/core/combination.Dockerfile" \
-  --build-arg BENCHMARK_IMAGE=ghcr.io/exgentic/benchmarks/agents-smoke:latest \
+  --build-arg BENCHMARK_IMAGE=eval-e2e/agents-smoke:latest \
   --build-arg AGENT_IMAGE=eval-e2e/mock:latest \
   --build-arg EDGE_IMAGE=eval-e2e/edge:latest \
   "$ROOT/containers/core" >/dev/null || { echo "combination build failed"; exit 1; }
