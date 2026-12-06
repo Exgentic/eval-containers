@@ -102,6 +102,9 @@ jobs:
           fixed=0; failed=0
           while read -r name srcs; do
             [ -n "$name" ] || continue
+            # Never (re)publish an image of a benchmark that is not on the public
+            # allowlist, even if its per-arch tags are still in the registry.
+            bash containers/scripts/is-public.sh "$name" || { echo "skip non-public ${name}"; continue; }
             # shellcheck disable=SC2086  # the split is the point: one ref per arch
             if bash containers/scripts/fleet-tag.sh "${REGISTRY}/${name}" latest $srcs; then
               fixed=$((fixed+1))

@@ -18,7 +18,8 @@ if [ -f "$TASK_DIR/repo.txt" ]; then
   # so the agent (which inherits this cwd) starts in the new workspace.
   # Upstream copies `<root>/.` (cp -a); moving that directory is the same tree.
   cd / && rm -rf /code && mkdir -p /rundir/harness
-  if [ "$root" = "." ]; then mv "$ws" /code; else mv "$ws/$root" /code && rm -rf "$ws"; fi
+  # A bundle fetch keeps every task's snapshot; gc leaves the agent's .git only its own (#878).
+  if [ "$root" = "." ]; then git -C "$ws" gc -q --prune=now && mv "$ws" /code; else mv "$ws/$root" /code && rm -rf "$ws"; fi
   chown -R 1002:0 /code && chmod -R u+rwX,g+rwX /code
   cd /code || exit 1
 fi

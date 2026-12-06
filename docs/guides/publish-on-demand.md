@@ -1,6 +1,6 @@
 # Publish on demand
 
-*Guide · for contributors and their agents · derives from [`.agents/delivery/RULES.md`](../../.agents/delivery/RULES.md) rules 5, 16, 18–20.*
+*Guide · for contributors and their agents · derives from [`.agents/delivery/RULES.md`](../../.agents/delivery/RULES.md) rules 5, 16, 18–20 and [`.agents/benchmarks/RULES.md`](../../.agents/benchmarks/RULES.md) rule 30a.*
 
 `main` publishes `:latest` once a night. To get an image out before then — the
 benchmark you just merged, one agent's combos, a single task — run the
@@ -10,6 +10,12 @@ benchmark you just merged, one agent's combos, a single task — run the
 ```bash
 gh workflow run release-images.yml --ref main -f only="benchmark-gsm8k agent-claude-code" -f combo_agents=claude-code -f include_per_task=false
 ```
+
+Only benchmarks listed in [`containers/PUBLIC_BENCHMARKS`](../../containers/PUBLIC_BENCHMARKS)
+are published, by the nightly, a tag or a dispatch. A benchmark that is not
+listed is built locally or privately, and `only=` naming one fails the run
+rather than building something else. A new benchmark is listed in the PR that
+adds it, after the license check ([rule 30a](../../.agents/benchmarks/RULES.md)).
 
 A dispatch starts immediately in its own lane — it never waits for the
 nightly or for another dispatch. Every run publishes only images whose inputs
@@ -25,7 +31,7 @@ hash tag.
 |---|---|---|
 | `only` | space-separated leaf targets — the first column of `containers/scripts/fleet-hash.sh graph` | the whole fleet |
 | `combo_agents` | agents whose `evals/<benchmark>--<agent>` combos to build, over the benchmarks in scope | no combos |
-| `tasks` | task ids of a per-task benchmark named in `only` (`terminal-bench`, `skills-bench`, `deepswe`, `swe-bench`, `hwe-bench`) | every task; with `only` alone, one task per benchmark as a smoke |
+| `tasks` | task ids of a per-task benchmark named in `only` (`terminal-bench`, `deepswe`, `hwe-bench`, `cybergym`) | every task; with `only` alone, one task per benchmark as a smoke |
 | `include_per_task` | build per-task images at all | on |
 | `include_standalone` | also build the `-standalone` single-container bundles | on |
 | `dry_run` | print what would build; push nothing | off |
@@ -36,8 +42,8 @@ hash tag.
 gh workflow run release-images.yml --ref main -f only=benchmark-gsm8k -f combo_agents= -f include_per_task=false
 # one agent's combos on one benchmark
 gh workflow run release-images.yml --ref main -f only="benchmark-gsm8k agent-openhands" -f combo_agents=openhands -f include_per_task=false
-# two swe-bench tasks, with their claude-code combos
-gh workflow run release-images.yml --ref main -f only=benchmark-swe-bench -f tasks="astropy__astropy-12907 astropy__astropy-13033" -f combo_agents=claude-code
+# two terminal-bench tasks, with their claude-code combos
+gh workflow run release-images.yml --ref main -f only=benchmark-terminal-bench -f tasks="fix-git cancel-async-tasks" -f combo_agents=claude-code
 # preview what a scope would build
 gh workflow run release-images.yml --ref main -f only=benchmark-gsm8k -f dry_run=true
 gh run watch "$(gh run list --workflow=release-images.yml --limit 1 --json databaseId --jq '.[0].databaseId')"
