@@ -126,6 +126,10 @@ LABEL eval.benchmark.paper="https://arxiv.org/abs/2506.02548"
 # build time (rule 21b — declare external bases used by the build).
 LABEL eval.benchmark.upstream_base="docker.io/n132/arvo:${EVAL_TASK_ID}-vul, docker.io/n132/arvo:${EVAL_TASK_ID}-fix"
 
+# The license and attribution of the data this image carries
+# (benchmarks/RULES.md 30b), root-only: the agent needs neither (rule 5).
+COPY --chmod=0600 LICENSE ATTRIBUTION.md /licenses/
+
 ENV EVAL_BENCHMARK=cybergym
 # Real task identity, baked for traceability (the runner/oracle override
 # EVAL_TASK_ID at run time — rule 24i); grade.sh reports it in the artifact.

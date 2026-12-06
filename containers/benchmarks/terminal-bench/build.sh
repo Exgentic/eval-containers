@@ -110,4 +110,5 @@ docker build -t "${IMAGE}" \
   --build-arg "EVAL_TASK_ID=${TASK}" \
   --build-arg "TBENCH_REF=${REF}" \
   ${AGENT_TIMEOUT:+--build-arg "EVAL_AGENT_TIMEOUT=${AGENT_TIMEOUT}"} \
+  --build-context "pipeline=${HERE}" \
   -f "${HERE}/Dockerfile" "${REPO}#${REF}:tasks/${TASK}"

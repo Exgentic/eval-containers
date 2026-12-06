@@ -1,0 +1,9 @@
+# Attribution
+
+This image contains tasks (prompts, input files and hidden test harnesses) from CVDP, the Comprehensive Verilog Design Problems benchmark, with the single-turn prompts and response parsing of its harness ported into `run_cvdp.py`.
+
+- **Source:** dataset https://huggingface.co/datasets/nvidia/cvdp-benchmark-dataset; code https://github.com/NVlabs/cvdp_benchmark; paper https://arxiv.org/abs/2506.14074
+- **Authors:** NVIDIA Corporation; Nathaniel Pinckney, Chenhui Deng, Chia-Tung Ho, Yun-Da Tsai, Mingjie Liu, Wenfei Zhou, Brucek Khailany, Haoxing Ren; third-party authors listed in the dataset's NOTICE (in `LICENSE`).
+- **Version:** dataset `ARG BENCHMARK_VERSION=5b807d945f6a99aa645f7e43a64a2115e281b4bf` (set in the Dockerfile, also `LABEL eval.benchmark.data_revision="${BENCHMARK_VERSION}"`), split `ARG CVDP_SPLIT=cvdp_v1.1.0_nonagentic_code_generation_no_commercial` (set in the Dockerfile); code `ARG CVDP_REPO_REV=8e894cf74414ab1eaea1e2b4e80a02f123df07b6` (set in `containers/core/cvdp-sim/Dockerfile`).
+- **License:** Dataset: CC-BY-4.0 AND Apache-2.0; code: Apache-2.0; full text in `LICENSE`.
+- **Changes:** `materialize.py` keeps the 302 rows of the `cvdp_v1.1.0_nonagentic_code_generation_no_commercial` split (categories cid002/003/004/007/016) and re-lays each as `/tasks/<n>/` with `id.txt`, a `task.json` holding the row's id, category number, difficulty, prompt, input files and output file names, and the row's harness files under `harness/`; the redacted (empty) reference solutions are not written. Prompt, input and harness text is unchanged. `run_cvdp.py` rebuilds upstream's system and user prompt from those fields at run time, and `cvdp_grade.py` runs each harness's services in-process instead of through `docker compose`, with the harness files unedited.

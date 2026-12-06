@@ -46,6 +46,10 @@ LABEL eval.platforms="linux/amd64"
 LABEL eval.benchmark.url="https://github.com/SWE-bench/SWE-bench"
 LABEL eval.benchmark.paper="https://arxiv.org/abs/2410.03859"
 
+# The license and attribution of the data this image carries
+# (benchmarks/RULES.md 30b), root-only: the agent needs neither (rule 5).
+COPY --chmod=0600 LICENSE ATTRIBUTION.md /licenses/
+
 ENV EVAL_BENCHMARK=swe-bench-multimodal
 ENV EVAL_TASK_ID=${EVAL_TASK_ID}
 

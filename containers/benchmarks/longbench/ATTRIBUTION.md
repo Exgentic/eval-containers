@@ -1,0 +1,9 @@
+# Attribution
+
+This image contains the 16 English and code subsets (3,750 test items) of LongBench.
+
+- **Source:** https://huggingface.co/datasets/THUDM/LongBench (dataset, `data.zip`); https://github.com/THUDM/LongBench (code); https://arxiv.org/abs/2308.14508 (paper).
+- **Authors:** Yushi Bai, Xin Lv, Jiajie Zhang, Hongchang Lyu, Jiankai Tang, Zhidian Huang, Zhengxiao Du, Xiao Liu, Aohan Zeng, Lei Hou, Yuxiao Dong, Jie Tang, Juanzi Li (THU-KEG, Tsinghua University, and Zhipu AI).
+- **Version:** `LABEL eval.benchmark.data_revision="5e628be450b7e67fb7ae6e201bd6d8f7056f7672"` (Hugging Face revision), set in the Dockerfile, which downloads `https://huggingface.co/datasets/THUDM/LongBench/resolve/5e628be450b7e67fb7ae6e201bd6d8f7056f7672/data.zip`.
+- **License:** Dataset: none declared (NOASSERTION); code: MIT; full text in `LICENSE`.
+- **Changes:** Of LongBench's 21 subsets, the 16 English and code ones are kept (narrativeqa, qasper, multifieldqa_en, hotpotqa, 2wikimqa, musique, gov_report, qmsum, multi_news, trec, triviaqa, samsum, passage_count, passage_retrieval_en, lcc, repobench-p) and the five Chinese ones dropped; LongBench-E is not used. Each item's `context` and `input` are filled into its subset's prompt template from upstream's `config/dataset2prompt.json`, verbatim for 13 subsets; narrativeqa fixes upstream's "asconcisely" typo, multifieldqa_en is reworded, and multi_news drops a trailing space. The items go to `/tasks/all.jsonl` with the upstream `_id`, subset name, metric, rendered prompt, first gold answer, and the full `answers` and `all_classes` lists as JSON; `length`, `dataset` and `language` are dropped. The text of the contexts, questions and answers is unchanged. Grading reimplements upstream's per-subset metrics (QA F1, ROUGE-L, classification, count, retrieval, code similarity) in the inline `grade.py`.

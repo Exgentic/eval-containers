@@ -1,0 +1,9 @@
+# Attribution
+
+This image contains agentic tasks (prompts, workspace files and hidden test harnesses) from CVDP, the Comprehensive Verilog Design Problems benchmark, with the workspace-rules preamble of its harness's Claude Code agent wrapper.
+
+- **Source:** dataset https://huggingface.co/datasets/nvidia/cvdp-benchmark-dataset; code https://github.com/NVlabs/cvdp_benchmark; paper https://arxiv.org/abs/2506.14074
+- **Authors:** NVIDIA Corporation; Nathaniel Pinckney, Chenhui Deng, Chia-Tung Ho, Yun-Da Tsai, Mingjie Liu, Wenfei Zhou, Brucek Khailany, Haoxing Ren; third-party authors listed in the dataset's NOTICE (in `LICENSE`).
+- **Version:** dataset `ARG BENCHMARK_VERSION=5b807d945f6a99aa645f7e43a64a2115e281b4bf` (set in the Dockerfile, also `LABEL eval.benchmark.data_revision="${BENCHMARK_VERSION}"`), split `ARG CVDP_SPLIT=cvdp_v1.1.0_agentic_code_generation_no_commercial` (set in the Dockerfile); code `ARG CVDP_REPO_REV=8e894cf74414ab1eaea1e2b4e80a02f123df07b6` (set in `containers/core/cvdp-sim/Dockerfile`).
+- **License:** Dataset: CC-BY-4.0 AND Apache-2.0; code: Apache-2.0; full text in `LICENSE`.
+- **Changes:** `materialize.py` keeps the 92 rows of the `cvdp_v1.1.0_agentic_code_generation_no_commercial` split (categories cid003/004/005/016) and re-lays each as `/tasks/<n>/` with `id.txt`, `problem.txt` (the row's `prompt`), `categories.txt`, the workspace files under `context/` and the harness files under `harness/`; the redacted (empty) reference patches are not written. Prompt, workspace and harness text is unchanged. At run time the entrypoint copies `context/` to `/code` and prefixes the prompt with upstream's `BENCHMARK_WORKSPACE_RULES` (`examples/claude-code-agent/agent.py`), verbatim; `cvdp_grade.py` runs each harness's services in-process instead of through `docker compose`, with the harness files unedited.

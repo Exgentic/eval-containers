@@ -39,6 +39,13 @@ if the evidence section is empty.
 - [ ] `LABEL eval.benchmark.upstream_base=...` (only if FROM references a third-party `ghcr.io` or similar)
 - [ ] `LABEL eval.benchmark.released="true"` (only if this benchmark is ready for release verification — if so, a replay fixture is also required; see below)
 
+### License and attribution (.agents/benchmarks/RULES.md 30, 30a, 30b)
+
+- [ ] `README.md` has a `## License` section: dataset and code licenses, extra terms, redistribution verdict, date
+- [ ] Added to `containers/PUBLIC_BENCHMARKS` only if the verdict is that it can be redistributed
+- [ ] If listed: `LICENSE` (upstream license texts, verbatim) and `ATTRIBUTION.md` (source, authors, pinned version, changes made) sit beside the Dockerfile, and its final stage has `COPY --chmod=0600 LICENSE ATTRIBUTION.md /licenses/`
+- [ ] `cargo test --test check license` passes
+
 ### Version (RULES.md principle 9)
 
 - [ ] `ARG BENCHMARK_VERSION=<rev>` drives both the fetch and the `eval.benchmark.data_revision` label (fetch-by-revision benchmarks)
