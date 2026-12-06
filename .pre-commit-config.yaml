@@ -211,9 +211,10 @@ repos:
   #   synopsys     — Synopsys Inc., the EDA vendor whose VCS simulator HWE-Bench's
   #                 OpenTitan set requires; the company name, not a typo for "synopsis"
   #   doubleclick — pyautogui's `doubleClick`, an API name OSWorld's actions use
+  #   shepard     — a surname in automationbench's ATTRIBUTION.md author list
   - repo: https://github.com/codespell-project/codespell
     rev: v2.3.0
     hooks:
       - id: codespell
-        args: [-L, "ans,froms,copys,fo,auxillary,xdescribe,rouge,re-declare,re-declared,re-declaring,crate,te,synopsys,doubleclick"]
+        args: [-L, "ans,froms,copys,fo,auxillary,xdescribe,rouge,re-declare,re-declared,re-declaring,crate,te,synopsys,doubleclick,shepard"]
         exclude: '\.(jsonl|lock)$'
