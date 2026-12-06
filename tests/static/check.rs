@@ -1974,27 +1974,66 @@ fn crush_fits_the_window_it_is_told() {
     );
 }
 
+/// A codex stub: `codex debug models --bundled` lists one model with codex's own
+/// window for it; any other call prints its arguments.
+const CODEX_STUB: &str = r#"if [ "$1" = debug ]; then echo '{"models":[{"slug":"gpt-5.5","context_window":272000}]}'; else printf '%s\n' "$@"; fi"#;
+
+/// The arguments codex's /run.sh passes codex, for a window and a model. Runs the
+/// script's node lookup, so node must be on PATH.
+fn codex_args(window: Option<u64>, model: &str) -> String {
+    let out = run_with_stub_env("codex", "codex", CODEX_STUB, window, Some(("MODEL", model)));
+    assert!(
+        out.status.success(),
+        "{model} {window:?}: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8_lossy(&out.stdout).to_string()
+}
+
 /// codex is told the window as model_context_window and keeps its own compaction
 /// (90% of it); it sends no reply cap, so nothing else is needed (agents/RULES.md
-/// 25-26). Unset, the flag is absent.
+/// 25-26). A model codex doesn't know is told any window; one it knows is told a
+/// window smaller than codex's own for it. Unset, the flag is absent.
 #[test]
 fn codex_is_told_the_window() {
-    let stub = r#"printf '%s\n' "$@""#;
-    let args = |window: Option<u64>| {
-        let out = run_with_stub("codex", "codex", stub, window);
+    assert!(!codex_args(None, "m").contains("model_context_window"));
+    for model in ["m", "gpt-5.5"] {
         assert!(
-            out.status.success(),
-            "{}",
-            String::from_utf8_lossy(&out.stderr)
+            codex_args(Some(131_072), model)
+                .lines()
+                .any(|l| l == "model_context_window=131072"),
+            "{model}"
         );
-        String::from_utf8_lossy(&out.stdout).to_string()
-    };
-    assert!(!args(None).contains("model_context_window"));
-    assert!(
-        args(Some(131_072))
-            .lines()
-            .any(|l| l == "model_context_window=131072")
-    );
+    }
+}
+
+/// A model codex knows, told a window no smaller than codex's own for it, runs as
+/// codex runs it: the told window could only raise codex's toward the model's
+/// maximum, so none is passed. The model is found as codex finds it, by the
+/// longest slug its name starts with, else after one leading namespace; a name
+/// codex wouldn't match, or a smaller window, is still told (#877).
+#[test]
+fn codex_runs_a_known_model_natively_at_its_full_window() {
+    for model in ["gpt-5.5", "gpt-5.5-2026-12-01", "openai/gpt-5.5"] {
+        for window in [272_000, 1_000_000] {
+            assert!(
+                !codex_args(Some(window), model).contains("model_context_window"),
+                "{model} told {window}"
+            );
+        }
+    }
+    for (model, window) in [
+        ("gpt-5.5", 271_999),
+        ("a/b/gpt-5.5", 1_000_000),
+        ("gpt-5.4", 1_000_000),
+    ] {
+        assert!(
+            codex_args(Some(window), model)
+                .lines()
+                .any(|l| l == format!("model_context_window={window}")),
+            "{model} told {window}"
+        );
+    }
 }
 
 /// gemini-cli fits the window it is told with its own compression (agents/RULES.md
