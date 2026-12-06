@@ -1974,17 +1974,17 @@ fn crush_fits_the_window_it_is_told() {
     );
 }
 
-/// A codex stub: `codex debug models --bundled` lists one model with codex's own
-/// window for it; any other call prints its arguments.
-const CODEX_STUB: &str = r#"if [ "$1" = debug ]; then echo '{"models":[{"slug":"gpt-5.5","context_window":272000}]}'; else printf '%s\n' "$@"; fi"#;
+/// A codex stub: `codex debug models --bundled` lists two models with codex's own
+/// windows for them, the largest 500000; any other call prints its arguments.
+const CODEX_STUB: &str = r#"if [ "$1" = debug ]; then echo '{"models":[{"slug":"gpt-5.5","context_window":272000},{"slug":"gpt-6.2-sol","context_window":500000}]}'; else printf '%s\n' "$@"; fi"#;
 
-/// The arguments codex's /run.sh passes codex, for a window and a model. Runs the
-/// script's node lookup, so node must be on PATH.
-fn codex_args(window: Option<u64>, model: &str) -> String {
-    let out = run_with_stub_env("codex", "codex", CODEX_STUB, window, Some(("MODEL", model)));
+/// The arguments codex's /run.sh passes codex, for a stub and a window. Runs the
+/// script's node check, so node must be on PATH.
+fn codex_args(stub: &str, window: Option<u64>) -> String {
+    let out = run_with_stub("codex", "codex", stub, window);
     assert!(
         out.status.success(),
-        "{model} {window:?}: {}",
+        "{window:?}: {}",
         String::from_utf8_lossy(&out.stderr)
     );
     String::from_utf8_lossy(&out.stdout).to_string()
@@ -1992,48 +1992,57 @@ fn codex_args(window: Option<u64>, model: &str) -> String {
 
 /// codex is told the window as model_context_window and keeps its own compaction
 /// (90% of it); it sends no reply cap, so nothing else is needed (agents/RULES.md
-/// 25-26). A model codex doesn't know is told any window; one it knows is told a
-/// window smaller than codex's own for it. Unset, the flag is absent.
+/// 25-26). It is told any window a model in its catalog doesn't fit, the largest
+/// of their own windows included, and always 90% of it as its compaction point.
+/// Unset, neither flag is passed; a window over 999999999 is refused.
 #[test]
 fn codex_is_told_the_window() {
-    assert!(!codex_args(None, "m").contains("model_context_window"));
-    for model in ["m", "gpt-5.5"] {
+    let untold = codex_args(CODEX_STUB, None);
+    assert!(!untold.contains("model_context_window") && !untold.contains("auto_compact"));
+    for (window, point) in [(131_072, 117_963), (499_999, 449_991)] {
+        let args = codex_args(CODEX_STUB, Some(window));
         assert!(
-            codex_args(Some(131_072), model)
-                .lines()
-                .any(|l| l == "model_context_window=131072"),
-            "{model}"
+            args.lines()
+                .any(|l| l == format!("model_context_window={window}")),
+            "told {window}"
+        );
+        assert!(
+            args.lines()
+                .any(|l| l == format!("model_auto_compact_token_limit={point}")),
+            "told {window}: compaction point"
         );
     }
+    let out = run_with_stub("codex", "codex", CODEX_STUB, Some(1_000_000_000));
+    assert_eq!(
+        out.status.code(),
+        Some(2),
+        "a window over 999999999 must be refused"
+    );
 }
 
-/// A model codex knows, told a window no smaller than codex's own for it, runs as
-/// codex runs it: the told window could only raise codex's toward the model's
-/// maximum, so none is passed. The model is found as codex finds it, by the
-/// longest slug its name starts with, else after one leading namespace; a name
-/// codex wouldn't match, or a smaller window, is still told (#877).
+/// Told a window every model in codex's catalog fits, codex runs as it ships: the
+/// told window could only raise codex's toward a model's maximum, so none is
+/// passed, only the compaction point, which a model's own window keeps lower. If
+/// the catalog can't be read, the window is passed (#877).
 #[test]
-fn codex_runs_a_known_model_natively_at_its_full_window() {
-    for model in ["gpt-5.5", "gpt-5.5-2026-12-01", "openai/gpt-5.5"] {
-        for window in [272_000, 1_000_000] {
-            assert!(
-                !codex_args(Some(window), model).contains("model_context_window"),
-                "{model} told {window}"
-            );
-        }
-    }
-    for (model, window) in [
-        ("gpt-5.5", 271_999),
-        ("a/b/gpt-5.5", 1_000_000),
-        ("gpt-5.4", 1_000_000),
-    ] {
+fn codex_runs_as_shipped_when_every_catalog_model_fits() {
+    for (window, point) in [(500_000, 450_000), (1_000_000, 900_000)] {
+        let args = codex_args(CODEX_STUB, Some(window));
+        assert!(!args.contains("model_context_window"), "told {window}");
         assert!(
-            codex_args(Some(window), model)
-                .lines()
-                .any(|l| l == format!("model_context_window={window}")),
-            "{model} told {window}"
+            args.lines()
+                .any(|l| l == format!("model_auto_compact_token_limit={point}")),
+            "told {window}: compaction point"
         );
     }
+    let unreadable =
+        r#"if [ "$1" = debug ]; then echo 'not json'; exit 1; else printf '%s\n' "$@"; fi"#;
+    assert!(
+        codex_args(unreadable, Some(600_000))
+            .lines()
+            .any(|l| l == "model_context_window=600000"),
+        "an unreadable catalog must leave the window told"
+    );
 }
 
 /// gemini-cli fits the window it is told with its own compression (agents/RULES.md

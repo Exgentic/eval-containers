@@ -14,8 +14,8 @@ ENV EVAL_AGENT=codex
 # The CLI is a native binary from a per-platform optional dependency; a failed
 # fetch leaves a launcher with nothing to launch, so prove it runs here. /run.sh
 # reads each model's window from the bundled catalog, so prove that is there too.
-RUN npm install -g @openai/codex@${AGENT_VERSION} && codex --version \
- && codex debug models --bundled | node -e 'const m = JSON.parse(require("fs").readFileSync(0, "utf8")).models; process.exit(m.length && m.every(c => c.slug && c.context_window > 0) ? 0 : 1)' \
+RUN npm install -g @openai/codex@${AGENT_VERSION} && npm cache clean --force && codex --version \
+ && codex debug models --bundled | node -e 'const m = JSON.parse(require("fs").readFileSync(0, "utf8")).models; process.exit(m.length && m.every(c => c.context_window > 0) ? 0 : 1)' \
  && echo "${AGENT_VERSION}" > /opt/agent/VERSION
 RUN cat > /opt/agent/install.sh <<'I' && chmod +x /opt/agent/install.sh
 #!/bin/bash
@@ -33,19 +33,22 @@ RUN cat > /run.sh <<'E' && chmod +x /run.sh
 # of it, counting the tool results it is about to send (bytes/4), so a large one
 # compacts before the next request. codex sends no reply cap, so nothing is
 # reserved; a reply uses what is left of the window.
-# A model codex knows, told a window no smaller than codex's own for it, runs as
-# codex runs it, as a user would: the told window could only raise codex's
-# toward the model's maximum (gpt-6-sol: 272k to 872k). A smaller window is
-# honoured, and a model codex doesn't know is always told. The model is found as
-# codex finds it: the longest catalog slug its name starts with, else the same
-# after one leading namespace/ (#877).
-if [ -n "${EVAL_MODEL_CONTEXT_WINDOW:-}" ] && codex debug models --bundled 2>/dev/null | node -e '
-  const [m, w] = process.argv.slice(1);
-  const all = JSON.parse(require("fs").readFileSync(0, "utf8")).models;
-  const best = s => all.filter(c => s.startsWith(c.slug)).sort((a, b) => b.slug.length - a.slug.length)[0];
-  const k = best(m) || (/^[A-Za-z0-9_-]+\/[^/]+$/.test(m) && best(m.slice(m.indexOf("/") + 1)));
-  process.exit(k && +w >= k.context_window ? 0 : 1);
-' "${MODEL:-default}" "$EVAL_MODEL_CONTEXT_WINDOW"; then
+# Told a window that every model in codex's catalog fits, codex runs as it
+# ships, as a user would run it: no model it knows has a larger window of its
+# own, so the told one could only raise codex's toward a model's maximum
+# (gpt-6-sol: 272k to 872k), and for a model it doesn't know it changes nothing
+# (272k either way). It is the whole catalog, not the run's model, because a
+# sub-agent can run on another catalog model with the run's settings. A smaller
+# window is told (#877). Either way codex is given codex's own compaction point
+# for the told window, 90% of it: codex compacts at the lower of that and 90%
+# of the window it runs at, so a codex config the launch supplies can't move it
+# past the window.
+W=${EVAL_MODEL_CONTEXT_WINDOW:-}
+if [ ${#W} -gt 9 ]; then echo "codex: EVAL_MODEL_CONTEXT_WINDOW=$W is over 999999999" >&2; exit 2; fi
+if [ -n "$W" ] && codex debug models --bundled 2>/dev/null | node -e '
+  const w = +process.argv[1], all = JSON.parse(require("fs").readFileSync(0, "utf8")).models;
+  process.exit(all.length && all.every(c => w >= c.context_window) ? 0 : 1);
+' -- "$W"; then
   unset EVAL_MODEL_CONTEXT_WINDOW
 fi
 export OPENAI_API_KEY="${OPENAI_API_KEY:-sk-proxy}"
@@ -57,6 +60,7 @@ exec codex exec \
   -c 'model_providers.eval-containers.env_key="OPENAI_API_KEY"' \
   -c 'web_search="live"' \
   ${EVAL_AGENT_REASONING_EFFORT:+-c model_reasoning_effort=$EVAL_AGENT_REASONING_EFFORT} \
+  ${W:+-c model_auto_compact_token_limit=$(( W / 10 * 9 ))} \
   ${EVAL_MODEL_CONTEXT_WINDOW:+-c model_context_window=$EVAL_MODEL_CONTEXT_WINDOW} \
   --dangerously-bypass-approvals-and-sandbox --skip-git-repo-check "$TASK"
 E
