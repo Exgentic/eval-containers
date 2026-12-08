@@ -1829,9 +1829,10 @@ fn run_with_stub_env(
     out
 }
 
-/// A task that begins with "-" reaches each agent's CLI as its prompt (#342):
-/// after `--`, as the value of a `--option=`, or on stdin, never where the
-/// CLI's parser reads it as options and the agent exits before any model call.
+/// A task that begins with "-" reaches each agent's CLI in the form that CLI
+/// takes as its prompt (#342): after `--`, as the value of an `-option=`, or on
+/// stdin, and in no other argument. Where the CLI's parser reads it as options
+/// instead, the agent exits before any model call.
 #[test]
 fn a_task_that_begins_with_a_dash_is_the_prompt() {
     let task =
@@ -1845,9 +1846,9 @@ fn a_task_that_begins_with_a_dash_is_the_prompt() {
         ("continue-cli", "cn", after_dashes(), String::new()),
         ("crush", "crush", after_dashes(), String::new()),
         ("factory", "droid", after_dashes(), String::new()),
-        ("gemini-cli", "gemini", value_of("--prompt"), String::new()),
-        ("qwen-code", "qwen", value_of("--prompt"), String::new()),
-        ("bob", "bob", value_of("--prompt"), String::new()),
+        ("gemini-cli", "gemini", value_of("-p"), String::new()),
+        ("qwen-code", "qwen", value_of("-p"), String::new()),
+        ("bob", "bob", value_of("-p"), String::new()),
         ("goose", "goose", value_of("--text"), String::new()),
         // pi has no `--`: the task is its stdin, which pi trims (the
         // here-string's newline too).
