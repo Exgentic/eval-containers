@@ -1782,10 +1782,13 @@ fn run_with_stub_env(
             df[start..start + df[start..].find("\nE\n").expect("heredoc ends in E")].to_string()
         }
     };
+    // One directory per call: tests run in parallel, and two may run the same
+    // agent with the same window.
+    static CALLS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     let tmp = std::env::temp_dir().join(format!(
         "ec-{agent}-{}-{}",
         std::process::id(),
-        window.unwrap_or(0)
+        CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
     ));
     let _ = fs::remove_dir_all(&tmp);
     fs::create_dir_all(tmp.join("bin")).unwrap();
@@ -1824,6 +1827,57 @@ fn run_with_stub_env(
     let out = cmd.output().expect("run bash");
     let _ = fs::remove_dir_all(&tmp);
     out
+}
+
+/// A task that begins with "-" reaches each agent's CLI as its prompt (#342):
+/// after `--`, as the value of a `--option=`, or on stdin, never where the
+/// CLI's parser reads it as options and the agent exits before any model call.
+#[test]
+fn a_task_that_begins_with_a_dash_is_the_prompt() {
+    let task =
+        "- Update the `display` style property to accept `\"grid\"`.\n--version is not an option.";
+    // The stub prints its arguments, then its stdin, NUL-separated.
+    let stub = r#"printf '%s\0' "$@"; cat"#;
+    let after_dashes = || vec!["--".to_string(), task.to_string()];
+    let value_of = |option: &str| vec![format!("{option}={task}")];
+    let cases = [
+        ("cline", "cline", after_dashes(), String::new()),
+        ("continue-cli", "cn", after_dashes(), String::new()),
+        ("crush", "crush", after_dashes(), String::new()),
+        ("factory", "droid", after_dashes(), String::new()),
+        ("gemini-cli", "gemini", value_of("--prompt"), String::new()),
+        ("qwen-code", "qwen", value_of("--prompt"), String::new()),
+        ("bob", "bob", value_of("--prompt"), String::new()),
+        ("goose", "goose", value_of("--text"), String::new()),
+        // pi has no `--`: the task is its stdin, which pi trims (the
+        // here-string's newline too).
+        ("pi", "pi", vec![], format!("{task}\n")),
+    ];
+    let mut wrong = Vec::new();
+    for (agent, binary, carrier, stdin) in cases {
+        let out = run_with_stub_env(agent, binary, stub, None, Some(("TASK", task)));
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        let mut args: Vec<&str> = stdout.split('\0').collect();
+        let input = args.pop().unwrap_or_default();
+        // The task is in the carrier, and in no other argument.
+        let holding = args.iter().filter(|a| a.contains(task)).count();
+        let carried = if carrier.is_empty() {
+            holding == 0
+        } else {
+            holding == 1 && args.windows(carrier.len()).any(|w| w == carrier)
+        };
+        if !out.status.success() || !carried || input != stdin {
+            wrong.push(format!(
+                "{agent}: arguments {args:?}, stdin {input:?}, stderr {:?}",
+                String::from_utf8_lossy(&out.stderr)
+            ));
+        }
+    }
+    assert!(
+        wrong.is_empty(),
+        "a task beginning with \"-\" must reach the CLI as its prompt:\n{}",
+        wrong.join("\n")
+    );
 }
 
 /// pi fits the window it is told with its own compaction (agents/RULES.md 26):

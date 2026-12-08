@@ -33,12 +33,14 @@ cat > "$HOME/.factory/settings.json" <<J
 {"customModels":[{"model":"${MODEL}","displayName":"Eval Containers Gateway","baseUrl":"${BASE}","apiKey":"${OPENAI_API_KEY}","provider":"generic-chat-completion-api","maxOutputTokens":16384}]}
 J
 # --skip-permissions-unsafe: Docker is the sandbox (rule 10).
+# `--`: a task beginning with "-" is otherwise parsed as options, and droid
+# does not run it.
 exec droid exec \
   --skip-permissions-unsafe \
   -m "$MODEL" \
   -o text \
   ${EVAL_AGENT_REASONING_EFFORT:+-r $EVAL_AGENT_REASONING_EFFORT} \
-  "$TASK"
+  -- "$TASK"
 E
 
 ENTRYPOINT ["/run.sh"]

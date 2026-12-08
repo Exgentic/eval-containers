@@ -37,7 +37,9 @@ models:
     apiBase: ${OPENAI_BASE_URL}
     roles: [chat, edit, apply]
 CONF
-exec cn -p "$TASK"
+# `--`: a task beginning with "-" is otherwise parsed as options, and cn does
+# not run it.
+exec cn -p -- "$TASK"
 E
 
 ENTRYPOINT ["/run.sh"]

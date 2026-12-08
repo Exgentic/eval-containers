@@ -43,7 +43,9 @@ for (const k of ["actModeOpenAiModelInfo", "planModeOpenAiModelInfo"]) {
 }
 require("fs").writeFileSync(f, JSON.stringify(s))' "$HOME/.cline/data/globalState.json" "$EVAL_MODEL_CONTEXT_WINDOW"
 fi
-exec cline -y ${EVAL_AGENT_REASONING_EFFORT:+--reasoning-effort $EVAL_AGENT_REASONING_EFFORT} "$TASK"
+# `--`: a task beginning with "-" is otherwise parsed as options, and cline
+# does not run it.
+exec cline -y ${EVAL_AGENT_REASONING_EFFORT:+--reasoning-effort $EVAL_AGENT_REASONING_EFFORT} -- "$TASK"
 E
 
 ENTRYPOINT ["/run.sh"]

@@ -66,7 +66,9 @@ if [ -n "${EVAL_MODEL_CONTEXT_WINDOW:-}" ]; then
   [[ "$CAP" =~ ^[1-9][0-9]*$ ]] || CAP=32000
   export GOOSE_CONTEXT_LIMIT=$W GOOSE_MAX_TOKENS=$(( CAP < W / 5 ? CAP : W / 5 ))
 fi
-exec goose run -t "$TASK" --no-session -q
+# `--text=`: a task beginning with "-" is otherwise parsed as options, not as
+# the text, and goose does not run it.
+exec goose run --text="$TASK" --no-session -q
 E
 
 ENTRYPOINT ["/run.sh"]
