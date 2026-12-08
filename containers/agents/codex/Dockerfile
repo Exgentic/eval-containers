@@ -53,7 +53,7 @@ if [ -n "$W" ] && codex debug models --bundled 2>/dev/null | node -e '
 fi
 export OPENAI_API_KEY="${OPENAI_API_KEY:-sk-proxy}"
 # `--`: a task beginning with "-" is otherwise parsed as options, and codex
-# exits 2 without running.
+# does not run it.
 exec codex exec \
   --model "${MODEL:-default}" \
   -c model_provider=eval-containers \
