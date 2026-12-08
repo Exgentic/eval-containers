@@ -27,9 +27,10 @@ export OPENAI_BASE_URL="${OPENAI_BASE_URL:-http://model:4000}"
 export OPENAI_API_KEY="${OPENAI_API_KEY:-sk-proxy}"
 export BOB_ACCEPT_LICENSE=1
 export BOB_TELEMETRY=off
-# `--prompt=`: a task beginning with "-" is otherwise parsed as options, and bob
-# does not run it.
-exec bob --yolo --accept-license --prompt="$TASK"
+# `-p=`: a positional task beginning with "-" is parsed as options, and bob does
+# not run it; after `--` its prompt is empty. bob deprecates -p for the
+# positional, and prints that notice on every run given `--prompt`.
+exec bob --yolo --accept-license -p="$TASK"
 E
 
 ENTRYPOINT ["/run.sh"]

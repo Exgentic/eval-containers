@@ -39,8 +39,8 @@ longer timeout; one started without is cut at 600 s and the model is told. It
 only helps a run whose `EVAL_TIMEOUT` is over 600 s. It then runs
 `pi --no-session -e reply-cap.js -e bash-timeout.js -p --model eval-containers/$MODEL <<<"$TASK"`.
 The task goes on stdin because pi reads an argument that begins with `-` as an
-option and has no `--`; pi trims what it reads there, whitespace around the
-task included. `-p` is
+option, and one that begins with `@` as a file to attach, and has no `--`; pi
+trims what it reads there, whitespace around the task included. `-p` is
 non-interactive print mode (tools run unattended, no permission prompts),
 `--no-session` keeps each run self-contained, and `PI_OFFLINE=1` disables the
 pi.dev update/telemetry calls that would fail in an egress-locked container.

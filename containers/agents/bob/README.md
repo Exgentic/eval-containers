@@ -17,7 +17,7 @@ Bob Shell is IBM's CLI SDLC agent: it plans, edits, and executes shell commands 
 
 ## How Eval Containers runs it
 
-The entrypoint points `OPENAI_BASE_URL` at `http://model:4000`, sets `OPENAI_API_KEY` to the proxy key, accepts the IBM license non-interactively (`BOB_ACCEPT_LICENSE=1`), disables telemetry, and runs `bob --yolo --accept-license --prompt="$TASK"`; the `=` form keeps a task that begins with `-` from being read as options. `--yolo` auto-approves all tool calls since Docker is the sandbox. Output is printed to stdout.
+The entrypoint points `OPENAI_BASE_URL` at `http://model:4000`, sets `OPENAI_API_KEY` to the proxy key, accepts the IBM license non-interactively (`BOB_ACCEPT_LICENSE=1`), disables telemetry, and runs `bob --yolo --accept-license -p="$TASK"`; the `=` form keeps a task that begins with `-` from being read as options, which the positional prompt bob prefers cannot do (bob prints its deprecation notice for `--prompt`, not for `-p`). `--yolo` auto-approves all tool calls since Docker is the sandbox. Output is printed to stdout.
 
 ## Version
 
