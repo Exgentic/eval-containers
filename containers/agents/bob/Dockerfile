@@ -27,7 +27,9 @@ export OPENAI_BASE_URL="${OPENAI_BASE_URL:-http://model:4000}"
 export OPENAI_API_KEY="${OPENAI_API_KEY:-sk-proxy}"
 export BOB_ACCEPT_LICENSE=1
 export BOB_TELEMETRY=off
-exec bob --yolo --accept-license "$TASK"
+# `--prompt=`: a task beginning with "-" is otherwise parsed as options, and bob
+# does not run it.
+exec bob --yolo --accept-license --prompt="$TASK"
 E
 
 ENTRYPOINT ["/run.sh"]

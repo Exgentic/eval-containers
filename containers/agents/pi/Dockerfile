@@ -93,7 +93,10 @@ export default function (pi) {
   });
 }
 X
-exec pi --no-session -e "$PI_CODING_AGENT_DIR/reply-cap.js" -e "$PI_CODING_AGENT_DIR/bash-timeout.js" -p --model "eval-containers/${MODEL}" "$TASK"
+# The task is pi's stdin: pi parses an argument beginning with "-" as an option
+# and has no `--`, so such a task would not run. pi trims stdin, so neither the
+# here-string's newline nor whitespace around the task reaches the model.
+exec pi --no-session -e "$PI_CODING_AGENT_DIR/reply-cap.js" -e "$PI_CODING_AGENT_DIR/bash-timeout.js" -p --model "eval-containers/${MODEL}" <<<"$TASK"
 E
 
 ENTRYPOINT ["/run.sh"]

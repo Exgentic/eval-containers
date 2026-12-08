@@ -45,7 +45,9 @@ cat > "$HOME/.qwen/settings.json" <<CONF
 CONF
 export GEMINI_SANDBOX=false
 export QWEN_SANDBOX=false
-exec qwen --yolo -p "$TASK"
+# `--prompt=`: a task beginning with "-" is otherwise parsed as options, not as
+# the prompt, and qwen does not run it.
+exec qwen --yolo --prompt="$TASK"
 E
 
 ENTRYPOINT ["/run.sh"]
