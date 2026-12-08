@@ -1782,10 +1782,13 @@ fn run_with_stub_env(
             df[start..start + df[start..].find("\nE\n").expect("heredoc ends in E")].to_string()
         }
     };
+    // One directory per call: tests run in parallel, and two may run the same
+    // agent with the same window.
+    static CALLS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     let tmp = std::env::temp_dir().join(format!(
         "ec-{agent}-{}-{}",
         std::process::id(),
-        window.unwrap_or(0)
+        CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
     ));
     let _ = fs::remove_dir_all(&tmp);
     fs::create_dir_all(tmp.join("bin")).unwrap();
@@ -2042,6 +2045,26 @@ fn codex_runs_as_shipped_when_every_catalog_model_fits() {
             .lines()
             .any(|l| l == "model_context_window=600000"),
         "an unreadable catalog must leave the window told"
+    );
+}
+
+/// A task that begins with "-" is codex's prompt: it comes last, after `--`.
+/// Without the `--`, codex's parser reads it as options and exits 2 before any
+/// model call, as on DeepSWE's ink-grid-box-layout (#884).
+#[test]
+fn codex_takes_a_task_that_begins_with_a_dash_as_its_prompt() {
+    let task = "- Update the `display` style property to accept `\"grid\"`.";
+    let out = run_with_stub_env("codex", "codex", CODEX_STUB, None, Some(("TASK", task)));
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let args: Vec<&str> = stdout.lines().collect();
+    assert!(
+        args.ends_with(&["--", task]),
+        "the task must be codex's last argument, after `--`: {args:?}"
     );
 }
 
