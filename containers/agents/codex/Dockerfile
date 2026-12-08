@@ -52,6 +52,8 @@ if [ -n "$W" ] && codex debug models --bundled 2>/dev/null | node -e '
   unset EVAL_MODEL_CONTEXT_WINDOW
 fi
 export OPENAI_API_KEY="${OPENAI_API_KEY:-sk-proxy}"
+# `--`: a task beginning with "-" is otherwise parsed as options, and codex
+# exits 2 without running.
 exec codex exec \
   --model "${MODEL:-default}" \
   -c model_provider=eval-containers \
@@ -62,7 +64,7 @@ exec codex exec \
   ${EVAL_AGENT_REASONING_EFFORT:+-c model_reasoning_effort=$EVAL_AGENT_REASONING_EFFORT} \
   ${W:+-c model_auto_compact_token_limit=$(( W / 10 * 9 ))} \
   ${EVAL_MODEL_CONTEXT_WINDOW:+-c model_context_window=$EVAL_MODEL_CONTEXT_WINDOW} \
-  --dangerously-bypass-approvals-and-sandbox --skip-git-repo-check "$TASK"
+  --dangerously-bypass-approvals-and-sandbox --skip-git-repo-check -- "$TASK"
 E
 
 ENTRYPOINT ["/run.sh"]
