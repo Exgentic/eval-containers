@@ -156,6 +156,11 @@ LABEL eval.benchmark.data_revision="${BENCHMARK_VERSION}"
 LABEL eval.benchmark.url="https://github.com/zhongkaiyu/ChipBench"
 LABEL eval.benchmark.paper="https://arxiv.org/abs/2601.21448"
 LABEL eval.benchmark.license="MIT"
+
+# The license and attribution of the data this image carries
+# (benchmarks/RULES.md 30b), root-only: the agent needs neither (rule 5).
+COPY --chmod=0600 LICENSE ATTRIBUTION.md /licenses/
+
 ENV EVAL_BENCHMARK=chipbench
 
 # Upstream's runtime: Python 3.11, Verilator + a C++ toolchain for the checker.

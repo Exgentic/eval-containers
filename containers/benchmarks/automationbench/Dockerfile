@@ -42,6 +42,10 @@ LABEL eval.benchmark.data_revision="${BENCHMARK_VERSION}"
 LABEL eval.benchmark.url="https://github.com/zapier/AutomationBench"
 LABEL eval.benchmark.paper="https://arxiv.org/abs/2604.18934"
 
+# The license and attribution of the data this image carries
+# (benchmarks/RULES.md 30b), root-only: the agent needs neither (rule 5).
+COPY --chmod=0600 LICENSE ATTRIBUTION.md /licenses/
+
 # ── apt: git + jq (network-resilient, mirrors benchmark-base-external) ────
 RUN set -e; ok=0; \
     for i in 1 2 3 4 5; do \

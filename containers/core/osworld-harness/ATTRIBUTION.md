@@ -1,0 +1,9 @@
+# Attribution
+
+This image contains the tasks, task files, harness and graders from OSWorld (OSWorld-Verified): Benchmarking Multimodal Agents for Open-Ended Tasks in Real Computer Environments.
+
+- **Source:** Code: https://github.com/xlang-ai/OSWorld (task definitions, evaluators); dataset: https://huggingface.co/datasets/xlangai/ubuntu_osworld_file_cache (task files); paper: https://arxiv.org/abs/2404.07972
+- **Authors:** XLANG NLP Lab; paper by Tianbao Xie, Danyang Zhang, Jixuan Chen, Xiaochuan Li, Siheng Zhao, Ruisheng Cao, Toh Jing Hua, Zhoujun Cheng, Dongchan Shin, Fangyu Lei, Yitao Liu, Yiheng Xu, Shuyan Zhou, Silvio Savarese, Caiming Xiong, Victor Zhong, Tao Yu.
+- **Version:** xlang-ai/OSWorld at commit `BENCHMARK_VERSION=b138d348256078fa634fc3b73567a7337c793e6b` (also `LABEL eval.benchmark.data_revision`); xlangai/ubuntu_osworld_file_cache at revision `FILES_REVISION=1e112283c4ecb08d6fed8069bca7de74fa2f12aa`.
+- **License:** Code: Apache-2.0; dataset: Apache-2.0; full text in `LICENSE`.
+- **Changes:** The upstream tree is unpacked whole into `/opt/OSWorld`, and the whole file-cache dataset is downloaded into `/opt/OSWorld/files`. Neither is modified. `/tasks/all.jsonl` keeps 335 of the suite's 369 tasks. It drops the 26 tasks in upstream's `test_infeasible.json` and the 8 Google-Drive OAuth tasks that are missing from upstream's `test_nogdrive.json`. Each row carries the task's `id`, its category directory, its `instruction` as `problem`, and the full upstream task JSON as `task`. The text of the tasks is unchanged. The image adds `osworld_env.py`, which swaps upstream's VM provider for one that points at the desktop sidecar container and serves file-cache URLs from local disk. Upstream's setup and evaluator code runs unpatched. The image also installs the Python packages the graders import, at the versions in upstream's lock, and fetches EasyOCR's English weights at build.
