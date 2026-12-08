@@ -678,7 +678,7 @@ fn released_benchmarks_have_fixtures() {
 // whatever the list says; a core base carries a benchmark's data when it pins one
 // (`eval.benchmark.data_revision`).
 
-const ATTRIBUTION_FIELDS: &[&str] = &["Source", "Authors", "Version", "Changes"];
+const ATTRIBUTION_FIELDS: &[&str] = &["Source", "Authors", "Version", "License", "Changes"];
 
 fn public_benchmarks() -> Vec<String> {
     let text = fs::read_to_string(repo_root().join("containers/PUBLIC_BENCHMARKS"))
@@ -707,12 +707,50 @@ fn pinned_revision(dockerfile: &str) -> Option<&str> {
     Some(rev.trim()).filter(|v| !v.is_empty() && !v.contains('$'))
 }
 
+/// The `REF=` a per-task build script pins its upstream checkout at.
+fn script_revision(script: &str) -> Option<&str> {
+    script
+        .lines()
+        .find_map(|l| l.strip_prefix("REF="))
+        .map(|v| v.trim().trim_matches('"'))
+        .filter(|v| !v.is_empty() && !v.contains('$'))
+}
+
+/// The core base an image's final stage is built `FROM`.
+fn core_base(dockerfile: &str) -> Option<&str> {
+    let from = dockerfile.lines().rfind(|l| l.starts_with("FROM "))?;
+    from.split("core${REGISTRY_SUFFIX}")
+        .nth(1)?
+        .split([':', ' '])
+        .next()
+}
+
+/// The revision an image's data is pinned at: its own label, else the `REF=` its
+/// build.sh passes, else the pin of the core base it is built `FROM`.
+fn image_revision(dir: &Path, dockerfile: &str) -> Option<String> {
+    if let Some(rev) = pinned_revision(dockerfile) {
+        return Some(rev.to_string());
+    }
+    let script = fs::read_to_string(dir.join("build.sh")).unwrap_or_default();
+    if let Some(rev) = script_revision(&script) {
+        return Some(rev.to_string());
+    }
+    let base = repo_root()
+        .join("containers/core")
+        .join(core_base(dockerfile)?);
+    pinned_revision(&fs::read_to_string(base.join("Dockerfile")).ok()?).map(String::from)
+}
+
 fn license_issues(
     dockerfile: &str,
+    pin: Option<&str>,
     license: Option<&str>,
     attribution: Option<&str>,
 ) -> Vec<String> {
     let mut issues = Vec::new();
+    if pin.is_none() {
+        issues.push("no pinned revision to hold ATTRIBUTION.md's Version to".to_string());
+    }
     if license.is_none_or(|t| t.trim().is_empty()) {
         issues.push("no LICENSE".to_string());
     }
@@ -729,7 +767,7 @@ fn license_issues(
                 if value.is_empty() {
                     issues.push(format!("ATTRIBUTION.md has no `{prefix}` line"));
                 } else if *field == "Version"
-                    && let Some(rev) = pinned_revision(dockerfile)
+                    && let Some(rev) = pin
                     && !value.contains(rev)
                 {
                     issues.push(format!(
@@ -780,6 +818,7 @@ fn published_images_carry_license_and_attribution() {
         };
         let found = license_issues(
             &dockerfile,
+            image_revision(dir, &dockerfile).as_deref(),
             read("LICENSE").as_deref(),
             read("ATTRIBUTION.md").as_deref(),
         );
@@ -802,7 +841,7 @@ fn license_check_fires_on_each_gap() {
     let attribution = "# Attribution\n\n- **Source:** https://example.org\n- **Authors:** A. Author\n- **Version:** `abc123`\n- **License:** MIT; full text in `LICENSE`.\n- **Changes:** none.\n";
     let good = "ARG BENCHMARK_VERSION=abc123\nFROM a AS data\nFROM b\nLABEL eval.benchmark.data_revision=\"${BENCHMARK_VERSION}\"\nCOPY --chmod=0600 LICENSE ATTRIBUTION.md /licenses/\n";
     assert_eq!(
-        license_issues(good, Some("MIT License"), Some(attribution)),
+        license_issues(good, Some("abc123"), Some("MIT License"), Some(attribution)),
         Vec::<String>::new()
     );
 
@@ -810,16 +849,28 @@ fn license_check_fires_on_each_gap() {
     let bad = "FROM a AS data\nCOPY LICENSE ATTRIBUTION.md /licenses/\nFROM b\nLABEL eval.benchmark.data_revision=\"def456\"\n";
     let issues = license_issues(
         bad,
+        pinned_revision(bad),
         None,
         Some(&attribution.replace("- **Authors:** A. Author\n", "")),
     );
     assert_eq!(issues.len(), 4, "{issues:#?}");
-    assert_eq!(license_issues(good, Some(""), None).len(), 2);
-    // A revision only a build script knows is not checked against.
+    // No LICENSE, no ATTRIBUTION.md, and no pin to hold a Version to.
+    assert_eq!(license_issues(good, None, Some(""), None).len(), 3);
+    let no_license_line = attribution.replace("- **License:** MIT; full text in `LICENSE`.\n", "");
     assert_eq!(
-        pinned_revision("LABEL eval.benchmark.data_revision=\"${REF}\"\n"),
-        None
+        license_issues(good, Some("abc123"), Some("MIT"), Some(&no_license_line)).len(),
+        1
     );
+
+    // A pin a build script supplies is read from its `REF=`, and an inherited
+    // one from the core base the final stage is built FROM.
+    let per_task = "LABEL eval.benchmark.data_revision=\"${REF}\"\n";
+    assert_eq!(pinned_revision(per_task), None);
+    assert_eq!(script_revision("set -e\nREF=def456\n"), Some("def456"));
+    assert_eq!(script_revision("REF=\"${1}\"\n"), None);
+    let derived = "FROM ${REGISTRY}/core${REGISTRY_SUFFIX}entrypoint:latest AS e\nFROM ${REGISTRY}/core${REGISTRY_SUFFIX}osworld-harness:latest\n";
+    assert_eq!(core_base(derived), Some("osworld-harness"));
+    assert_eq!(core_base("FROM python:3.12-slim\n"), None);
 }
 
 /// A chart helper named anywhere in the repo must exist in the chart.

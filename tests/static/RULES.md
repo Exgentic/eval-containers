@@ -33,9 +33,7 @@ Parent: [../RULES.md](../RULES.md)
 
 4. **Static validation** — file presence, label presence, count
    reconciliation (README claims vs. filesystem), README presence for
-   every benchmark and agent, and the license and attribution of every
-   published image that carries benchmark data
-   ([benchmarks/RULES.md](../../.agents/benchmarks/RULES.md) rule 30b).
+   every benchmark and agent.
 
 5. **Dockerfile rule catalog** — the LABEL/pin/hygiene contract over every
    `benchmarks/*/Dockerfile`, `agents/*/Dockerfile`, and `models/*/Dockerfile`.
