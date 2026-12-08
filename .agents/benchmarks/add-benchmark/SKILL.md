@@ -70,7 +70,9 @@ flows and how the image is built:
   improvise a shared base that clones the whole upstream repo — that is the
   anti-pattern rule 24g exists to prevent. Copy `benchmarks/terminal-bench/`
   (`build.sh` + overlay `Dockerfile` + fetch-the-gold `solution.sh`) and
-  substitute the repo + ref (`.agents/benchmarks/RULES.md:24g`).
+  substitute the repo + ref (`.agents/benchmarks/RULES.md:24g`); its
+  `LICENSE` and `ATTRIBUTION.md` are terminal-bench's, so rewrite them for the
+  new benchmark, or drop them and the `/licenses/` `COPY` until step 12.
 - **Native harness** — the upstream benchmark drives the model through its own
   scaffold, so there is no agent to install. Declare
   `LABEL eval.benchmark.agent="native"` and ship the harness at `/harness.sh`
@@ -266,13 +268,18 @@ answer, and any attached files from `EVAL_TASK_ID` alone
       the authors as upstream credits them, the pinned revision, the licenses,
       and every change this repository makes to the data (subset kept, fields
       dropped, answers normalized, files re-laid out).
-    - One line in the Dockerfile's final stage:
+    - One line in the Dockerfile's final stage, added only now, as the build
+      fails without the two files:
       `COPY --chmod=0600 LICENSE ATTRIBUTION.md /licenses/` (`--from=pipeline`
       where the main build context is upstream's). Root-only, as the agent
       needs neither.
 
-    `cargo test --test check license` checks all three, and that the version in
-    `ATTRIBUTION.md` is the Dockerfile's pinned revision — bump both together.
+    `cargo test --test check license` checks that the two files exist, that
+    `ATTRIBUTION.md` has all five fields, that its Version names the default
+    pinned revision — the Dockerfile's `eval.benchmark.data_revision`, else
+    `build.sh`'s `REF=`, else the core base's — and that the final stage has the
+    `COPY`. Bump the revision and the Version together. It does not read what
+    the License line says; that it matches `LICENSE` is for review.
     An unlisted benchmark builds and runs locally but the nightly channel and
     dispatch runs skip it. Name the rules you checked in the pull request
     description (`.agents/contributing/RULES.md`).

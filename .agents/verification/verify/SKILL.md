@@ -94,8 +94,10 @@ releases.
 10a. **License + attribution:** `cargo test --test check license`. Pass = every
     benchmark on `containers/PUBLIC_BENCHMARKS`, and every core base that pins
     a benchmark's data, has a `LICENSE` and an `ATTRIBUTION.md` (source,
-    authors, pinned version, changes) that its final stage copies to
-    `/licenses/` (`.agents/benchmarks/RULES.md:30b`).
+    authors, version, license, changes) whose Version names the default pinned
+    revision, and that its final stage copies both to `/licenses/`
+    (`.agents/benchmarks/RULES.md:30b`). The License line's content is
+    reviewed, not checked.
 
 ### Phase 3 — Build sweep (steps 11–14, slow)
 

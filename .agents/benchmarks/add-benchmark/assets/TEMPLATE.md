@@ -7,8 +7,8 @@ Read `RULES.md` first. Every benchmark ships two authored files plus the Dockerf
 | `Dockerfile` | Build the benchmark base image (tasks + verifier) | Per-benchmark |
 | `compose.yaml` | Compose-mode deployment artifact | ~7 lines — `include:` shared base + benchmark overrides |
 | `README.md` | Docs | At-a-glance table + agent contract + grading + run examples + `## License` (licenses, extra terms, redistribution verdict, date) |
-| `LICENSE` | Copied into the image at `/licenses/` | The upstream license texts, verbatim — one block per license (dataset, and code if the image carries it) |
-| `ATTRIBUTION.md` | Copied into the image at `/licenses/` | `# Attribution`, a one-line summary, then `- **Source:**`, `- **Authors:**`, `- **Version:**` (the pinned revision), `- **License:**`, `- **Changes:**` bullets |
+| `LICENSE` *(listed benchmarks)* | Copied into the image at `/licenses/` (skill step 12) | The upstream license texts, verbatim — one block per license (dataset, and code if the image carries it) |
+| `ATTRIBUTION.md` *(listed benchmarks)* | Copied into the image at `/licenses/` (skill step 12) | `# Attribution`, a one-line summary, then `- **Source:**`, `- **Authors:**`, `- **Version:**` (the pinned revision), `- **License:**`, `- **Changes:**` bullets |
 | `benchmarks/_chart/presets/<name>.yaml` *(optional)* | k8s bespoke topology | Only for complex benchmarks — adds sidecars/Deployments/Services via the chart's composition hooks |
 
 The **single-container** surface (the standalone bundle) renders from the one generic `core/standalone.Dockerfile` and the **k8s** surface from the shared chart `benchmarks/_chart` (`--set benchmark=<name>`) — neither needs a per-benchmark file. So `compose.yaml` is the only per-benchmark deploy file, and it's uniform across simple benchmarks — copy `benchmarks/aime/` and substitute the name. Complex benchmarks (with bespoke services) diverge in `compose.yaml` (extra services after the `include:`) and add a `benchmarks/_chart/presets/<name>.yaml` (Deployments/Services via the chart's `extraManifests` and other hooks). See `benchmarks/aime/` for the canonical reference and `benchmarks/_chart/` for the shared k8s chart.
@@ -33,10 +33,6 @@ LABEL eval.benchmark.tasks="{N}"
 LABEL eval.benchmark.env="shared-env"
 LABEL eval.benchmark.internet="false"
 LABEL eval.benchmark.data_revision="{sha}"
-
-# The license and attribution of the data this image carries
-# (benchmarks/RULES.md 30b), root-only: the agent needs neither (rule 5).
-COPY --chmod=0600 LICENSE ATTRIBUTION.md /licenses/
 
 RUN apt-get update && apt-get install -y curl && rm -rf /var/lib/apt/lists/*
 
@@ -123,7 +119,7 @@ composition hooks there — `initContainers`, `runnerExtraEnv`, and
 
 ## Per-task, built-from-source Benchmark (Harbor task format)
 
-Use this when each task ships its own `environment/Dockerfile` and **no** per-task upstream image exists. There is nothing to scaffold by hand — **copy `benchmarks/terminal-bench/` wholesale**; it already ships `build.sh` (the two-step build), the `FROM ${TASK_BASE}` overlay `Dockerfile`, and the fetch-the-gold `solution.sh`. Change only the benchmark name + labels, `REF`/`REPO` in `build.sh`, and `{ORG}`/`{REPO}` in `solution.sh`.
+Use this when each task ships its own `environment/Dockerfile` and **no** per-task upstream image exists. There is nothing to scaffold by hand — **copy `benchmarks/terminal-bench/` wholesale**; it already ships `build.sh` (the two-step build), the `FROM ${TASK_BASE}` overlay `Dockerfile`, and the fetch-the-gold `solution.sh`. Change only the benchmark name + labels, `REF`/`REPO` in `build.sh`, and `{ORG}`/`{REPO}` in `solution.sh`, and rewrite `LICENSE` and `ATTRIBUTION.md` for the new benchmark (or delete them, with the Dockerfile's `/licenses/` `COPY`, until it is listed — skill step 12).
 
 The doctrine points to keep right when you adapt it:
 
