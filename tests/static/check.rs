@@ -2100,6 +2100,26 @@ fn codex_runs_as_shipped_when_every_catalog_model_fits() {
     );
 }
 
+/// A task that begins with "-" is codex's prompt: it comes last, after `--`.
+/// Without the `--`, codex's parser reads it as options and exits 2 before any
+/// model call, as on DeepSWE's ink-grid-box-layout (#884).
+#[test]
+fn codex_takes_a_task_that_begins_with_a_dash_as_its_prompt() {
+    let task = "- Update the `display` style property to accept `\"grid\"`.";
+    let out = run_with_stub_env("codex", "codex", CODEX_STUB, None, Some(("TASK", task)));
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let args: Vec<&str> = stdout.lines().collect();
+    assert!(
+        args.ends_with(&["--", task]),
+        "the task must be codex's last argument, after `--`: {args:?}"
+    );
+}
+
 /// gemini-cli fits the window it is told with its own compression (agents/RULES.md
 /// 26): it takes every window as 1048576 and compresses past
 /// `model.compressionThreshold` of it (0.5), so the threshold is scaled to put
