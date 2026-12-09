@@ -1,38 +1,10 @@
-# Benchmarks whose images may be published to the PUBLIC registry (ghcr.io/exgentic).
+# Benchmarks the PUBLIC eval-containers release may publish to the public registry.
 #
-# release-images.yml publishes ONLY benchmarks named here — as benchmark images,
-# per-task images, eval combos and their compose artifacts. Every other benchmark
-# stays buildable locally / privately, but the release workflow will not push it.
-# A benchmark must be cleared (dataset, harness and third-party licences — see the
-# add-benchmark skill's legal check) BEFORE it is added to this list.
+# `none` = this repository publishes no benchmark image: benchmark images are
+# published privately, from Exgentic/eval-containers-private, which calls
+# release-images.yml with its own list (the `benchmarks` input). Agents, bases
+# and the other non-benchmark images still publish from here.
 #
-# One benchmark directory name (containers/benchmarks/<name>) per line. An entry
-# with no matching directory fails the release run, so add a benchmark here in
-# the PR that adds it, never before.
-aime
-aider-polyglot
-algotune
-arc-agi
-automationbench
-chipbench
-cvdp
-cvdp-agentic
-cvdp-agentic-heavy
-cybergym
-deepswe
-gsm8k
-hwe-bench
-kernelbench
-lakeqa
-longbench
-longbench-v2
-mmmu-pro
-mmmu-pro-vision
-osworld-verified-offline
-swe-bench-multimodal
-swe-bench-pro
-swefficiency
-terminal-bench
-walle
-zerobench
-zerobench-agentic
+# A benchmark is listed here only if it may be redistributed publicly (see the
+# add-benchmark skill's license check). One benchmark directory name per line.
+none
