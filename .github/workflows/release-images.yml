@@ -98,6 +98,10 @@ on:
         description: "Also publish the helm chart (public eval-containers only)"
         type: boolean
         default: true
+      publish_shared:
+        description: "Also build and publish the shared bases and agents (core/, gateways/, agents/, models/). A private publisher sets false: those packages belong to the public repo, so it builds only benchmark images and combos and pulls the shared ones."
+        type: boolean
+        default: true
 
   workflow_call:
     inputs:
@@ -146,6 +150,10 @@ on:
         default: ""
       publish_chart:
         description: "Also publish the helm chart (public eval-containers only)"
+        type: boolean
+        default: true
+      publish_shared:
+        description: "Also build and publish the shared bases and agents (core/, gateways/, agents/, models/). A private publisher sets false: those packages belong to the public repo, so it builds only benchmark images and combos and pulls the shared ones."
         type: boolean
         default: true
 concurrency:
@@ -207,6 +215,7 @@ jobs:
   # builds (pyarrow) only build natively (QEMU segfaults), so every arch builds
   # on its own metal. Leaves then pull the per-arch base they were built against.
   bases:
+    if: format('{0}', inputs.publish_shared) != 'false'
     strategy:
       fail-fast: false
       matrix:
@@ -320,6 +329,7 @@ jobs:
           COMBO_AGENTS: ${{ inputs.combo_agents }}
           INCLUDE_PER_TASK: ${{ inputs.include_per_task }}
           ONLY: ${{ inputs.only }}
+          SHARED: ${{ inputs.publish_shared }}
           BENCHMARKS: ${{ inputs.benchmarks }}
           TASKS: ${{ inputs.tasks }}
           STANDALONE: ${{ inputs.include_standalone || 'false' }}
@@ -410,6 +420,11 @@ jobs:
           if [ "$IS_CHANNEL" = "true" ]; then
             leaf_list=$(comm -12 <(printf '%s\n' "$leaf_list" | sort -u) <(printf '%s\n' "$STALE_TARGETS" | sort -u))
             echo "channel run -> $(printf '%s\n' "$leaf_list" | grep -c .) stale leaf target(s)"
+          fi
+          # A private publisher (publish_shared=false) builds benchmark leaves only: the
+          # shared bases, agents, gateways and models are the public repo's packages.
+          if [ "${SHARED:-true}" = "false" ]; then
+            leaf_list=$(printf '%s\n' "$leaf_list" | grep -E '^benchmark-' || true)
           fi
           leaves=$(printf '%s\n' "$leaf_list" | jq -Rsc 'split("\n")|map(select(length>0))')
           n=$(printf '%s' "$leaves" | jq 'length')
@@ -838,7 +853,10 @@ jobs:
     needs: [bases, enumerate]
     # A channel run with zero stale leaves skips the whole matrix (an empty
     # matrix list is a workflow error, not zero jobs).
-    if: needs.enumerate.outputs.has_leaves == 'true'
+    # `bases` is skipped for a private publisher (publish_shared=false): build still runs.
+    if: >-
+      always() && !cancelled() && (needs.bases.result == 'success' || needs.bases.result == 'skipped') &&
+      needs.enumerate.outputs.has_leaves == 'true'
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 90
     strategy:
@@ -1135,7 +1153,7 @@ jobs:
     needs: [bases, build, per-task, enumerate]
     # build is 'skipped' on a channel run with no stale leaf; a clean
     # (dirty=false) channel run skips merge and everything downstream of it.
-    if: always() && !inputs.dry_run && needs.bases.result == 'success' && (needs.build.result == 'success' || needs.build.result == 'failure' || needs.build.result == 'skipped') && needs.enumerate.outputs.dirty == 'true'
+    if: always() && !inputs.dry_run && (needs.bases.result == 'success' || needs.bases.result == 'skipped') && (needs.build.result == 'success' || needs.build.result == 'failure' || needs.build.result == 'skipped') && needs.enumerate.outputs.dirty == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 90
     env:
