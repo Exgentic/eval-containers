@@ -85,7 +85,77 @@ on:
       tasks:
         description: "Per-task benchmarks: build only these space-separated task ids (their benchmark named in `only`); blank = every task, or one per benchmark under `only`"
         default: ""
+      benchmarks:
+        description: "Benchmarks this run may publish (space-separated directory names). Blank = containers/PUBLIC_BENCHMARKS of the code checkout. A private publisher passes its own list."
+        default: ""
+      code_repo:
+        description: "Repository whose code to build (blank = this repository). A private publisher sets Exgentic/eval-containers."
+        default: ""
+      code_ref:
+        description: "Ref of code_repo to build (blank = this run's commit)"
+        default: ""
+      publish_chart:
+        description: "Also publish the helm chart (public eval-containers only)"
+        type: boolean
+        default: true
+      publish_shared:
+        description: "Also build and publish the shared bases and agents (core/, gateways/, agents/, models/). A private publisher sets false: those packages belong to the public repo, so it builds only benchmark images and combos and pulls the shared ones."
+        type: boolean
+        default: true
 
+  workflow_call:
+    inputs:
+      tag:
+        description: "Version to publish (e.g. v0.1.0); blank = build at :latest"
+        default: ""
+        type: string
+      combo_agents:
+        type: string
+        description: "Space-separated agents to build eval combos for (blank = skip)"
+        # The 8 most-downloaded agents plus mini-swe-agent — the lineup a vX.Y.Z tag publishes. NOTE:
+        # workflow_dispatch inputs are NOT populated on a tag push, so the enumerate
+        # body re-applies this lineup for non-dispatch runs (keep the two in sync).
+        default: "claude-code codex gemini-cli openclaw zerostack opencode pi openhands mini-swe-agent"
+      include_per_task:
+        description: "Also build per-task benchmark images (terminal-bench, skills-bench, deepswe, swe-bench, swe-bench-pro, swe-bench-multimodal, swefficiency, hwe-bench)"
+        type: boolean
+        default: true
+      include_standalone:
+        description: "Also build single-container -standalone bundles for each combo"
+        type: boolean
+        default: false
+      dry_run:
+        description: "Validate only — bake --print / echo, nothing built or pushed"
+        type: boolean
+        default: false
+      only:
+        type: string
+        description: "Restrict matrices to these space-separated leaf targets (e.g. 'benchmark-gsm8k agent-claude-code'); blank = whole fleet"
+        default: ""
+      tasks:
+        description: "Per-task benchmarks: build only these space-separated task ids (their benchmark named in `only`); blank = every task, or one per benchmark under `only`"
+        default: ""
+        type: string
+      benchmarks:
+        type: string
+        description: "Benchmarks this run may publish (space-separated directory names). Blank = containers/PUBLIC_BENCHMARKS of the code checkout. A private publisher passes its own list."
+        default: ""
+      code_repo:
+        description: "Repository whose code to build (blank = this repository). A private publisher sets Exgentic/eval-containers."
+        default: ""
+        type: string
+      code_ref:
+        type: string
+        description: "Ref of code_repo to build (blank = this run's commit)"
+        default: ""
+      publish_chart:
+        description: "Also publish the helm chart (public eval-containers only)"
+        type: boolean
+        default: true
+      publish_shared:
+        description: "Also build and publish the shared bases and agents (core/, gateways/, agents/, models/). A private publisher sets false: those packages belong to the public repo, so it builds only benchmark images and combos and pulls the shared ones."
+        type: boolean
+        default: true
 concurrency:
   # A dispatch gets its own lane (starts now, never evicted); tag and nightly
   # runs serialize per ref. Two lanes on one image: fleet-tag keeps the first.
@@ -108,6 +178,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7.0.1
+        with:
+          repository: ${{ inputs.code_repo || github.repository }}
+          ref: ${{ inputs.code_ref || github.sha }}
       - name: git tag matches Cargo.toml + Chart.yaml (RULES.md principle 9)
         run: |
           ver="${TAG#v}"
@@ -124,6 +197,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7.0.1
+        with:
+          repository: ${{ inputs.code_repo || github.repository }}
+          ref: ${{ inputs.code_ref || github.sha }}
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - run: cargo build -p eval-containers --release --quiet
@@ -139,6 +215,7 @@ jobs:
   # builds (pyarrow) only build natively (QEMU segfaults), so every arch builds
   # on its own metal. Leaves then pull the per-arch base they were built against.
   bases:
+    if: format('{0}', inputs.publish_shared) != 'false'
     strategy:
       fail-fast: false
       matrix:
@@ -152,6 +229,9 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7.0.1
+        with:
+          repository: ${{ inputs.code_repo || github.repository }}
+          ref: ${{ inputs.code_ref || github.sha }}
       - uses: docker/setup-buildx-action@v4
       - uses: docker/login-action@v4
         with:
@@ -209,7 +289,7 @@ jobs:
           [ "${{ inputs.dry_run }}" = "true" ] && ACT=("${BUILD[@]}" --print)
           docker buildx bake "${FARGS[@]}" "${LBL[@]}" \
             --set "*.args.REGISTRY=${REGISTRY}" \
-            --set "*.labels.org.opencontainers.image.source=https://github.com/Exgentic/eval-containers" \
+            --set "*.labels.org.opencontainers.image.source=https://github.com/${GITHUB_REPOSITORY}" \
             --set "*.secrets=id=HF_TOKEN,env=HF_TOKEN" \
             --set "*.cache-to=type=registry,ref=${REGISTRY}/buildcache/bases-${ARCH},mode=max" \
             --set "*.cache-from=type=registry,ref=${REGISTRY}/buildcache/bases-${ARCH}" \
@@ -232,6 +312,9 @@ jobs:
       edge_hash: ${{ steps.l.outputs.edge_hash }}   # core/edge input-hash: the combos pull the edge by it, never by :TAG
     steps:
       - uses: actions/checkout@v7.0.1
+        with:
+          repository: ${{ inputs.code_repo || github.repository }}
+          ref: ${{ inputs.code_ref || github.sha }}
       # The staleness sweeps below read the registry (images + compose artifacts);
       # an anonymous read hits the rate limit and reports `unreadable`, which
       # rule 14 then turns into a needless rebuild.
@@ -246,6 +329,8 @@ jobs:
           COMBO_AGENTS: ${{ inputs.combo_agents }}
           INCLUDE_PER_TASK: ${{ inputs.include_per_task }}
           ONLY: ${{ inputs.only }}
+          SHARED: ${{ inputs.publish_shared }}
+          BENCHMARKS: ${{ inputs.benchmarks }}
           TASKS: ${{ inputs.tasks }}
           STANDALONE: ${{ inputs.include_standalone || 'false' }}
           IS_DISPATCH: ${{ github.event_name == 'workflow_dispatch' }}
@@ -284,9 +369,18 @@ jobs:
           # public registry. Every list below (leaves, shared benchmarks, per-task
           # images, combos) is filtered through it, so a benchmark that is not
           # cleared cannot be pushed by a nightly, a tag or a workflow_dispatch.
-          PUBLIC=$(tr -d '\r' < containers/PUBLIC_BENCHMARKS 2>/dev/null | grep -vE '^[[:space:]]*(#|$)' | sort -u || true)
-          [ -n "$PUBLIC" ] || { echo "::error::containers/PUBLIC_BENCHMARKS lists no benchmark - refusing to publish"; exit 1; }
-          bad=$(while read -r b; do [ -d "containers/benchmarks/$b" ] || printf '%s\n' "$b"; done <<< "$PUBLIC")
+          # The list is the `benchmarks` input when a caller passes one (a private
+          # publisher), else containers/PUBLIC_BENCHMARKS. The single entry `none`
+          # means "publish no benchmark here" on purpose (agents and bases still
+          # publish); a list that is merely empty is still an error.
+          if [ -n "${BENCHMARKS:-}" ]; then
+            PUBLIC=$(tr ' ,' '\n\n' <<< "$BENCHMARKS" | tr -d '\r' | grep -vE '^[[:space:]]*$' | sort -u || true)
+          else
+            PUBLIC=$(tr -d '\r' < containers/PUBLIC_BENCHMARKS 2>/dev/null | grep -vE '^[[:space:]]*(#|$)' | sort -u || true)
+          fi
+          [ -n "$PUBLIC" ] || { echo "::error::no benchmark list (containers/PUBLIC_BENCHMARKS empty, or an empty benchmarks input) - refusing to publish; write 'none' to publish no benchmark"; exit 1; }
+          [ "$PUBLIC" != none ] || PUBLIC=""
+          bad=$(while read -r b; do [ -z "$b" ] || [ -d "containers/benchmarks/$b" ] || printf '%s\n' "$b"; done <<< "$PUBLIC")
           [ -z "$bad" ] || { echo "::error::containers/PUBLIC_BENCHMARKS names no such benchmark: $(paste -sd, - <<< "$bad")"; exit 1; }
           # `only=` naming a benchmark that is not public is an error, never a
           # silent drop (it would otherwise fall through to building the others).
@@ -326,6 +420,11 @@ jobs:
           if [ "$IS_CHANNEL" = "true" ]; then
             leaf_list=$(comm -12 <(printf '%s\n' "$leaf_list" | sort -u) <(printf '%s\n' "$STALE_TARGETS" | sort -u))
             echo "channel run -> $(printf '%s\n' "$leaf_list" | grep -c .) stale leaf target(s)"
+          fi
+          # A private publisher (publish_shared=false) builds benchmark leaves only: the
+          # shared bases, agents, gateways and models are the public repo's packages.
+          if [ "${SHARED:-true}" = "false" ]; then
+            leaf_list=$(printf '%s\n' "$leaf_list" | grep -E '^benchmark-' || true)
           fi
           leaves=$(printf '%s\n' "$leaf_list" | jq -Rsc 'split("\n")|map(select(length>0))')
           n=$(printf '%s' "$leaves" | jq 'length')
@@ -754,7 +853,10 @@ jobs:
     needs: [bases, enumerate]
     # A channel run with zero stale leaves skips the whole matrix (an empty
     # matrix list is a workflow error, not zero jobs).
-    if: needs.enumerate.outputs.has_leaves == 'true'
+    # `bases` is skipped for a private publisher (publish_shared=false): build still runs.
+    if: >-
+      always() && !cancelled() && (needs.bases.result == 'success' || needs.bases.result == 'skipped') &&
+      needs.enumerate.outputs.has_leaves == 'true'
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 90
     strategy:
@@ -770,6 +872,9 @@ jobs:
             runner: ${{ vars.FLEET_RUNNER_ARM || 'ubuntu-24.04-arm' }}
     steps:
       - uses: actions/checkout@v7.0.1
+        with:
+          repository: ${{ inputs.code_repo || github.repository }}
+          ref: ${{ inputs.code_ref || github.sha }}
       - uses: docker/setup-buildx-action@v4
       - uses: docker/login-action@v4
         with:
@@ -854,7 +959,7 @@ jobs:
           retry timeout "$CAP" docker buildx bake "${FARGS[@]}" "${OV[@]}" \
             --set "${T}.labels.eval.input-hash=${H}" \
             --set "*.args.REGISTRY=${REGISTRY}" \
-            --set "*.labels.org.opencontainers.image.source=https://github.com/Exgentic/eval-containers" \
+            --set "*.labels.org.opencontainers.image.source=https://github.com/${GITHUB_REPOSITORY}" \
             --set "*.secrets=id=HF_TOKEN,env=HF_TOKEN" \
             --set "*.cache-to=type=registry,ref=${REGISTRY}/buildcache/${T}-${ARCH},mode=max" \
             --set "*.cache-from=type=registry,ref=${REGISTRY}/buildcache/${T}-${ARCH}" \
@@ -885,6 +990,9 @@ jobs:
             runner: ${{ vars.FLEET_RUNNER_ARM || 'ubuntu-24.04-arm' }}
     steps:
       - uses: actions/checkout@v7.0.1
+        with:
+          repository: ${{ inputs.code_repo || github.repository }}
+          ref: ${{ inputs.code_ref || github.sha }}
       - uses: docker/setup-buildx-action@v4   # kind=bake (swe-bench)
       - uses: docker/login-action@v4
         with:
@@ -1045,13 +1153,16 @@ jobs:
     needs: [bases, build, per-task, enumerate]
     # build is 'skipped' on a channel run with no stale leaf; a clean
     # (dirty=false) channel run skips merge and everything downstream of it.
-    if: always() && !inputs.dry_run && needs.bases.result == 'success' && (needs.build.result == 'success' || needs.build.result == 'failure' || needs.build.result == 'skipped') && needs.enumerate.outputs.dirty == 'true'
+    if: always() && !inputs.dry_run && (needs.bases.result == 'success' || needs.bases.result == 'skipped') && (needs.build.result == 'success' || needs.build.result == 'failure' || needs.build.result == 'skipped') && needs.enumerate.outputs.dirty == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 90
     env:
       LEAVES: ${{ needs.enumerate.outputs.leaves }}
     steps:
       - uses: actions/checkout@v7.0.1
+        with:
+          repository: ${{ inputs.code_repo || github.repository }}
+          ref: ${{ inputs.code_ref || github.sha }}
       - uses: docker/setup-buildx-action@v4
       - uses: docker/login-action@v4
         with:
@@ -1140,6 +1251,9 @@ jobs:
         benchmark: ${{ fromJson(needs.enumerate.outputs.benchmarks) }}
     steps:
       - uses: actions/checkout@v7.0.1
+        with:
+          repository: ${{ inputs.code_repo || github.repository }}
+          ref: ${{ inputs.code_ref || github.sha }}
       - uses: docker/login-action@v4
         with:
           registry: ghcr.io
@@ -1182,6 +1296,9 @@ jobs:
         shard: ${{ fromJson(needs.enumerate.outputs.combo_shards) }}
     steps:
       - uses: actions/checkout@v7.0.1
+        with:
+          repository: ${{ inputs.code_repo || github.repository }}
+          ref: ${{ inputs.code_ref || github.sha }}
       - uses: docker/setup-qemu-action@v4   # combos build arm64 via --platform (QEMU) on this amd64 runner
       - uses: docker/setup-buildx-action@v4
       - uses: docker/login-action@v4
@@ -1377,6 +1494,9 @@ jobs:
             runner: ${{ vars.FLEET_RUNNER_ARM || 'ubuntu-24.04-arm' }}
     steps:
       - uses: actions/checkout@v7.0.1
+        with:
+          repository: ${{ inputs.code_repo || github.repository }}
+          ref: ${{ inputs.code_ref || github.sha }}
       - uses: docker/setup-buildx-action@v4
       - uses: docker/login-action@v4
         with:
@@ -1553,6 +1673,9 @@ jobs:
     steps:
       # checkout: this job runs containers/scripts/fleet-tag.sh.
       - uses: actions/checkout@v7.0.1
+        with:
+          repository: ${{ inputs.code_repo || github.repository }}
+          ref: ${{ inputs.code_ref || github.sha }}
       - uses: docker/setup-buildx-action@v4
       - uses: docker/login-action@v4
         with:
@@ -1684,6 +1807,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7.0.1
+        with:
+          repository: ${{ inputs.code_repo || github.repository }}
+          ref: ${{ inputs.code_ref || github.sha }}
       - uses: docker/setup-buildx-action@v4
       - uses: docker/login-action@v4
         with:
@@ -1701,6 +1827,8 @@ jobs:
         run: tests/static/security/trivy.sh image
       - name: Promote :${{ env.TAG }} -> :latest (only after the CVE gate)
         if: env.TAG != 'latest'
+        env:
+          BENCHMARKS: ${{ inputs.benchmarks }}
         run: |
           # imagetools copies the full manifest incl. provenance/SBOM — no rebuild.
           for kind in core agents benchmarks models gateways; do
@@ -1708,7 +1836,7 @@ jobs:
               name=$(basename "$d"); case $name in _*) continue ;; esac
               [ -f "${d}docker-bake.hcl" ] || continue
               grep -qE '^[[:space:]]*LABEL[[:space:]].*eval\.benchmark\.env="per-task"' "${d}Dockerfile" 2>/dev/null && continue
-              [ "$kind" != benchmarks ] || grep -qxF "$name" containers/PUBLIC_BENCHMARKS || continue  # public allowlist
+              [ "$kind" != benchmarks ] || tr ' ' '\n' <<< "${BENCHMARKS:-$(cat containers/PUBLIC_BENCHMARKS)}" | grep -qxF "$name" || continue  # allowlist
               ref="${REGISTRY}/${kind}/${name}"
               docker buildx imagetools inspect "${ref}:${TAG}" >/dev/null 2>&1 || continue
               docker buildx imagetools create --tag "${ref}:latest" "${ref}:${TAG}"
@@ -1731,10 +1859,14 @@ jobs:
     # published chart were reading one hours behind main.
     if: >-
       always() && !inputs.dry_run && needs.release-gate.result == 'success' &&
-      (github.ref_type == 'tag' || inputs.tag != '')
+      (github.ref_type == 'tag' || inputs.tag != '') &&
+      format('{0}', inputs.publish_chart) != 'false'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7.0.1
+        with:
+          repository: ${{ inputs.code_repo || github.repository }}
+          ref: ${{ inputs.code_ref || github.sha }}
       - uses: azure/setup-helm@v5
       - uses: ./.github/actions/publish-chart
         with:
@@ -1770,6 +1902,9 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7.0.1
+        with:
+          repository: ${{ inputs.code_repo || github.repository }}
+          ref: ${{ inputs.code_ref || github.sha }}
       - uses: docker/setup-buildx-action@v4
       - uses: docker/login-action@v4
         with:
