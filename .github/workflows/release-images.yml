@@ -104,7 +104,9 @@ on:
       tag:
         description: "Version to publish (e.g. v0.1.0); blank = build at :latest"
         default: ""
+        type: string
       combo_agents:
+        type: string
         description: "Space-separated agents to build eval combos for (blank = skip)"
         # The 8 most-downloaded agents plus mini-swe-agent — the lineup a vX.Y.Z tag publishes. NOTE:
         # workflow_dispatch inputs are NOT populated on a tag push, so the enumerate
@@ -123,25 +125,29 @@ on:
         type: boolean
         default: false
       only:
+        type: string
         description: "Restrict matrices to these space-separated leaf targets (e.g. 'benchmark-gsm8k agent-claude-code'); blank = whole fleet"
         default: ""
       tasks:
         description: "Per-task benchmarks: build only these space-separated task ids (their benchmark named in `only`); blank = every task, or one per benchmark under `only`"
         default: ""
+        type: string
       benchmarks:
+        type: string
         description: "Benchmarks this run may publish (space-separated directory names). Blank = containers/PUBLIC_BENCHMARKS of the code checkout. A private publisher passes its own list."
         default: ""
       code_repo:
         description: "Repository whose code to build (blank = this repository). A private publisher sets Exgentic/eval-containers."
         default: ""
+        type: string
       code_ref:
+        type: string
         description: "Ref of code_repo to build (blank = this run's commit)"
         default: ""
       publish_chart:
         description: "Also publish the helm chart (public eval-containers only)"
         type: boolean
         default: true
-
 concurrency:
   # A dispatch gets its own lane (starts now, never evicted); tag and nightly
   # runs serialize per ref. Two lanes on one image: fleet-tag keeps the first.
