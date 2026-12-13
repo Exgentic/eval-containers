@@ -194,6 +194,14 @@ emptyDir: {}
 {{- if .runnerImageRef }}{{ .runnerImageRef }}{{ else if .flatImages }}{{ .registry }}/{{ include "eval.flat" $ba }}{{ .imageSuffix }}:{{ .runnerTag }}{{ else }}{{ .registry }}/evals/{{ $ba }}:{{ .runnerTag }}{{ end -}}
 {{- end -}}
 
+{{/* eval.verifierImage — the separate-verifier container (values `verifier`), named
+     like the runner image with the agent swapped for `verifier`: the verifier does not
+     depend on the agent, so one image serves every agent. */}}
+{{- define "eval.verifierImage" -}}
+{{- $ba := ternary (printf "%s-%s--verifier" .benchmark .task | lower) (printf "%s--verifier" .benchmark) (.perTask | default false) -}}
+{{- if .verifier.imageRef }}{{ .verifier.imageRef }}{{ else if .flatImages }}{{ .registry }}/{{ include "eval.flat" $ba }}{{ .imageSuffix }}:{{ .runnerTag }}{{ else }}{{ .registry }}/evals/{{ $ba }}:{{ .runnerTag }}{{ end -}}
+{{- end -}}
+
 {{/* eval.outputRoot — where this run writes.
 
      The prefix is the caller's. runs/<benchmark>/<agent>/<model> is the shape the

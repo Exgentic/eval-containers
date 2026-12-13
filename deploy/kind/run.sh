@@ -36,6 +36,7 @@ Selection:
   --dataset             run the whole dataset as an Indexed Job
   --dataset-size <n>    run the first n examples as an Indexed Job
   --parallelism <n>     concurrent indices for a dataset run (default: 2)
+  --timeout <secs>      agent timeout per task (EVAL_TIMEOUT; default: the preset's, else 300)
   --retry <n>           backoffLimitPerIndex for a dataset run
 
 Cluster / output:
@@ -66,7 +67,7 @@ GATEWAY_ON=false DATASET_MODE=false NO_BUILD=false NO_RUN=false REBUILD=false RE
 WATCH=false DRY_RUN=false
 while [[ $# -gt 0 ]]; do case "$1" in
   --benchmark) BENCHMARK="$2"; shift 2;; --agent) AGENT="$2"; shift 2;;
-  --model) MODEL="$2"; shift 2;; --gateway) GATEWAY="$2"; GATEWAY_ON=true; shift 2;;
+  --model) MODEL="$2"; shift 2;; --timeout) TIMEOUT_OVERRIDE="$2"; shift 2;; --gateway) GATEWAY="$2"; GATEWAY_ON=true; shift 2;;
   --task) TASK="$2"; shift 2;;
   --dataset) DATASET_MODE=true; shift;; --dataset-size) DATASET="$2"; DATASET_MODE=true; shift 2;;
   --parallelism) PARALLELISM="$2"; shift 2;; --retry) RETRY="$2"; shift 2;;
@@ -178,6 +179,15 @@ if [[ -f "$PRESET" ]]; then
   done < <(grep -hoE 'image:[[:space:]]*[^[:space:]]+' "$PRESET" | awk '{print $2}' | sort -u)
 fi
 
+# Separate-verifier container (chart `verifier:` hook, e.g. terminal-bench-4.1): the
+# verifier image is built by the benchmark's build.sh next to the task image and named
+# <registry>/evals/<benchmark>-<task>--verifier; load it like the runner.
+if [[ -f "$PRESET" ]] && grep -A1 -E '^verifier:' "$PRESET" | grep -qE 'enabled:[[:space:]]*true'; then
+  VERIFIER_REF="$REGISTRY/evals/${BENCHMARK}-${TASK}--verifier:latest"
+  if $DRY_RUN; then echo "[dry-run] kind_reload $CLUSTER $VERIFIER_REF (verifier)"
+  else kind_reload "$CLUSTER" "$VERIFIER_REF" "$FORCE"; fi
+fi
+
 # ── 2. Render + apply ─────────────────────────────────────────────────────────
 # Laptop guard: kind has no queue and no autoscaler, and the chart defaults
 # parallelism → datasetSize (unbounded). Cap an unset dataset run at 2 so it
@@ -210,6 +220,7 @@ SET=(--set "benchmark=$BENCHMARK" --set "agent=$AGENT" --set "task=$TASK"
      --set "runId=$RUN_ID")
 # Rerun a task the run id already holds a result for, instead of skipping it.
 ${FORCE_RUN:-false} && SET+=(--set "force=true")
+[[ -n "${TIMEOUT_OVERRIDE:-}" ]] && SET+=(--set "timeoutOverride=$TIMEOUT_OVERRIDE")
 # The chart runs no gateway sidecar unless asked; naming one with --gateway asks.
 $GATEWAY_ON && SET+=(--set "gatewayEnabled=true")
 # Per-task benchmarks render the task-aware runner (evals/<b>-<task>--<a>) — the

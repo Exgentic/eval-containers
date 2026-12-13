@@ -956,6 +956,12 @@ jobs:
               if [ "$TAG" = "latest-${ARCH}" ]; then echo "fresh: $ref (unchanged; kept)"
               elif docker buildx imagetools create --tag "$ref" "${REGISTRY}/benchmarks/${B}-${tid}:latest-${ARCH}"; then
                 echo "carried forward: $ref <- :latest-${ARCH}"
+                # A benchmark with a separate verifier container ships it as its own image
+                # (evals/<b>-<task>--verifier); it carries forward with its benchmark image.
+                if [ -f "containers/benchmarks/$B/Dockerfile.verifier" ]; then
+                  docker buildx imagetools create --tag "${REGISTRY}/evals/${B}-${tid}--verifier:${TAG}" "${REGISTRY}/evals/${B}-${tid}--verifier:latest-${ARCH}" \
+                    || { echo "::error::verifier retag failed: ${B}-${tid}"; fails=$((fails+1)); }
+                fi
               else
                 echo "::error::retag failed: $ref"; fails=$((fails+1))
               fi
@@ -972,6 +978,14 @@ jobs:
                 built=$(docker image inspect "$ref" --format '{{.Architecture}}' 2>/dev/null || echo unknown)
                 if [ "$built" = "$ARCH" ]; then
                   retry docker push "$ref" || { echo "::error::push failed: $ref"; fails=$((fails+1)); }
+                  # build.sh also built the separate verifier container (Dockerfile.verifier):
+                  # evals/<b>-<task>--verifier:<same tag>. Push it with its benchmark image.
+                  if [ -f "containers/benchmarks/$B/Dockerfile.verifier" ]; then
+                    vref="${REGISTRY}/evals/${B}-${tid}--verifier:${TAG}"
+                    docker image inspect "$vref" >/dev/null 2>&1 \
+                      || { echo "::error::build.sh did not produce the verifier image $vref"; fails=$((fails+1)); }
+                    retry docker push "$vref" || { echo "::error::push failed: $vref"; fails=$((fails+1)); }
+                  fi
                 else
                   echo "::warning::$ref built $built != $ARCH (upstream arch-pinned) — skipping push; merge keeps it single-arch"
                 fi
@@ -1085,6 +1099,8 @@ jobs:
           jq -r '.pertask[]?|.items[]?|"\(.b)\t\(.task)"' shards.json | while IFS=$'\t' read -r B TASK; do
             tid=$(printf '%s' "$TASK" | tr '[:upper:]' '[:lower:]')
             echo "${REGISTRY}/benchmarks/${B}-${tid}" >> /tmp/refs.txt
+            # its separate verifier image (same build inputs, same hash) merges the same way
+            [ -f "containers/benchmarks/${B}/Dockerfile.verifier" ] && echo "${REGISTRY}/evals/${B}-${tid}--verifier" >> /tmp/refs.txt
           done
           sort -u /tmp/refs.txt -o /tmp/refs.txt
           echo "Merging $(wc -l < /tmp/refs.txt) image refs into :${TAG} manifest lists"
@@ -1111,6 +1127,10 @@ jobs:
             # had and a combo on it fails on the absent hash tag. When only one arch
             # built, :TAG follows it (fleet-tag.sh's header has the why).
             want="${HASH[${ref#"${REGISTRY}"/}]:-}"
+            # evals/<b>-<task>--verifier is built from the same inputs as benchmarks/<b>-<task>
+            if [ -z "$want" ] && [[ "$ref" == "${REGISTRY}/evals/"*"--verifier" ]]; then
+              vk="${ref#"${REGISTRY}"/evals/}"; want="${HASH[benchmarks/${vk%--verifier}]:-}"
+            fi
             [ -n "$want" ] || { echo "::error::no input-hash for ${ref#"${REGISTRY}"/} in hashes.tsv"; fails=$((fails+1)); continue; }
             rc=0; EXPECT_HASH="$want" bash containers/scripts/fleet-tag.sh "$ref" "$TAG" "${srcs[@]}" || rc=$?
             case "$rc" in
