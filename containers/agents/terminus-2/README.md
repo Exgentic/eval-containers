@@ -6,7 +6,7 @@ Harbor Terminus-2: the reference terminal-driving agent from Harbor Framework.
 
 | Field | Value |
 |-------|-------|
-| Upstream | [harbor-ai/harbor](https://github.com/harbor-ai/harbor) |
+| Upstream | [harbor-framework/harbor](https://github.com/harbor-framework/harbor) |
 | Version | `0.27.0` |
 | Install mechanism | pip (`harbor`, which ships Terminus-2) |
 | Language runtime | Python 3.12 |
