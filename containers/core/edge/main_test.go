@@ -1332,7 +1332,7 @@ func TestARecordHoldsNoCredentialTheAgentPrinted(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, secret := range []string{hf, sk, gh, named, bearer, bare} {
+	for _, secret := range []string{hf, sk, gh, named, bearer, bare} { // pragma: allowlist secret — the test's own fake keys
 		hunt(t, secret, map[string]string{"the record": string(raw)})
 	}
 	shaped := regexp.MustCompile(`hf_[A-Za-z0-9]{30,}|sk-[A-Za-z0-9-]{20,}|ghp_|github_pat_`)
