@@ -1000,12 +1000,12 @@ jobs:
               # runs on amd64. Neither binds a core context: their in-repo base is
               # pulled at :latest like any other image.
               if retry docker buildx bake -f containers/docker-bake.hcl -f "containers/benchmarks/$B/docker-bake.hcl" \
-                   --set "benchmark-${B}.labels.eval.input-hash=${H}" \
-                   --set "benchmark-${B}.args.EVAL_TASK_ID=${TASK}" \
-                   --set "benchmark-${B}.tags=${ref}" \
-                   --set "benchmark-${B}.cache-to=type=registry,ref=${cache},mode=max" \
-                   --set "benchmark-${B}.cache-from=type=registry,ref=${cache}" \
-                   --provenance=mode=max --sbom=true "benchmark-${B}" --push; then :; \
+                   --set "benchmark-${B//./_}.labels.eval.input-hash=${H}" \
+                   --set "benchmark-${B//./_}.args.EVAL_TASK_ID=${TASK}" \
+                   --set "benchmark-${B//./_}.tags=${ref}" \
+                   --set "benchmark-${B//./_}.cache-to=type=registry,ref=${cache},mode=max" \
+                   --set "benchmark-${B//./_}.cache-from=type=registry,ref=${cache}" \
+                   --provenance=mode=max --sbom=true "benchmark-${B//./_}" --push; then :; \
               else echo "::error::per-task plain bake failed: $ref"; fails=$((fails+1)); fi
             else
               # The base this bake is FROM (benchmarks/swe-bench/Dockerfile). Epoch
@@ -1031,14 +1031,14 @@ jobs:
               fi
               # bake: FROM the Epoch per-task base + EVAL_TASK_ID; pull the published entrypoint.
               if retry docker buildx bake -f containers/docker-bake.hcl -f "containers/benchmarks/$B/docker-bake.hcl" \
-                   --set "benchmark-${B}.labels.eval.input-hash=${H}" \
-                   --set "benchmark-${B}.args.EVAL_TASK_ID=${TASK}" \
-                   --set "benchmark-${B}.args.EVAL_BASE_ARCH=${EPOCH_ARCH}" \
-                   --set "benchmark-${B}.contexts.${REGISTRY}/core/entrypoint=docker-image://${REGISTRY}/core/entrypoint:${TAG}" \
-                   --set "benchmark-${B}.tags=${ref}" \
-                   --set "benchmark-${B}.cache-to=type=registry,ref=${cache},mode=max" \
-                   --set "benchmark-${B}.cache-from=type=registry,ref=${cache}" \
-                   --provenance=mode=max --sbom=true "benchmark-${B}" --push; then :; \
+                   --set "benchmark-${B//./_}.labels.eval.input-hash=${H}" \
+                   --set "benchmark-${B//./_}.args.EVAL_TASK_ID=${TASK}" \
+                   --set "benchmark-${B//./_}.args.EVAL_BASE_ARCH=${EPOCH_ARCH}" \
+                   --set "benchmark-${B//./_}.contexts.${REGISTRY}/core/entrypoint=docker-image://${REGISTRY}/core/entrypoint:${TAG}" \
+                   --set "benchmark-${B//./_}.tags=${ref}" \
+                   --set "benchmark-${B//./_}.cache-to=type=registry,ref=${cache},mode=max" \
+                   --set "benchmark-${B//./_}.cache-from=type=registry,ref=${cache}" \
+                   --provenance=mode=max --sbom=true "benchmark-${B//./_}" --push; then :; \
               else echo "::error::per-task bake failed: $ref"; fails=$((fails+1)); fi
             fi
             echo "::endgroup::"

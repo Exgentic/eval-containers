@@ -2562,7 +2562,7 @@ fn eval_local_binds_its_bases_in_graph() {
         .and_then(|b| b.split("\n}").next())
         .expect("eval-local target");
     for (var, target) in [
-        ("BENCHMARK_IMAGE", "target:benchmark-${EVAL_BENCHMARK}"),
+        ("BENCHMARK_IMAGE", "target:benchmark-${replace(EVAL_BENCHMARK, \".\", \"_\")}"),
         ("AGENT_IMAGE", "target:agent-${EVAL_AGENT}"),
         ("GOSU_IMAGE", "target:gosu"),
         ("EDGE_IMAGE", "target:edge"),
