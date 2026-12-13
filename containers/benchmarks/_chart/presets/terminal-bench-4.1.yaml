@@ -1,0 +1,34 @@
+# Terminal-Bench 4.1 (Harbor) — per-task resources come from upstream's
+# tasks/<task>/task.toml [environment] block at v4.1.0 (build.sh's REF), taken as
+# the MAXIMUM over the 52 published tasks (excluded.txt drops the 3 GPU and 11
+# multi-service tasks): one chart value serves every task, and an OOM kill
+# during the agent phase grades as reward 0, indistinguishable from a wrong answer.
+#
+#   cpus        2 (35) · 4 (11) · 8 (4)                       -> 8
+#   memory_mb   4096 (30) · 8192 (16) · 16384 (4)             -> 16Gi
+#   storage_mb  10240 (41) · up to 51200 (takens-embedding-lean) -> 50Gi limit
+#
+# ephemeral-storage bounds the writable layer (the verifier container's too, since it
+# defaults to these resources). Request stays low (as presets/deepswe.yaml does).
+# Rule 24e: cpu/memory MUST match compose.yaml's deploy.resources.limits.
+# No `timeout`: the regular exgentic timeout applies (the launcher sets it). Upstream's
+# is 28800s (8 h) on every v4.1.0 task; whether that much is needed is to be measured.
+#
+# The pod deadline (timeout + deadlineGrace) also covers pulling the task's images:
+# the runner and verifier are each ~3-4 GB and a cold node took ~12 min to pull them
+# (measured on exgentic), which at the default 600s grace killed a healthy run
+# mid-agent. 1800s covers a cold pull plus grading.
+deadlineGrace: 1800
+# The verifier runs as its own container beside the runner (see `verifier` in
+# values.yaml and README.md), as upstream's separate-verifier mode does.
+verifier:
+  enabled: true
+resources:
+  requests:
+    cpu: 300m
+    memory: 512Mi
+    ephemeral-storage: 2Gi
+  limits:
+    cpu: '8'
+    memory: 16Gi
+    ephemeral-storage: 50Gi

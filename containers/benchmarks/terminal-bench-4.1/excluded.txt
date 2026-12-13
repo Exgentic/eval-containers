@@ -1,0 +1,45 @@
+# Task ids this benchmark does not publish, one per line. First cut — the platform
+# models one runner (+ one verifier) container per task; these 14 of the 66 v4.1.0
+# tasks need more.
+# Drop an entry when the platform grows the capability.
+#
+# GPU (task.toml [environment] gpus = 1): no GPU runner is available yet.
+# jax-speedrun-gpu additionally asks for 1 TB of storage.
+fp8-rmsnorm-gemm
+jax-speedrun-gpu
+math-eval-grader
+#
+# Multi-service: environment/docker-compose.yaml declares sidecars (databases,
+# Kafka, mock customer APIs). Needs a chart preset with sidecar topology, not the
+# single runner container. Three also collect state from the sidecars.
+ctr-optimization
+cumulative-layout-shift
+freight-dispatch-shift
+heat-pump-warranty
+intrastat-meldung
+kv-live-surgery
+legacy-utility-triage
+live-database-cutover
+medical-claims-processing
+nextjs-performance
+payments-pipeline-fix
+#
+# Failed the pre-publish sweep (kind, linux/arm64 host, emulating the amd64 task
+# images): the image did not build, or the upstream gold solution scored 0 with
+# the verifier in its separate container. Not yet diagnosed on a native amd64
+# builder, so these are held back rather than published with an unproven oracle.
+# Re-run `eval-containers oracle terminal-bench-4.1 --task-id <t> --local` on amd64
+# and drop an entry once gold scores 1 and a no-op scores < 1.
+# Build failed:
+cad-model
+formal-crypto
+takens-embedding-lean
+vba-userform-port
+vpp-loss-divergence
+# Gold scored 0:
+distributed-dedup
+gsea-proteomics
+ks-solver-cpp
+protein-autointerp-disulfide
+react-lead-form
+wdm-design
