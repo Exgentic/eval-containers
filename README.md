@@ -8,11 +8,11 @@ AI agent evaluations in containers. 122 benchmarks, 26 agents — ready to deplo
 
 ## Why Eval Containers
 
-|                     | Cloud-native | Framework-free | Full interchangeability (agent × model × benchmark) | Speed audit | Size audit | Reliability audit | Native model tracing |
-| ------------------- | :----------: | :------------: | :-------------------------------------------------: | :---------: | :--------: | :---------------: | :------------------: |
-| Harbor              |       ✗      |        ✗       |                          ✗                          |      ✗      |      ✗     |         ✗         |           ✗          |
-| Inspect AI          |       ✗      |        ✗       |                          ✗                          |      ✗      |      ✗     |         ✗         |           ✗          |
-| **Eval Containers** |       ✓      |        ✓       |                          ✓                          |      ✓      |      ✓     |         ✓         |           ✓          |
+- **Cloud-native** — every evaluation is a plain OCI image run by Docker Compose, or one Helm chart applied as a Kubernetes/OpenShift Job. The same artifact runs on a laptop and at scale on a cluster, with no clone step.
+- **Framework-free** — a benchmark, agent, and model are an image and `EVAL_*` env vars. There is no harness to install or import; you run `docker`/`kubectl` directly.
+- **Fully interchangeable** — benchmark, agent, and model are three independent axes. Swap any one without touching the others.
+- **Audited** — each image is checked for speed, size, and reliability so a result is fast to run, thin to ship, and reproducible across environments.
+- **Native model tracing** — every model call is recorded at the gateway, so a run's traces are a first-class, replayable artifact.
 
 ## Quick start
 
