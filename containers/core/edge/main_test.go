@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strconv"
 	"strings"
@@ -115,12 +116,13 @@ func TestSafeHeadersDropsEveryCredential(t *testing.T) {
 
 	h := http.Header{}
 	h.Set("authorization", "Bearer real-key")
+	h.Set("api-key", "real-key")
 	h.Set("x-api-key", "real-key")
 	h.Set("x-goog-api-key", "real-key")
 	h.Set("CUSTOM_API_KEY", "real-key")
 	h.Set("anthropic-version", "2023-06-01")
 	kept := safeHeaders(h)
-	for _, banned := range []string{"authorization", "x-api-key", "x-goog-api-key", "custom_api_key"} {
+	for _, banned := range []string{"authorization", "api-key", "x-api-key", "x-goog-api-key", "custom_api_key"} {
 		if _, ok := kept[banned]; ok {
 			t.Errorf("safeHeaders kept %q — rule 9 violated", banned)
 		}
@@ -1296,6 +1298,76 @@ func TestNoWireHandsTheAgentTheUpstreamCredential(t *testing.T) {
 				"the record the agent can read beside its output": string(raw),
 			})
 		})
+	}
+}
+
+// An agent that runs `env` sends its environment back in the next request, and
+// the model may say it again. The record becomes a fixture in a public
+// repository: that is how a live HF token and a gateway key once got there.
+func TestARecordHoldsNoCredentialTheAgentPrinted(t *testing.T) {
+	// Built here rather than written out, so no key-shaped literal is in the source.
+	hf := "hf_" + strings.Repeat("Q", 34)
+	sk := "sk-" + strings.Repeat("Q", 22)
+	gh := "ghp_" + strings.Repeat("Q", 36)
+	named := strings.Repeat("Z", 24) // under a credential's name, in no known format
+	bearer := strings.Repeat("Y", 24)
+	bare := "sk-" + strings.Repeat("R", 30) // a key file's contents, under no name
+	printed := "HF_TOKEN=" + hf + "\nOPENAI_API_KEY=" + sk + "\nDB_PASSWORD=" + named +
+		"\nHOME=/home/agent\n" + `{"GH_TOKEN": "` + gh + `"}` +
+		"\nAuthorization: Bearer " + bearer + "\napi-key: " + bearer + "\n" + bare
+	req, _ := json.Marshal(map[string]any{"model": "p", "messages": []map[string]string{
+		{"role": "tool", "content": printed},
+	}})
+	answer, _ := json.Marshal(map[string]any{"choices": []map[string]any{
+		{"message": map[string]string{"role": "assistant", "content": "Your token is " + hf}},
+	}})
+
+	edge, _, bods := edgeAgainst(t, func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write(answer) })
+	resp := post(t, edge.URL+"/openai/v1/chat/completions", string(req), map[string]string{"api-key": bearer})
+	served, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+
+	records(t) // the record lands after the response does
+	raw, err := os.ReadFile(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, secret := range []string{hf, sk, gh, named, bearer, bare} {
+		hunt(t, secret, map[string]string{"the record": string(raw)})
+	}
+	shaped := regexp.MustCompile(`hf_[A-Za-z0-9]{30,}|sk-[A-Za-z0-9-]{20,}|ghp_|github_pat_`)
+	if m := shaped.FindString(string(raw)); m != "" {
+		t.Errorf("the record holds a key-shaped value: %q", m)
+	}
+	if !strings.Contains(string(raw), "HOME=/home/agent") {
+		t.Errorf("redaction took a value that is not a credential:\n%s", raw)
+	}
+	// Only the record is cut: the upstream and the agent get the exchange as sent.
+	if len(*bods) != 1 || !strings.Contains(string((*bods)[0]), hf) {
+		t.Error("the upstream did not get the request as the agent sent it")
+	}
+	if string(served) != string(answer) {
+		t.Errorf("the agent did not get the response as the upstream sent it:\n%s", served)
+	}
+}
+
+// A replayed response is run again, so redaction must not break code that
+// only names a credential.
+func TestRedactLeavesCodeThatNamesACredential(t *testing.T) {
+	for _, code := range []string{
+		`token = os.environ["HF_TOKEN"]`,
+		`HF_TOKEN = os.environ.get("HF_TOKEN")`,
+		`{"HF_TOKEN": os.environ["HF_TOKEN"]}`,
+		`headers = {"Authorization": f"Bearer {token}"}`,
+		`headers = {"Authorization": "Bearer " + token}`,
+		`export OPENAI_API_KEY=$OPENAI_API_KEY`,
+		`{"max_tokens": 1024, "primary_key": "id"}`,
+		`HOME=/home/agent`,
+		`call the task-runner_for_every_benchmark`,
+	} {
+		if got := redact(code); got != code {
+			t.Errorf("redact changed code that holds no credential:\n got %s\nwant %s", got, code)
+		}
 	}
 }
 
