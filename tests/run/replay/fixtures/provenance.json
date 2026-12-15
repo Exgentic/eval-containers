@@ -195,6 +195,28 @@
         "Redacted at capture (rule 4a): the provider proxy's Set-Cookie and X-Litellm-* response headers. No credential or internal host is present \u2014 the tree is scanned for both.",
         "The agent opened one of the issue's screenshots, so the record carries an image block."
       ]
+    },
+    "terminal-bench-4.1-coq-block-bound-claude-code": {
+      "benchmark": "terminal-bench-4.1",
+      "task_id": "coq-block-bound",
+      "agent": "claude-code",
+      "agent_version": "2.1.329",
+      "model": "claude-haiku-5-5",
+      "gateway": "none (edge direct to upstream, Anthropic wire)",
+      "benchmark_data_revision": "4070d6cef56a7d20cb5dc98d5e10ada88a6b9440",
+      "captured_at": "2026-12-08T12:47:00Z",
+      "release_tag": null,
+      "capture_method": "out-of-band (RULES.md rule 9)",
+      "platform": "linux/arm64 (kind; amd64 task image under emulation)",
+      "reward": 1,
+      "passed": true,
+      "notes": [
+        "First fixture for terminal-bench-4.1 (rule 21a). Recorded on a local kind cluster with the",
+        "separate verifier container as a native sidecar, claude-code against Haiku 5.5 through the",
+        "internal LiteLLM proxy; the agent proved coq-block-bound and the verifier container graded it 1.",
+        "Recompressed into a complete zstd frame (the edge leaves its frame unfinalized). Request",
+        "headers carry no credential and no internal host (checked before commit, rule 4a)."
+      ]
     }
   }
 }

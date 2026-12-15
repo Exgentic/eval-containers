@@ -1,0 +1,19 @@
+# syntax=docker/dockerfile:1
+# Terminal-Bench 4.1 — the verifier container image for one task: upstream's own
+# tests/Dockerfile image (VERIFIER_BASE, built by build.sh) plus the serve loop that
+# waits for the runner, runs tests/test.sh and returns the result. It runs as a
+# second container in the runner's pod / compose project, sharing /verifier-io.
+# Never holds the agent: the agent image has no tests, the verifier image no agent.
+ARG VERIFIER_BASE
+FROM ${VERIFIER_BASE}
+LABEL eval.type="benchmark-verifier"
+LABEL eval.benchmark.name="terminal-bench-4.1"
+ARG EVAL_TASK_ID
+ARG TBENCH_REF
+ENV EVAL_TASK_ID=${EVAL_TASK_ID} TBENCH_REF=${TBENCH_REF}
+COPY serve.sh /usr/local/bin/tbench-verifier-serve
+RUN chmod 755 /usr/local/bin/tbench-verifier-serve && \
+    for b in bash tar timeout sleep; do command -v $b >/dev/null || { echo "verifier image lacks $b" >&2; exit 1; }; done
+ENTRYPOINT []
+CMD ["/usr/local/bin/tbench-verifier-serve"]
+# build.sh appends one `ENV k=v` line per [verifier.env] entry of task.toml below.
