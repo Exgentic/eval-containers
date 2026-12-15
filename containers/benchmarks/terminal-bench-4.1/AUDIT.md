@@ -22,7 +22,7 @@ commit: c0dcd8ca
 
 | Check | Status | Evidence |
 |-------|:------:|----------|
-| egress-blocked | ? | per-task `EVAL_INTERNET` from `task.toml`; the network-policy enforcement on k8s was not verified |
+| egress-blocked | ? | per-task `EVAL_INTERNET` from `task.toml`; the network-policy enforcement on k8s was not verified; verifier egress follows `[verifier.environment].allow_internet` in compose only (k8s shares the pod network) |
 | agent-nonroot | ✓ | agent runs as uid 1002 via the shared runner; upstream's agent is root |
 | secrets-isolated | ✓ | no credentials in `Dockerfile`/`build.sh`/`Dockerfile.verifier`; model credentials enter via the framework edge/gateway |
 | resource-limited | ✓ | preset `resources.limits` 8 CPU / 16Gi / 50Gi ephemeral = the maximum over the published tasks; compose matches modulo k8s units |
@@ -39,7 +39,7 @@ commit: c0dcd8ca
 | Metric | Value |
 |--------|-------|
 | build | task env + verifier env + overlay; minutes each, longer under emulation |
-| pull | 12-45+ min on a cold OpenShift node; the preset sets `deadlineGrace: 1800` |
+| pull | 12-45+ min on a cold OpenShift node; the preset sets `deadlineGrace: 10800` |
 | end-to-end | agent time is the task's; the verifier adds seconds to about 70 s |
 
 ## Cost

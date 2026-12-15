@@ -29,8 +29,7 @@ services:
       - internal
       - upstream
     # Rule 10 / 24e — matches the chart preset (8 CPU / 16Gi): the MAXIMUM each
-    # published task.toml [environment] declares across the 50 tasks (cpus 2/4/8 =
-    # 35/11/4; memory_mb 4096/8192/16384 = 30/16/4). Storage (up to 50Gi) is k8s-only.
+    # published task.toml [environment] declares across the published tasks. Storage (up to 50Gi) is k8s-only.
     deploy:
       resources:
         limits:
@@ -39,8 +38,12 @@ services:
 
   # Separate verifier (Harbor `environment_mode = "separate"`): its own container from
   # the task's tests/Dockerfile, sharing /verifier-io with the runner — artifacts in,
-  # verdict out. It sits on the internal network only, and holds no agent. Same
-  # resources as the runner (the chart defaults the sidecar's to the runner's too).
+  # verdict out. It holds no agent. Upstream runs the verifier with its own
+  # [verifier.environment].allow_internet (default true; false for batched-eval-parity and
+  # lake-temp-glm, recorded as the image's eval.verifier.internet label), so it sits on
+  # `verifier-egress`: a normal network, or an internal one (no egress) when
+  # EVAL_VERIFIER_OFFLINE=true. Same resources as the runner (the chart defaults the
+  # sidecar's to the runner's too).
   verifier:
     image: ${EVAL_REGISTRY:-ghcr.io/exgentic}/evals/terminal-bench-4.1-${EVAL_TASK_ID:?}--verifier:latest
     command: ["/usr/local/bin/tbench-verifier-serve"]
@@ -48,12 +51,16 @@ services:
       - verifier-io:/verifier-io
     networks:
       - internal
-      - upstream
+      - verifier-egress
     deploy:
       resources:
         limits:
           cpus: "8"
           memory: 16G
+
+networks:
+  verifier-egress:
+    internal: ${EVAL_VERIFIER_OFFLINE:-false}
 
 volumes:
   verifier-io: {}

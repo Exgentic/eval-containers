@@ -8,7 +8,7 @@ Terminal-Bench 4.1 (Harbor) — terminal tasks, built from upstream source.
 |-------|-------|
 | Tasks | 66 upstream (`tasks/<task>` at `v4.1.0`); 41 published — `excluded.txt` drops 25 (3 GPU, 11 multi-service, 5 failed to build, 6 gold scored 0 in the sweep) |
 | Environment | per-task |
-| Internet required | per task: true, except `batched-eval-parity` and `lake-temp-glm` (`allow_internet = false` → `EVAL_INTERNET=false`) |
+| Internet required | per task: true, except `batched-eval-parity` and `lake-temp-glm` (`allow_internet = false` → `EVAL_INTERNET=false` for the agent; the verifier is labeled `eval.verifier.internet` from its own `[verifier.environment].allow_internet`) |
 | Released | yes (replay fixture: `terminal-bench-4.1-coq-block-bound-claude-code`) |
 | Upstream | [github.com/harbor-framework/terminal-bench](https://github.com/harbor-framework/terminal-bench) @ `v4.1.0` (`4070d6ce`) |
 | License | Apache-2.0 (see `## License`) |
@@ -78,12 +78,15 @@ eval-containers oracle terminal-bench-4.1 --task-id bun-sourcemap-leak --local
   env's Python (`python:3.12-slim-bookworm`), as in upstream's separate mode; a solution
   relying on private stdlib attributes can behave differently there.
 - **Deadline**: the chart pod's `activeDeadlineSeconds` includes image pull time and these
-  images are 3-4 GB, so the preset sets `deadlineGrace: 1800`. Pin runs to a node that
+  images are 3-4 GB, so the preset sets `deadlineGrace: 10800`. Pin runs to a node that
   already holds the image when you can.
 - **Timeout**: no preset `timeout`; the launcher's (regular exgentic) applies. Upstream
   sets 28800 s on every v4.1.0 task; measure before raising it.
 - Offline tasks rely on the platform's internet controls (compose gives every task
-  `upstream`, k8s enforces per `EVAL_INTERNET`); not verified here.
+  `upstream`, k8s enforces per `EVAL_INTERNET`); not verified here. In compose the verifier
+  sits on `internal` plus a `verifier-egress` network, which is made `internal` when
+  `EVAL_VERIFIER_OFFLINE=true`. On k8s the verifier shares the pod network namespace with the
+  agent, so verifier egress cannot be restricted separately.
 - Preset sizes the pod to the max over the published tasks: 8 CPU / 16Gi / 50Gi ephemeral.
 - **Not yet done**: a full dashboard-UI run; per-task licence review of the published envs.
 

@@ -16,10 +16,13 @@ FROM ${TASK_BASE}
 USER root
 LABEL eval.type="benchmark"
 LABEL eval.benchmark.name="terminal-bench-4.1"
+LABEL eval.benchmark.description="Harbor Terminal-Bench 4.1: hard terminal tasks, each graded by its own separate verifier container."
 LABEL eval.benchmark.tasks="41"
 LABEL eval.benchmark.env="per-task"
-# Per-task internet policy from task.toml [environment].allow_internet (default true;
-# false for batched-eval-parity and lake-temp-glm). build.sh passes it as EVAL_INTERNET.
+# Agent internet policy from task.toml [environment].allow_internet (default true).
+# No published v4.1.0 task sets it false: batched-eval-parity and lake-temp-glm set
+# allow_internet = false only under [verifier.environment], which is the VERIFIER's
+# network, not the agent's. build.sh passes the agent value as EVAL_INTERNET.
 ARG EVAL_INTERNET=true
 LABEL eval.benchmark.internet="${EVAL_INTERNET}"
 ENV EVAL_INTERNET=${EVAL_INTERNET}
@@ -29,6 +32,7 @@ LABEL eval.benchmark.released="true"
 # name for solution.sh, since the oracle/runner override EVAL_TASK_ID at run time.
 ARG EVAL_TASK_ID
 ARG TBENCH_REF
+LABEL eval.benchmark.data_revision="${TBENCH_REF}"
 ENV EVAL_BENCHMARK=tbench \
     EVAL_TASK_ID=${EVAL_TASK_ID} \
     TBENCH_TASK=${EVAL_TASK_ID} \
@@ -54,8 +58,10 @@ RUN chown -R root:root /.meta && chmod -R go-rwx /.meta
 # Grader (runs as root after the agent). Reproduces Harbor's separate-verifier
 # sequence: run service-less [[verifier.collect]] commands here, tar the declared
 # artifacts into the volume shared with the verifier container, signal it, wait for
-# its verdict, and copy /logs/verifier back. No verifier container on the other end
-# (no /verifier-io) => reward -1, "not graded" — never a silent 0 (rule 18).
+# its verdict, and copy /logs/verifier back. A verifier that is missing or never
+# answers is a framework failure, not a score: grade.sh leaves the reason in
+# /logs/verifier/error, which write-result records as the attempt's `error` so a rerun
+# retries it (output rule 17); the reward stays -1, never a silent 0.
 # /logs is in-memory, so output is also kept under /output/task/verifier.
 RUN <<'GRADE'
 cat > /grade.sh <<'EOF'
@@ -69,10 +75,17 @@ finish() {
 }
 if [ ! -d "$IO" ]; then
   echo "no verifier container (/verifier-io missing): not graded" > /logs/verifier/test.log
+  echo "verifier did not run: no verifier container" > /logs/verifier/error
   echo -1 > /logs/verifier/reward.txt; finish
 fi
-git config --global --add safe.directory "*" 2>/dev/null || true
-bash /.meta/collect.sh > /logs/collect.log 2>&1 || true
+# The task's collect commands (shadow-relay builds /tmp/agent.patch with git) run in the
+# agent's own repo, so they run as the agent uid, never as root: root git would execute
+# whatever the agent put in /app/.git/config (core.fsmonitor, a clean filter, a diff
+# driver) with write access to /verifier-io. The script is root-only, so it is read here
+# and handed over as text.
+if [ -s /.meta/collect.sh ]; then
+  gosu agent bash -c "$(cat /.meta/collect.sh)" > /logs/collect.log 2>&1 || true
+fi
 paths=()
 while IFS= read -r p; do
   p="${p%/}"; [ -n "$p" ] && [ -e "$p" ] && paths+=("${p#/}")
@@ -85,12 +98,21 @@ echo "$T" > "$IO/timeout"
 touch "$IO/go"
 end=$(( $(date +%s) + T + 120 ))
 until [ -f "$IO/done" ]; do
-  [ "$(date +%s)" -lt "$end" ] || { echo "verifier did not finish within $((T+120))s" >> /logs/verifier/test.log; break; }
+  [ "$(date +%s)" -lt "$end" ] || {
+    echo "verifier did not finish within $((T+120))s" >> /logs/verifier/test.log
+    echo "verifier did not run: no answer within $((T+120))s" > /logs/verifier/error; break; }
   sleep 2
 done
 cp -a "$IO/out/." /logs/verifier/ 2>/dev/null || true
 if [ ! -f /logs/verifier/reward.txt ]; then
-  if [ -f "$IO/done" ]; then echo 0 > /logs/verifier/reward.txt; else echo -1 > /logs/verifier/reward.txt; fi
+  if [ ! -f "$IO/done" ]; then
+    echo -1 > /logs/verifier/reward.txt
+  elif [ "$(cat "$IO/out/test.rc" 2>/dev/null)" = 124 ]; then
+    # the verifier hit its own time limit: not a verdict on the agent's work
+    echo "verifier did not run: timed out" > /logs/verifier/error; echo -1 > /logs/verifier/reward.txt
+  else
+    echo 0 > /logs/verifier/reward.txt
+  fi
 fi
 finish
 EOF

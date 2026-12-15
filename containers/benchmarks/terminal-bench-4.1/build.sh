@@ -96,8 +96,14 @@ open(f"{out}/collect.sh", "w").write("".join(
 with open(vdockerfile, "a") as f:
     for k, x in (v.get("env") or {}).items():
         f.write(f"ENV {k}={shlex.quote(str(x))}\n")
-# internet policy for the agent
+# internet policy for the agent: [environment].allow_internet (no published v4.1.0 task
+# sets it false). The VERIFIER's own policy is [verifier.environment].allow_internet
+# (batched-eval-parity and lake-temp-glm set it false); record it as a label on the
+# verifier image so a surface that can isolate the verifier knows.
 open(f"{out}/../internet", "w").write("false" if t.get("environment", {}).get("allow_internet") is False else "true")
+venv = v.get("environment") or {}
+with open(vdockerfile, "a") as f:
+    f.write('LABEL eval.verifier.internet="%s"\n' % ("false" if venv.get("allow_internet") is False else "true"))
 PY
 # A CA bundle for the oracle (solution.sh fetches the gold over TLS; task envs often
 # ship none). Public data, root-only in /.meta. Prefer the verifier image's own.

@@ -235,7 +235,8 @@ $PER_TASK && SET+=(--set "perTask=true")
 if $PER_TASK && ! $DRY_RUN; then
   TB_TIMEOUT=$(docker image inspect "$REGISTRY/benchmarks/$BENCHMARK-$TASK:latest" \
     --format '{{ index .Config.Labels "eval.benchmark.timeout" }}' 2>/dev/null || true)
-  if [[ -n "$TB_TIMEOUT" && "$TB_TIMEOUT" != "<no value>" ]]; then
+  # An explicit --timeout wins: appending a second timeoutOverride would replace it.
+  if [[ -z "${TIMEOUT_OVERRIDE:-}" && -n "$TB_TIMEOUT" && "$TB_TIMEOUT" != "<no value>" ]]; then
     log "per-task agent timeout from image label: ${TB_TIMEOUT}s"
     SET+=(--set "timeoutOverride=$TB_TIMEOUT")
   fi

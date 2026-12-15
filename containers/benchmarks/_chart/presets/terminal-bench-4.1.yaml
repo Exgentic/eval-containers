@@ -14,11 +14,15 @@
 # No `timeout`: the regular exgentic timeout applies (the launcher sets it). Upstream's
 # is 28800s (8 h) on every v4.1.0 task; whether that much is needed is to be measured.
 #
-# The pod deadline (timeout + deadlineGrace) also covers pulling the task's images:
-# the runner and verifier are each ~3-4 GB and a cold node took ~12 min to pull them
-# (measured on exgentic), which at the default 600s grace killed a healthy run
-# mid-agent. 1800s covers a cold pull plus grading.
-deadlineGrace: 1800
+# The pod deadline (timeout + deadlineGrace) counts from pod start, so it also has to
+# cover pulling the task's images and grading, not only the agent's budget. Sized from
+# measurements on exgentic and the published tasks' task.toml:
+#   cold pull of the runner + verifier (~3-4 GB each)   up to ~2700s (12-45 min seen)
+#   longest published verifier timeout (data-anonymization)  7200s
+#   grade.sh's wait margin past the verifier timeout     120s
+# = 10020s, rounded up to 10800. The agent's own limit is EVAL_TIMEOUT, enforced
+# separately, so a larger grace only lengthens how long a stuck pod may live.
+deadlineGrace: 10800
 # The verifier runs as its own container beside the runner (see `verifier` in
 # values.yaml and README.md), as upstream's separate-verifier mode does.
 verifier:

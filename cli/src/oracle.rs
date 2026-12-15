@@ -92,7 +92,19 @@ pub fn execute(registry: &str, args: OracleArgs) -> Result<(), String> {
     // — never baked into the image. Absent → the exact-match default.
     let solution = format!("{dir}/solution.sh");
     let solution = Path::new(&solution).is_file().then_some(solution);
-    let stack = Stack::of(registry, bench, &image, args.platform.as_deref());
+    // A per-task benchmark's compose file names the task's images from EVAL_TASK_ID
+    // (lowercased, as the image tags are), so the stack needs it at parse time. That is
+    // the task id, not the runtime "0" the container is handed below.
+    let stack_task = per_task
+        .then(|| args.task_id.as_deref().map(str::to_lowercase))
+        .flatten();
+    let stack = Stack::of(
+        registry,
+        bench,
+        &image,
+        args.platform.as_deref(),
+        stack_task.as_deref(),
+    );
 
     let reward = |mode| {
         run(
@@ -132,7 +144,13 @@ struct Stack {
 }
 
 impl Stack {
-    fn of(registry: &str, bench: &str, image: &str, platform: Option<&str>) -> Option<Self> {
+    fn of(
+        registry: &str,
+        bench: &str,
+        image: &str,
+        platform: Option<&str>,
+        task: Option<&str>,
+    ) -> Option<Self> {
         let compose = PathBuf::from(format!("containers/benchmarks/{bench}/compose.yaml"));
         let tmp = std::env::temp_dir();
         let mut stack = Stack {
@@ -150,6 +168,9 @@ impl Stack {
         };
         if let Some(p) = platform {
             stack.env.push(("DOCKER_DEFAULT_PLATFORM", p.into()));
+        }
+        if let Some(t) = task {
+            stack.env.push(("EVAL_TASK_ID", t.into()));
         }
         let listed = stack.compose(&["config", "--services"]).output().ok()?;
         stack.sidecars = sidecars(&String::from_utf8_lossy(&listed.stdout));
