@@ -726,9 +726,11 @@ jobs:
           has_leaves=true; [ "$n" -gt 0 ] || has_leaves=false
           dirty=true
           # `merge` stitches the per-arch tags of leaves AND per-task images, so a
-          # push that moved only per-task images is still dirty (#452).
+          # push that moved only per-task images is still dirty (#452). Per-task
+          # combos were split out of $combos above, so they count on their own (#897).
           if [ "$IS_CHANNEL" = "true" ] && [ "$n" -eq 0 ] && [ "$combos" = "[]" ] \
-             && [ "$pertask" = "[]" ] && [ "$BASES_DIRTY" != "true" ]; then dirty=false; fi
+             && [ "$pertask_combo_items" = "[]" ] && [ "$pertask" = "[]" ] \
+             && [ "$BASES_DIRTY" != "true" ]; then dirty=false; fi
           {
             echo "leaves=$leaves"
             echo "benchmarks=$benchmarks"
