@@ -3096,11 +3096,66 @@ fn a_channel_run_publishes_the_per_task_images_that_moved() {
         "`dirty` must count per-task images: merge stitches their per-arch tags, \
          so a push that moved only per-task images is not clean"
     );
-    assert!(
-        enumerate.contains(r#"[ "$pertask_combo_items" = "[]" ]"#),
-        "`dirty` must count per-task combos: they are split out of $combos, so a \
-         night whose only stale images are per-task combos is not clean (#897)"
+
+    // Run the `dirty` verdict itself: a channel run is clean only when every
+    // list is empty and the bases are clean. Per-task combos are split out of
+    // $combos, so a night whose only stale images are per-task combos must stay
+    // dirty (#897). `set -u` fails the test if the verdict grows an input this
+    // table does not set.
+    let start = enumerate
+        .find("dirty=true\n")
+        .expect("enumerate sets dirty=true");
+    let end = start
+        + enumerate[start..]
+            .find("then dirty=false; fi\n")
+            .expect("enumerate's dirty=false test")
+        + "then dirty=false; fi\n".len();
+    let block = &enumerate[start..end];
+    let clean = [
+        ("IS_CHANNEL", "true"),
+        ("n", "0"),
+        ("combos", "[]"),
+        ("pertask_combo_items", "[]"),
+        ("pertask", "[]"),
+        ("BASES_DIRTY", "false"),
+    ];
+    let dirty = |set: Option<(&str, &str)>| {
+        let out = std::process::Command::new("bash")
+            .args(["-c", &format!("set -euo pipefail\n{block}echo \"$dirty\"")])
+            .envs(clean.iter().map(|&(k, v)| match set {
+                Some((sk, sv)) if sk == k => (k, sv),
+                _ => (k, v),
+            }))
+            .output()
+            .expect("run bash");
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8_lossy(&out.stdout).trim().to_owned()
+    };
+    assert_eq!(
+        dirty(None),
+        "false",
+        "a channel run with nothing stale is clean"
     );
+    for set in [
+        ("IS_CHANNEL", "false"),
+        ("n", "1"),
+        ("combos", r#"[{"b":"x","a":"y","task":""}]"#),
+        ("pertask_combo_items", r#"[{"b":"x","a":"y","task":"t"}]"#),
+        ("pertask", r#"[{"b":"x","task":"t"}]"#),
+        ("BASES_DIRTY", "true"),
+    ] {
+        assert_eq!(
+            dirty(Some(set)),
+            "true",
+            "{}={} must leave the run dirty",
+            set.0,
+            set.1
+        );
+    }
 }
 
 /// `merge` must take the per-task refs it stitches from the shards artifact —
