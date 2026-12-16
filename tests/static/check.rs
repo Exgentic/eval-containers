@@ -3096,6 +3096,11 @@ fn a_channel_run_publishes_the_per_task_images_that_moved() {
         "`dirty` must count per-task images: merge stitches their per-arch tags, \
          so a push that moved only per-task images is not clean"
     );
+    assert!(
+        enumerate.contains(r#"[ "$pertask_combo_items" = "[]" ]"#),
+        "`dirty` must count per-task combos: they are split out of $combos, so a \
+         night whose only stale images are per-task combos is not clean (#897)"
+    );
 }
 
 /// `merge` must take the per-task refs it stitches from the shards artifact —
