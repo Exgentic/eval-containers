@@ -112,6 +112,11 @@ kueue.x-k8s.io/queue-name: {{ . | quote }}
      mapping stays deterministic and collision-safe. `trimAll "-."` keeps the
      truncation from ending on a separator, which DNS-1123 also forbids.
 
+     A dataset (Indexed) Job has less room: each pod's hostname is
+     `<name>-<index>`, a DNS label of at most 63, and the API server refuses the
+     Job whose last one, `-<datasetSize-1>`, would not fit (#904). So its bound is
+     63 less that suffix, and a name past it is cut to leave room for the hash.
+
      Call this; never restate it. The name is an interface — a launcher finds
      the Job it just applied by name (the dashboard does, to own the run's
      API-token Secret) — so a second copy of the rule is a copy that can stop
@@ -166,8 +171,12 @@ emptyDir: {}
        considered. The hash is of $raw, not the sanitised form, so two ids that
        sanitise alike still get distinct names. */ -}}
 {{- $s := trimAll "-." (regexReplaceAll "[^a-z0-9.-]+" (lower $raw) "-") -}}
-{{- if gt (len $s) 63 -}}
-{{- printf "%s-%s" (trimAll "-." (trunc 54 $s)) (sha1sum $raw | trunc 8) -}}
+{{- $max := 63 -}}
+{{- if .datasetSize -}}
+{{- $max = sub 63 (len (printf "-%d" (sub (int .datasetSize) 1))) | int -}}
+{{- end -}}
+{{- if gt (len $s) $max -}}
+{{- printf "%s-%s" (trimAll "-." (trunc (sub $max 9 | int) $s)) (sha1sum $raw | trunc 8) -}}
 {{- else -}}
 {{- $s -}}
 {{- end -}}
