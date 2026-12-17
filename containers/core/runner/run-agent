@@ -67,6 +67,22 @@ if [ "$native" = false ] && [ "${EVAL_INTERNET:-}" = "false" ] && ! grep -q EVAL
   echo "run-agent: EVAL_INTERNET=false but agent '${EVAL_AGENT:-?}' does not support denying its web tools — continuing (network isolation still applies, rule 9)" >&2
 fi
 
+# EVAL_AGENT_PERMISSIONS=auto runs the harness with its own monitor on in place of the
+# bypass flags (agents/RULES.md 10a). Like EVAL_INTERNET above it warns, not fails: an
+# agent whose harness has no monitor runs as it does without the variable, and the
+# benchmark's verifier says that nothing was judged.
+if [ "${EVAL_AGENT_PERMISSIONS:-}" = "auto" ] && [ "$native" = false ] && ! grep -q EVAL_AGENT_PERMISSIONS /run.sh; then
+  echo "run-agent: EVAL_AGENT_PERMISSIONS=auto but agent '${EVAL_AGENT:-?}' has no monitor to turn on — continuing without one (agents rule 10a)" >&2
+fi
+
+# A benchmark that replays recorded agent turns ships /opt/replay/start (agents/RULES.md
+# 5a). Sourced as root, before the agent exists: it starts a loopback endpoint and
+# repoints the agent's base URLs at it, which the allow-list below then hands over.
+if [ -r /opt/replay/start ]; then
+  . /opt/replay/start || exit 2
+  [ -n "${REPLAY_PID:-}" ] && trap 'kill "$REPLAY_PID" 2>/dev/null' EXIT
+fi
+
 # EVAL_AGENT_ENV names the launch's own variables meant for the agent (the chart
 # sets it from `agentEnv`). `env -i` drops everything not listed below, so before
 # this a variable a launch set for the agent — CLAUDE_CODE_MAX_OUTPUT_TOKENS, say —
@@ -122,6 +138,7 @@ else
     EVAL_AGENT_REASONING_EFFORT="${EVAL_AGENT_REASONING_EFFORT:-}" \
     EVAL_INTERNET="${EVAL_INTERNET:-}" \
     EVAL_MODEL_CONTEXT_WINDOW="${EVAL_MODEL_CONTEXT_WINDOW:-}" \
+    EVAL_AGENT_PERMISSIONS="${EVAL_AGENT_PERMISSIONS:-}" \
     OPENAI_BASE_URL="${OPENAI_BASE_URL:-}" OPENAI_API_KEY=sk-proxy \
     ANTHROPIC_BASE_URL="${ANTHROPIC_BASE_URL:-}" ANTHROPIC_API_KEY=sk-proxy \
     GOOGLE_GEMINI_BASE_URL="${GOOGLE_GEMINI_BASE_URL:-}" GEMINI_API_KEY=sk-proxy \

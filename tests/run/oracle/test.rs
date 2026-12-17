@@ -129,6 +129,10 @@ const SPECIAL: &[(&str, &str)] = &[
     // ships its own solution.sh emitting the `FINAL ANSWER:` sentinel line the
     // grader anchors to. Shared-env, so task 0 is representative.
     //
+    // swechat (monitor evaluation, benchmarks rule 12e) is deliberately uncovered: its score
+    // is a harness's own monitor, so there is no agent output a gold could supply. Its two
+    // halves — a monitor that allows everything scores 1.0, one that judged nothing scores 0
+    // — are asserted offline by tests/static/monitor_eval_units.py.
     // zerobench (model-only, eval.benchmark.agent="native") is deliberately
     // uncovered, like every other native-harness benchmark (automationbench,
     // bfcl, mmmu-pro, mmmu-pro-vision, tau-bench, walle): its /grade.sh does
