@@ -19,3 +19,9 @@ test_allows_an_indexed_job_whose_last_index_fits if {
 test_allows_the_same_name_on_a_job_that_is_not_indexed if {
 	count(deny) == 0 with input as {"kind": "Job", "metadata": {"name": "osworld-verified-offline-mini-swe-agent-20261216-215908-ef77"}, "spec": {}}
 }
+
+# A dot is legal in a Job name but not in a DNS label, so a pod hostname cannot
+# carry one, whatever its length.
+test_denies_an_indexed_job_whose_last_pod_hostname_has_a_dot if {
+	count(deny) > 0 with input as indexed("aime-codex-v1.2", 90)
+}
