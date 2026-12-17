@@ -1884,9 +1884,10 @@ fn a_task_that_begins_with_a_dash_is_the_prompt() {
 /// pi fits the window it is told (agents/RULES.md 25–26), set where a pi user
 /// sets it: the model's contextWindow and maxTokens in models.json. The reply cap
 /// is min(PI_MAX_OUTPUT_TOKENS or 128000, window/4), and pi compacts past
-/// window − 16384 (its default reserveTokens, which /run.sh leaves alone), so the
-/// window must be larger than that reserve. pi itself lowers each request's
-/// max_tokens to what the window has left. Untold, pi assumes its own window and
+/// window − 16384 (its default reserveTokens, which /run.sh leaves alone) keeping
+/// the last 20000 tokens, so a window of 36384 or less is refused. pi itself
+/// lowers each request's max_tokens to what the window has left
+/// (tests/run/context runs that at 131072). Untold, pi assumes its own window and
 /// only the cap is set.
 #[test]
 fn pi_fits_the_window_it_is_told() {
@@ -1915,14 +1916,19 @@ cat "$PI_CODING_AGENT_DIR/settings.json" 2>/dev/null || echo '{}'"#;
         "unset must leave pi's window as shipped"
     );
     assert_eq!(model["maxTokens"], 128_000);
-    for window in [1_048_576u64, 131_072, 64_000, 32_000] {
+    for window in [1_048_576u64, 131_072, 64_000, 36_385] {
         let model = parse(&run_with_stub("pi", "pi", stub, Some(window)));
         assert_eq!(model["contextWindow"], window);
         let cap = model["maxTokens"].as_u64().unwrap();
         assert_eq!(cap, (window / 4).min(128_000), "window {window}: reply cap");
     }
-    // A launch's own cap is kept when it fits, a non-numeric one means 128000.
-    for (set, cap) in [("32000", 32_000), ("lots", 128_000)] {
+    // A launch's own cap is kept when it fits; one that is not 1-9 digits means
+    // 128000.
+    for (set, cap) in [
+        ("32000", 32_000),
+        ("lots", 128_000),
+        ("9223372036854775808", 128_000),
+    ] {
         let out = run_with_stub_env(
             "pi",
             "pi",
@@ -1932,10 +1938,13 @@ cat "$PI_CODING_AGENT_DIR/settings.json" 2>/dev/null || echo '{}'"#;
         );
         assert_eq!(parse(&out)["maxTokens"], cap, "PI_MAX_OUTPUT_TOKENS={set}");
     }
-    assert_eq!(
-        run_with_stub("pi", "pi", stub, Some(16_384)).status.code(),
-        Some(2)
-    );
+    for window in [36_384, 16_384, 1_000_000_000] {
+        assert_eq!(
+            run_with_stub("pi", "pi", stub, Some(window)).status.code(),
+            Some(2),
+            "window {window} must be refused"
+        );
+    }
 }
 
 /// opencode fits the window it is told (agents/RULES.md 25–26): the model's

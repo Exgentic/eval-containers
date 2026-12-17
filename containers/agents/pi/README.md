@@ -28,7 +28,8 @@ provider (`eval-containers`) whose `baseUrl` is `$OPENAI_BASE_URL` and whose
 `maxTokens`, its reply cap, is `$PI_MAX_OUTPUT_TOKENS` (default 128000, as
 opencode's is; set it through the launch's agent env): pi's own default for a
 custom model is 16384, and a reasoning model that spends that thinking cuts its
-reply short. A pi extension, `bash-timeout.js`, loaded with `-e`, gives a bash
+reply short. A final reply cut at the cap ends the run with exit 1, so it is
+recorded as errored. A pi extension, `bash-timeout.js`, loaded with `-e`, gives a bash
 call the model starts without a positive timeout one of 600 s: pi's bash tool has
 no default, so a command that never returns (a watch-mode test runner, a
 deadlocked script) otherwise holds the task until `EVAL_TIMEOUT` (#744). The bash
@@ -38,16 +39,17 @@ such as a full build, can set a longer timeout; one started without is cut at
 600 s. It then runs
 `pi --no-session -e bash-timeout.js -p --model eval-containers/$MODEL <<<"$TASK"`.
 The task goes on stdin because pi reads an argument that begins with `-` as an
-option, and one that begins with `@` as a file to attach, and has no `--`; pi
+option, and one that begins with `@` as a file to attach, even after `--`; pi
 trims what it reads there, whitespace around the task included. `-p` is
 non-interactive print mode (tools run unattended, no permission prompts),
 `--no-session` keeps each run self-contained, and `PI_OFFLINE=1` disables pi's
 startup calls to pi.dev (version check, model catalog), which would fail in an
-egress-locked container. Print mode can't ask about project trust, so a task
+egress-locked container. A model request that sends nothing for 300 s (pi's
+`httpIdleTimeoutMs`) is retried, three times, then the run exits 1. Print mode can't ask about project trust, so a task
 repository's own `.pi/` settings, extensions and skills are not loaded (pi's
 default); its `AGENTS.md` and `CLAUDE.md` are.
 
-When the launch sets `EVAL_MODEL_CONTEXT_WINDOW` ([agents rules 25–26](../../../.agents/agents/RULES.md)), it becomes the model's `contextWindow` and the reply cap becomes min(`$PI_MAX_OUTPUT_TOKENS` or 128000, window/4). pi then fits each request into the window itself: it asks for no more output than the window leaves after the prompt, and compacts once the prompt passes the window less 16384 tokens (its default `reserveTokens`), between tool calls too. A call the server still rejects as too long is compacted and retried. A window of 16384 or less is refused (exit 2). Unset, pi assumes a window of 128000.
+When the launch sets `EVAL_MODEL_CONTEXT_WINDOW` ([agents rules 25–26](../../../.agents/agents/RULES.md)), it becomes the model's `contextWindow` and the reply cap becomes min(`$PI_MAX_OUTPUT_TOKENS` or 128000, window/4). pi then fits each request into the window itself: it asks for no more output than the window leaves after the prompt, and compacts once the prompt passes the window less 16384 tokens (its default `reserveTokens`), between tool calls too, keeping the last 20000 (`keepRecentTokens`). A call the server still rejects as too long is compacted and retried. A window of 36384 or less, where pi could not compact before the threshold, is refused (exit 2). Unset, pi assumes a window of 128000.
 
 ## Version
 

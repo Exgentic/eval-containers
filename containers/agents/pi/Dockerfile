@@ -27,22 +27,26 @@ export PI_OFFLINE=1
 mkdir -p "$PI_CODING_AGENT_DIR"
 # The reply cap and the told window go where a pi user puts them, the model's
 # maxTokens and contextWindow in models.json. pi's own default for a custom model
-# is 16384 and a reasoning model that spends it thinking ends the task, so the cap
-# is 128000, as opencode's is, unless the launch's agent env sets
-# PI_MAX_OUTPUT_TOKENS (a non-numeric value means 128000).
+# is 16384, and a reasoning model that spends it thinking is cut off (print mode
+# then exits 1), so the cap is 128000, as opencode's is, unless the launch's agent
+# env sets PI_MAX_OUTPUT_TOKENS. A value that is not 1-9 digits means 128000: a
+# longer one would wrap in bash arithmetic.
 # EVAL_MODEL_CONTEXT_WINDOW (agents rules 25-26) becomes contextWindow, and the
 # cap min(its cap, window/4). pi then keeps every request inside the window by its
 # own rules: each request asks for at most what is left of the window after the
-# prompt, and pi compacts once the prompt passes window − reserveTokens (16384,
-# pi's default), between tool calls too, so the prompt never fills the window.
+# prompt, and pi compacts between tool calls once the prompt passes
+# window − reserveTokens (16384, pi's default), keeping the last keepRecentTokens
+# (20000) of it. A window of 36384 or less leaves pi nothing it can compact
+# before the threshold, so it is refused.
 # Untold, pi assumes a window of 128000.
+N='^[1-9][0-9]{0,8}$'
 CAP=${PI_MAX_OUTPUT_TOKENS:-128000}
-[[ "$CAP" =~ ^[1-9][0-9]*$ ]] || CAP=128000
+[[ "$CAP" =~ $N ]] || CAP=128000
 CTX=""
 if [ -n "${EVAL_MODEL_CONTEXT_WINDOW:-}" ]; then
   W=$EVAL_MODEL_CONTEXT_WINDOW
-  if [ "$W" -le 16384 ]; then
-    echo "pi: EVAL_MODEL_CONTEXT_WINDOW=$W is too small for pi to compact before it fills" >&2
+  if ! [[ "$W" =~ $N ]] || [ "$W" -le 36384 ]; then
+    echo "pi: EVAL_MODEL_CONTEXT_WINDOW=$W must be 36385 (pi's reserve, 16384, plus the 20000 tokens it keeps when it compacts, plus one) to 999999999" >&2
     exit 2
   fi
   CAP=$(( CAP < W / 4 ? CAP : W / 4 ))
@@ -78,9 +82,9 @@ export default function (pi) {
 }
 X
 # The task is pi's stdin: pi reads an argument beginning with "-" as an option
-# and one beginning with "@" as a file to attach, and has no `--`. pi trims
-# stdin, so neither the here-string's newline nor whitespace around the task
-# reaches the model.
+# and one beginning with "@" as a file to attach, the latter even after `--`.
+# pi trims stdin, so neither the here-string's newline nor whitespace around the
+# task reaches the model.
 exec pi --no-session -e "$PI_CODING_AGENT_DIR/bash-timeout.js" -p --model "eval-containers/${MODEL}" <<<"$TASK"
 E
 

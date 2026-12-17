@@ -12,9 +12,10 @@
 //!
 //! claude-code also runs told against a 200k and a 100k mock, where its reply cap
 //! passes 20000 (32000, and window/4 = 25000) and comes off its compaction
-//! window. Those sizes have no not-told control, so the mock's enforcement of
-//! the larger windows is not separately proven there; the 64k control stands
-//! for the mock's check, which is the same at every size.
+//! window, and pi against a 131072 one, where its compaction point plus its cap
+//! passes the window. Those sizes have no not-told control, so the mock's
+//! enforcement of the larger windows is not separately proven there; the 64k
+//! control stands for the mock's check, which is the same at every size.
 //!
 //! Each run also checks the `context_window` `model/result.json` records (output
 //! rule 9): the window when told, null when not.
@@ -255,4 +256,13 @@ async fn claude_code_fits_a_32k_cap_at_200k() {
 #[ignore]
 async fn claude_code_fits_a_25k_cap_at_100k() {
     assert_fits_when_told("claude-code", 100_000).await
+}
+
+// pi at 131072: its compaction point (114688) plus its reply cap (32768) is past
+// the window, so the run fits only because pi lowers each request's max_tokens
+// to what the window has left.
+#[tokio::test]
+#[ignore]
+async fn pi_fits_a_32k_cap_at_131k() {
+    assert_fits_when_told("pi", 131_072).await
 }
