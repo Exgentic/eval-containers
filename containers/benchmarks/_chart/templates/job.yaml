@@ -85,6 +85,21 @@ spec:
             - -c
             - "until{{- range $name, $sc := $v.sidecars }}{{- if has $name $active }} nc -z {{ $name }} {{ $sc.port }} &&{{- end }}{{- end }} true; do echo 'waiting for sidecars'; sleep 2; done"
         {{- end }}
+        {{- if $v.verifier.enabled }}
+        # Separate-verifier container (Harbor `environment_mode = "separate"`): a
+        # native sidecar from the task's own verifier image, sharing /verifier-io
+        # with the runner. The runner hands it the declared artifacts and reads the
+        # verdict back; it holds no agent, and the runner holds no tests.
+        - name: verifier
+          restartPolicy: Always
+          image: {{ include "eval.verifierImage" $v }}
+          imagePullPolicy: {{ $v.imagePullPolicy | default "IfNotPresent" }}
+          command: ["/usr/local/bin/tbench-verifier-serve"]
+          resources:
+            {{- toYaml ($v.verifier.resources | default $v.resources) | nindent 12 }}
+          volumeMounts:
+            - { name: verifier-io, mountPath: /verifier-io }
+        {{- end }}
         {{- if $v.otelEnabled }}
         - name: otelcol
           restartPolicy: Always
@@ -255,6 +270,9 @@ spec:
             {{- include "eval.outputMount" (dict "v" $v) | nindent 12 }}
             - { name: tmp,    mountPath: /tmp }
             - { name: logs,   mountPath: /logs }
+            {{- if $v.verifier.enabled }}
+            - { name: verifier-io, mountPath: /verifier-io }
+            {{- end }}
             {{- with $v.runnerExtraVolumeMounts }}
             {{- toYaml . | nindent 12 }}
             {{- end }}
@@ -270,6 +288,10 @@ spec:
         {{- fail (printf "tmpVolume must be memory or disk, got %q" $v.tmpVolume) }}
         {{- end }}
         - { name: logs,   emptyDir: { medium: Memory, sizeLimit: 100Mi } }
+        {{- if $v.verifier.enabled }}
+        # Artifacts in, verdict out. Disk-backed: a 50Gi workspace artifact must fit.
+        - { name: verifier-io, emptyDir: {} }
+        {{- end }}
         {{- with $v.extraVolumes }}
         {{- toYaml . | nindent 8 }}
         {{- end }}

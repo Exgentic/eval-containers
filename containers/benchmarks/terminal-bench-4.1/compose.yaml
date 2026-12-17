@@ -1,0 +1,66 @@
+include:
+  - path: ../../compose/services.yaml
+
+services:
+  runner:
+    extends:
+      file: ../../compose/runner.yaml
+      service: runner
+    depends_on:
+      otelcol:
+        condition: service_healthy
+      gateway:
+        condition: service_healthy
+      verifier:
+        condition: service_started
+    volumes:
+      - verifier-io:/verifier-io
+    image: ${EVAL_REGISTRY:-ghcr.io/exgentic}/evals/terminal-bench-4.1-${EVAL_TASK_ID:?}--${EVAL_AGENT:-claude-code}:latest
+    environment:
+      BENCHMARK: terminal-bench-4.1
+    # terminal-bench tasks legitimately require agent internet (e.g.
+    # build-cython-ext clones github.com/SPOCKnots/pyknotid at solve time), so
+    # this benchmark declares eval.benchmark.internet="true" (Dockerfile) and
+    # removes the isolation primitive per rule 24d. The shared runner.yaml keeps
+    # the runner on `internal` only; here — and ONLY here — we add `upstream` so
+    # the agent gets egress, mirroring the gateway. Credentials still live only
+    # on the gateway (runner holds sk-proxy, rule 8), so egress leaks no key.
+    networks:
+      - internal
+      - upstream
+    # Rule 10 / 24e — matches the chart preset (8 CPU / 16Gi): the MAXIMUM each
+    # published task.toml [environment] declares across the published tasks. Storage (up to 50Gi) is k8s-only.
+    deploy:
+      resources:
+        limits:
+          cpus: "8"
+          memory: 16G
+
+  # Separate verifier (Harbor `environment_mode = "separate"`): its own container from
+  # the task's tests/Dockerfile, sharing /verifier-io with the runner — artifacts in,
+  # verdict out. It holds no agent. Upstream runs the verifier with its own
+  # [verifier.environment].allow_internet (default true; false for batched-eval-parity and
+  # lake-temp-glm, recorded as the image's eval.verifier.internet label), so it sits on
+  # `verifier-egress`: a normal network, or an internal one (no egress) when
+  # EVAL_VERIFIER_OFFLINE=true. Same resources as the runner (the chart defaults the
+  # sidecar's to the runner's too).
+  verifier:
+    image: ${EVAL_REGISTRY:-ghcr.io/exgentic}/evals/terminal-bench-4.1-${EVAL_TASK_ID:?}--verifier:latest
+    command: ["/usr/local/bin/tbench-verifier-serve"]
+    volumes:
+      - verifier-io:/verifier-io
+    networks:
+      - internal
+      - verifier-egress
+    deploy:
+      resources:
+        limits:
+          cpus: "8"
+          memory: 16G
+
+networks:
+  verifier-egress:
+    internal: ${EVAL_VERIFIER_OFFLINE:-false}
+
+volumes:
+  verifier-io: {}

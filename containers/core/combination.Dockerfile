@@ -28,7 +28,7 @@
 #   /usr/local/bin/materialize-task  per-task setup helper
 #   /usr/local/bin/reap-sidecars     post-run sidecar reaper (k8s shareProcessNamespace)
 #   /root/tasks/                     benchmark task data (mode 0700 root-only)
-#   /grade.sh                        verifier (benchmark CMD)
+#   /grade.sh                        verifier (benchmark CMD); 0700 root:root, run only as root
 #   /entrypoint.sh                   benchmark setup (benchmark ENTRYPOINT)
 #
 # Why root-owned /root: agent uid 1002 cannot traverse it (mode 0700 by
@@ -107,6 +107,16 @@ RUN chmod 0755 /usr/local/bin/gosu \
               /usr/local/bin/write-result \
               /usr/local/bin/materialize-task \
               /usr/local/bin/reap-sidecars
+
+# The verifier is root's alone (benchmarks/RULES.md rule 5, #760). Every benchmark
+# installs /grade.sh world-readable, and it names the test entrypoint, the reward
+# file and, for some benchmarks, the pass criterion itself; agents read it to
+# learn how they are graded. Only root runs it (`bash /grade.sh`, never executed
+# as the agent), so it needs no exec bit and no other reader. It must be 0700, not
+# a group mode: the agent's primary gid is 0 (see the passwd line above), so
+# 0750 or g+r would still hand it over. The one stitch here covers every eval
+# image, per-task ones included, so no benchmark Dockerfile has to repeat it.
+RUN chown root:root /grade.sh && chmod 0700 /grade.sh
 
 # Inherited ENTRYPOINT /entrypoint.sh execs this. Override the benchmark's
 # default CMD /grade.sh so the stitched image launches the pipeline (rule 12).

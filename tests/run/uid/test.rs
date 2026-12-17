@@ -15,7 +15,8 @@
 //!   platform-assigned uid, GID 0               | oc `restricted`, k8s PSA      | partial
 //!
 //! `partial`: the container starts, but agent and verifier then share one uid, so
-//! the file-permission boundaries below collapse — the eval runs, it is not
+//! the file-permission boundaries below collapse. `/grade.sh` is root-only, so the
+//! container starts but cannot grade, and nothing it graded would be
 //! cheat-resistant. See `docs/reference/platform-postures.md`.
 //!
 //! A baked `USER` is not a substitute — it was tried and reverted because
@@ -246,9 +247,26 @@ fn agent_may_refuse_to_run_as_root() {
     );
 }
 
+/// `/grade.sh` is `0700 root:root` in every eval image (#760), and only root runs
+/// it. Under a platform-assigned uid the verifier is that same non-root uid, so
+/// `bash /grade.sh` is refused outright: no benchmark can be graded there.
+#[test]
+#[ignore = "needs a built standalone image"]
+fn assigned_uid_cannot_run_the_grader() {
+    let out = run_with(&["--user", ASSIGNED_UID], "bash /grade.sh 2>&1");
+    // The refusal must be on the script itself. The grader's own first step,
+    // `mkdir -p /logs/verifier`, is also denied to a non-root uid, so a bare
+    // "Permission denied" would pass even if /grade.sh were world-readable.
+    assert!(
+        out.contains("/grade.sh: Permission denied"),
+        "an assigned uid cannot read the 0700 root /grade.sh, so it cannot grade:\n{out}"
+    );
+}
+
 /// The anti-cheat boundary is root-vs-non-root file permissions: 52 benchmarks
 /// ship `chmod 600 /tasks/all.jsonl` (the answers) and 16 add `chmod -R 700
-/// /tests` + `chown root:root` (the grading code). Root reads them, the agent's
+/// /tests` + `chown root:root` (the grading code), and every eval image sets
+/// `/grade.sh` to `0700 root:root`. Root reads them, the agent's
 /// uid does not — benchmarks/RULES.md rules 6 and 7.
 ///
 /// Under a platform-assigned uid the verifier holds that same uid, so it is

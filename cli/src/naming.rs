@@ -119,9 +119,11 @@ pub fn agent_bake_target(agent: &str) -> String {
     format!("agent-{agent}")
 }
 
-/// Bake target for a benchmark: `benchmark-<name>`.
+/// Bake target for a benchmark: `benchmark-<name>`, with `.` → `_` because HCL
+/// target names can't contain dots (e.g. `terminal-bench-4.1` →
+/// `benchmark-terminal-bench-4_1`).
 pub fn benchmark_bake_target(benchmark: &str) -> String {
-    format!("benchmark-{benchmark}")
+    format!("benchmark-{}", benchmark.replace('.', "_"))
 }
 
 /// Bake target for a model: `model-<name>`, with `.` → `_` because HCL target
@@ -293,6 +295,15 @@ mod tests {
             ),
             "ghcr.io/exgentic/evals/swe-bench-sympy__sympy-24066--claude-code-standalone:latest"
         );
+    }
+
+    #[test]
+    fn benchmark_bake_target_replaces_dots() {
+        assert_eq!(
+            benchmark_bake_target("terminal-bench-4.1"),
+            "benchmark-terminal-bench-4_1"
+        );
+        assert_eq!(benchmark_bake_target("aime"), "benchmark-aime");
     }
 
     #[test]

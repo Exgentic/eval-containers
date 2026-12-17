@@ -32,4 +32,6 @@ cat > "$XDG_CONFIG_HOME/crush/crush.json" <<CONF
   "options": {"disable_metrics":true,"disable_provider_auto_update":true,"disable_default_providers":true,"disable_notifications":true}
 }
 CONF
-exec crush run -q -m "eval-containers/${DM}" "$TASK"
+# `--`: a task beginning with "-" is otherwise parsed as options, and crush
+# does not run it.
+exec crush run -q -m "eval-containers/${DM}" -- "$TASK"

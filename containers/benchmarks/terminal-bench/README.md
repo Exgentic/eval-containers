@@ -45,7 +45,11 @@ per-task image in two steps (benchmarks/RULES.md 24g):
 
 Both steps use the upstream task dir at the pinned `TBENCH_REF` (in `build.sh`):
 step 1 from a scratch checkout, so a task env can be patched before it builds
-(`fix-git`'s clone of a deleted repo is pointed at a mirror, #770), step 2
+(`fix-git`'s clone of a deleted repo is pointed at a mirror, #770; the
+transformers pin of `mteb-leaderboard`, `mteb-retrieve` and `hf-model-inference`
+is lifted to 5.10.4 for CVE-2026-5241, which cluster admission blocks, and the
+frozen `debian:13.0-slim` base of `winning-avg-corewars` and `build-pmars` is
+upgraded to current packages), step 2
 directly from the builder.
 
 ## Oracle
