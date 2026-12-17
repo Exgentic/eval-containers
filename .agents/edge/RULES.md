@@ -100,6 +100,16 @@ written account of one call.
 22. **Opt-in bounds.** The edge **MUST NOT** refuse a call or end a run for
     spend that has no configured cap.
 
+### Activity
+
+23. **Activity mark.** An edge configured with an activity mark **MUST** keep
+    it no more than a second behind, and moved only by, the latest arrival of a
+    model call it forwards upstream or of a forwarded chunk of that call's
+    response.
+
+24. **Mark out of reach.** An edge's activity mark **MUST NOT** be writable by
+    the agent.
+
 ## References
 
 - [Project rules](../RULES.md) — principle 5, independent observation: the
@@ -116,6 +126,7 @@ written account of one call.
 
 | Date | Change |
 |------|--------|
+| 2026-12-14 | Added rules 23–24 under a new Activity section (#895): the launcher's idle bound ([benchmarks](../benchmarks/RULES.md) 14a) needs to tell a long reply from an agent gone quiet, and only the edge sees every byte. Forwarded model calls only: a health probe is not the agent working, and a call the edge refuses (a spent budget, an oversized request) is not either, or an agent retrying it would never read as idle. A *mark*, not a *record*: a record is the account of one call (rules 6–10). Within a second, not on every chunk: a reply can stream hundreds a second. The edge keeps the time only; how quiet is too quiet is the launcher's to say, so rule 22 still holds. An agent that could write the mark could hold off the idle bound forever, so the mark is out of its reach (24). |
 | 2026-09-23 | Rules 2, 5 and 17 revised: the edge is a component, not a part of this framework's vocabulary, and a launcher should not have to know its variables either. 2 no longer names `EVAL_MODEL` — it is the configured handle, whatever the surrounding system calls it; 17 now says the namespace is the edge's own, so translating an `EVAL_*` axis into it is the framework's job and not the component's. 5 now binds the configuration rather than the edge, so the refusal can live wherever that framework's own variable is in scope. None of the three changes what a run does; the names move, the obligations do not. |
 | 2026-09-23 | Added rules 19-22 (Budget): the single crossing is where a run's spend can actually be bounded. litellm's `EVAL_MODEL_MAX_BUDGET` (models 16) needs that gateway and its price map, counts dollars only, and sees nothing when the edge fronts a provider directly. Prices are stated rather than inferred, since rule 3 forbids identifying the model. |
 | 2026-09-23 | Added rule 18: the upstream address is as much the edge's to keep as the credential — an agent that has both can call the provider directly, off the record. Found by test: the 502 an unreachable upstream produced quoted the whole URL back to the caller. |
