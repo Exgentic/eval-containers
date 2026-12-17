@@ -1918,12 +1918,23 @@ cat "$PI_CODING_AGENT_DIR/settings.json" 2>/dev/null || echo '{}'"#;
         );
         model
     };
-    let model = parse(&run_with_stub("pi", "pi", stub, None));
-    assert!(
-        model.get("contextWindow").is_none(),
-        "unset must leave pi's window as shipped"
-    );
-    assert_eq!(model["maxTokens"], 128_000);
+    // Unset, or set empty as run-agent passes it when the launch has none.
+    for model in [
+        parse(&run_with_stub("pi", "pi", stub, None)),
+        parse(&run_with_stub_env(
+            "pi",
+            "pi",
+            stub,
+            None,
+            Some(("EVAL_MODEL_CONTEXT_WINDOW", "")),
+        )),
+    ] {
+        assert!(
+            model.get("contextWindow").is_none(),
+            "unset must leave pi's window as shipped"
+        );
+        assert_eq!(model["maxTokens"], 128_000);
+    }
     for window in [999_999_999u64, 1_048_576, 131_072, 64_000, 36_385] {
         let model = parse(&run_with_stub("pi", "pi", stub, Some(window)));
         assert_eq!(model["contextWindow"], window);

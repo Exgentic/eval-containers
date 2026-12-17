@@ -3,8 +3,9 @@
 Serves Anthropic Messages (claude-code), OpenAI Responses (codex) and OpenAI Chat
 Completions (pi) on :4000. A request is counted as its body's bytes / 4 tokens;
 one whose tokens plus its max_tokens exceed MOCK_WINDOW is rejected with vLLM's
-context-length error, as a real server would. Each answer reports that count as usage, so the agent's own
-compaction check sees it.
+context-length error, as a real server would. Each answer reports that count as
+usage (a streamed Chat Completions one when the request asks for it), so the
+agent's own compaction check sees it.
 
 The mock drives the conversation: while the request offers a shell tool it asks
 for `seq 1 2000` (~2.2k tokens of output, ~2.8k a turn once JSON-escaped in the

@@ -13,13 +13,16 @@
 //!
 //! claude-code also runs told against a 200k and a 100k mock, where its reply cap
 //! passes 20000 (32000, and window/4 = 25000) and comes off its compaction
-//! window, and pi against a 131072 one, where its compaction point plus its cap
-//! passes the window. Those sizes have no not-told control, so the mock's
-//! enforcement of the larger windows is not separately proven there; the 64k
-//! control stands for the mock's check, which is the same at every size.
+//! window, and pi against a 100000 one, where its compaction point plus its cap
+//! passes the window, so only pi's lowering of a request's max_tokens fits it.
+//! Those sizes have no not-told control, so the mock's enforcement of the larger
+//! windows is not separately proven there; the 64k control stands for the mock's
+//! check, which is the same at every size.
 //!
-//! pi also runs not told a second time, to check it exits 1 when the reply it
-//! drops to compact and retry cannot be retried (nothing to compact yet).
+//! pi also runs told 131072 against the 64k mock, so a request is rejected once
+//! it has history to compact, and must compact, retry and finish; and not told a
+//! second time, to check it exits 1 when the reply it drops to compact and retry
+//! cannot be retried (nothing to compact yet).
 //!
 //! Each run also checks the `context_window` `model/result.json` records (output
 //! rule 9): the window when told, null when not.
@@ -49,7 +52,7 @@ mod common;
 /// The mock's window for every agent's told and not-told runs. Small enough
 /// that a run compacts within a few dozen turns, large enough for each agent's
 /// system prompt and a compacted context. claude-code's extra told runs use
-/// 200k and 100k.
+/// 200k and 100k, and pi's 100k, and 131072 against this one.
 const WINDOW: u64 = 64_000;
 
 /// The agent's EVAL_TIMEOUT at a `window`: 180s per 64k, since the mock adds
@@ -119,31 +122,29 @@ fn names(events: &[Value]) -> Vec<&str> {
 /// the agent exits, the grader runs, and write-result writes it.
 const RESULT_TIMEOUT: Duration = Duration::from_secs(90);
 
-/// `model/result.json` once write-result has written it.
-async fn model_result(out: &std::path::Path) -> serde_json::Value {
+/// `model/result.json` once write-result has written it, or None if it has not
+/// within RESULT_TIMEOUT.
+async fn model_result(out: &std::path::Path) -> Option<serde_json::Value> {
     let path = out.join("model/result.json");
     let deadline = Instant::now() + RESULT_TIMEOUT;
-    loop {
+    while Instant::now() < deadline {
         if let Some(v) = std::fs::read_to_string(&path)
             .ok()
             .and_then(|s| serde_json::from_str(&s).ok())
         {
-            return v;
+            return Some(v);
         }
-        assert!(
-            Instant::now() < deadline,
-            "no model/result.json at {} within {RESULT_TIMEOUT:?}",
-            path.display()
-        );
         tokio::time::sleep(Duration::from_secs(2)).await;
     }
+    None
 }
 
-/// What a run left: the mock's events, and the agent's exit code and stdout.
+/// What a run left: the mock's events, and the agent's exit code and output.
 struct Run {
     events: Vec<Value>,
     exit: String,
     stdout: String,
+    stderr: String,
 }
 
 /// Run `agent` against a mock with `window`, told the window `told` (usually
@@ -191,12 +192,21 @@ async fn run(agent: &str, window: u64, told: Option<u64>) -> Run {
         log("stdout.log"),
         log("stderr.log")
     );
-    let model = model_result(&out).await;
     // A recovery after a rejection ends after the mock's terminal event, so the
     // events are read again once the agent has exited.
+    let model = model_result(&out).await;
     let seen = events(&mock).await;
     let raw = mock.stderr_to_vec().await.expect("read mock stderr");
     eprintln!("{agent} ({arm}):\n{}", String::from_utf8_lossy(&raw));
+    let Some(model) = model else {
+        panic!(
+            "{agent} ({arm}): no model/result.json within {RESULT_TIMEOUT:?} of the \
+             mock's terminal event; mock saw {:?}\nagent stdout:\n{}\nagent stderr:\n{}",
+            names(&seen),
+            log("stdout.log"),
+            log("stderr.log")
+        );
+    };
     assert_eq!(
         model["context_window"],
         serde_json::json!(told),
@@ -206,6 +216,7 @@ async fn run(agent: &str, window: u64, told: Option<u64>) -> Run {
         events: seen,
         exit: log(".exit-code").trim().to_string(),
         stdout: log("stdout.log"),
+        stderr: log("stderr.log"),
     };
     std::fs::remove_dir_all(&out).expect("remove output dir");
     run
@@ -346,11 +357,20 @@ async fn pi_recovers_from_a_rejected_request() {
 
 // pi drops a rejected reply to compact and retry it. Not told the window, its
 // first request is rejected with nothing yet to compact, so nothing is retried:
-// the run must still exit 1 rather than 0 with no answer, as pi 1.10.0 alone
-// does (the image's last-reply.js).
+// the run must still exit 1, where pi 1.10.0 alone exits 0 with no answer. The
+// image's last-reply.js says why on stderr.
 #[tokio::test]
 #[ignore]
 async fn pi_fails_a_rejected_reply_it_cannot_retry() {
     let run = assert_rejected_when_not_told("pi").await;
-    assert_eq!(run.exit, "1", "pi: {:?}", run.events);
+    assert!(
+        run.exit == "1"
+            && run
+                .stderr
+                .contains("pi: the model's last reply ended on error"),
+        "pi: exit {:?}, stderr {:?}, after {:?}",
+        run.exit,
+        run.stderr,
+        run.events
+    );
 }

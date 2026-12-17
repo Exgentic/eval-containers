@@ -84,10 +84,12 @@ export default function (pi) {
 X
 # pi drops a reply it can recover, compacts, and retries it: one rejected as too
 # long, or one cut at a limit below maxTokens (pi lowers a request's limit to fit
-# the window). With too little history to compact (under keepRecentTokens) pi
-# retries nothing and exits 0 with no answer, as if the agent had answered.
+# the window). With too little history to compact (under keepRecentTokens), or
+# when the summary request fails, pi retries nothing and exits 0 with no answer,
+# as if the agent had answered.
 # So when the model's last reply ended on an error or at a limit, exit 1, as
-# print mode does for such a reply it keeps.
+# print mode does for such a reply it keeps (an exit code already set, by print
+# mode or a signal, stands).
 cat > "$PI_CODING_AGENT_DIR/last-reply.js" <<'X'
 export default function (pi) {
   let failed;
@@ -95,9 +97,9 @@ export default function (pi) {
     if (message.role === "assistant") failed = ["error", "length"].includes(message.stopReason) ? message : undefined;
   });
   process.on("exit", () => {
-    if (!failed) return;
+    if (!failed || process.exitCode) return;
     process.exitCode = 1;
-    console.error(`pi: the model's last reply ended on ${failed.stopReason}: ${failed.errorMessage ?? "the output limit"}`);
+    console.error(`pi: the model's last reply ended on ${failed.stopReason}${failed.errorMessage ? `: ${failed.errorMessage}` : ""}`);
   });
 }
 X
