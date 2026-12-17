@@ -40,6 +40,11 @@ LABEL eval.benchmark.released="true"
 LABEL eval.benchmark.env="per-task"
 LABEL eval.benchmark.internet="false"
 ENV EVAL_INTERNET=false
+# Upstream's [verifier].timeout_sec. run-verifier ends grading past it, errored
+# `verifier timeout`, rather than leave a hung verifier to the pod deadline
+# (benchmarks rule 14h, #899). Not EVAL_*: a property of this grading, like
+# grade.sh itself, not of a launch.
+ENV VERIFIER_TIMEOUT=1800
 LABEL eval.benchmark.url="https://github.com/datacurve-ai/deep-swe"
 # No paper: DeepSWE is a dataset + leaderboard release, not a publication. The
 # label is required by the benchmark PR template, so it is set explicitly to "n/a"

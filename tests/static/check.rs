@@ -3719,3 +3719,124 @@ fn workflow_label_probes_anchor_on_the_label_line() {
         unanchored.join("\n")
     );
 }
+
+/// The idle bound (benchmarks/RULES.md 14a, 14b) reaches run-agent from every launch
+/// surface, with one default: a surface that drops it, or sets its own default,
+/// runs with a different bound than the rules say, and nothing else notices.
+#[test]
+fn the_idle_bound_reaches_every_surface_with_one_default() {
+    let read =
+        |p: &str| fs::read_to_string(repo_root().join(p)).unwrap_or_else(|_| panic!("missing {p}"));
+    assert!(
+        read("containers/core/runner/run")
+            .contains(r#"IDLE_TIMEOUT="${IDLE_TIMEOUT:-${EVAL_IDLE_TIMEOUT:-1800}}""#),
+        "run must map EVAL_IDLE_TIMEOUT onto IDLE_TIMEOUT, 1800 when unset"
+    );
+    assert!(
+        read("containers/core/runner/run-agent").contains("idle=$(( 10#${IDLE_TIMEOUT:-1800} ))"),
+        "run-agent's own default must be run's, 1800"
+    );
+    let job = read("containers/benchmarks/_chart/templates/job.yaml");
+    assert!(
+        job.contains("EVAL_IDLE_TIMEOUT") && job.contains(r#"(ne (toString $v.idleTimeout) "")"#),
+        "the chart must set EVAL_IDLE_TIMEOUT only when idleTimeout is set, and keep \"0\" \
+         (off), which `with` would drop"
+    );
+    assert!(
+        read("containers/benchmarks/_chart/values.yaml").contains("idleTimeout: \"\""),
+        "values.yaml must leave idleTimeout empty, so the Job adds nothing and run's default \
+         applies"
+    );
+    let cli = read("cli/src/run.rs");
+    assert!(
+        cli.contains("EVAL_IDLE_TIMEOUT") && cli.contains("idleTimeout={i}"),
+        "--idle-timeout must reach both the container (EVAL_IDLE_TIMEOUT) and the chart \
+         (idleTimeout)"
+    );
+    assert!(
+        read("containers/compose/runner.yaml").contains("EVAL_IDLE_TIMEOUT:"),
+        "compose must pass EVAL_IDLE_TIMEOUT through when the shell sets it"
+    );
+    assert!(
+        read("docs/reference/env-vars.md").contains("| `EVAL_IDLE_TIMEOUT` |")
+            && read("docs/reference/cli.md").contains("--idle-timeout"),
+        "EVAL_IDLE_TIMEOUT and --idle-timeout must be documented"
+    );
+}
+
+/// Grading is bounded the same way on both paths (benchmarks/RULES.md 14h):
+/// `run` and process-compose.yaml both run /grade.sh through run-verifier, and
+/// the combined image ships it.
+#[test]
+fn grading_goes_through_run_verifier_on_both_paths() {
+    let read =
+        |p: &str| fs::read_to_string(repo_root().join(p)).unwrap_or_else(|_| panic!("missing {p}"));
+    let run = read("containers/core/runner/run");
+    assert!(
+        run.contains("/usr/local/bin/run-verifier") && !run.contains("bash /grade.sh"),
+        "run must grade through run-verifier, not bash /grade.sh"
+    );
+    let pc = read("containers/core/runner/process-compose.yaml");
+    assert!(
+        pc.contains("command: /usr/local/bin/run-verifier")
+            && !pc.contains("command: bash /grade.sh"),
+        "process-compose.yaml's verifier must run run-verifier"
+    );
+    let image = read("containers/core/combination.Dockerfile");
+    for script in ["run-verifier", "proc-record"] {
+        assert!(
+            image.contains(&format!("runner/{script}"))
+                && image.contains(&format!("/usr/local/bin/{script} \\")),
+            "combination.Dockerfile must install and chmod {script}"
+        );
+    }
+}
+
+/// A benchmark that bounds its grading leaves room to write the result before
+/// the pod deadline (benchmarks/RULES.md 14n): its chart run's pod deadline is
+/// at least 300 s past its EVAL_TIMEOUT plus its VERIFIER_TIMEOUT. The limit is
+/// in the benchmark's Dockerfile and the deadline in its preset (or the chart's
+/// default), so nothing else ties the two together.
+#[test]
+fn a_grading_limit_leaves_room_before_the_pod_deadline() {
+    let root = repo_root().join("containers/benchmarks");
+    let read = |p: PathBuf| fs::read_to_string(p).unwrap_or_default();
+    // A top-level `key: value` of a chart values file, quotes and all.
+    let top = |yaml: &str, key: &str| -> Option<u64> {
+        let v = yaml
+            .lines()
+            .find_map(|l| l.strip_prefix(&format!("{key}:")))?;
+        v.trim().trim_matches(['\'', '"']).parse().ok()
+    };
+    let defaults = read(root.join("_chart/values.yaml"));
+    let mut checked = 0;
+    for dir in fs::read_dir(&root).unwrap().flatten().map(|e| e.path()) {
+        let Some(limit) = read(dir.join("Dockerfile"))
+            .lines()
+            .find_map(|l| {
+                l.trim()
+                    .strip_prefix("ENV VERIFIER_TIMEOUT=")?
+                    .parse::<u64>()
+                    .ok()
+            })
+            .filter(|&l| l > 0)
+        else {
+            continue;
+        };
+        let name = dir.file_name().unwrap().to_string_lossy().into_owned();
+        let preset = read(root.join(format!("_chart/presets/{name}.yaml")));
+        let get = |k: &str| top(&preset, k).or_else(|| top(&defaults, k)).unwrap_or(0);
+        let deadline =
+            top(&preset, "activeDeadlineSeconds").unwrap_or(get("timeout") + get("deadlineGrace"));
+        assert!(
+            deadline >= get("timeout") + limit + 300,
+            "{name}: pod deadline {deadline} s leaves under 300 s past its timeout plus \
+             VERIFIER_TIMEOUT {limit} s — raise deadlineGrace in _chart/presets/{name}.yaml"
+        );
+        checked += 1;
+    }
+    assert!(
+        checked > 0,
+        "no benchmark sets VERIFIER_TIMEOUT — deepswe did"
+    );
+}

@@ -6,7 +6,8 @@
 #
 # Contract enforced here:
 #   - non-root: `gosu agent` drops to the unprivileged agent uid (rule 13);
-#   - bounded:  `timeout -k 30 $TIMEOUT` caps the agent's wall-clock (rule 14).
+#   - bounded:  `timeout -k 30 $TIMEOUT` caps the agent's wall-clock (rule 14),
+#     and the idle bound ends an agent that has stopped calling the model (14a).
 #     `-k 30` force-kills (SIGKILL) 30s after the initial SIGTERM if the agent
 #     process ignores or outlives it — without it, an agent that doesn't die on
 #     SIGTERM (observed with Node-based agents) keeps running past $TIMEOUT with
@@ -110,10 +111,30 @@ done
 # /usr/local/bin/run (single-container) or set by the orchestrator (compose/k8s).
 #
 # Not exec'd: record the exit status for write-result (rule 16). 124 = timeout.
-rc=0
+#
+# Idle bound (benchmarks rule 14a): an agent with no model call for IDLE_TIMEOUT
+# seconds is stopped and graded as it is (#895: one that answered and never
+# exited held its pod until $TIMEOUT). The clock is the mtime of the edge's
+# EDGE_ACTIVITY file, moved by each forwarded call and reply chunk, so a long
+# reply is not quiet. /usr/local/bin/run has refused a malformed value (14c).
+idle=$(( 10#${IDLE_TIMEOUT:-1800} ))
+# Off for a native harness (rule 12c), and without a clock (14d): a guessed one
+# would stop agents that are working.
+if [ "$native" = true ]; then
+  idle=0
+elif [ ! -f "${EDGE_ACTIVITY:-}" ]; then
+  [ "$idle" -eq 0 ] || echo "run-agent: no edge activity file (EDGE_ACTIVITY='${EDGE_ACTIVITY:-}') — idle bound off" >&2
+  idle=0
+fi
+
+# A grade.sh that runs the agent again (aider-polyglot) starts a new round: an
+# idle stop in the first must not error the attempt the second completes.
+rm -f /output/agent/.idle
+# In the background, so the idle bound can watch it.
+started=$(date +%s)
 if [ "$native" = true ]; then
   timeout -k 30 "${TIMEOUT:-300}" \
-    /run.sh > /output/agent/stdout.log 2> /output/agent/stderr.log || rc=$?
+    /run.sh > /output/agent/stdout.log 2> /output/agent/stderr.log &
 else
   timeout -k 30 "${TIMEOUT:-300}" gosu agent env -i \
     PATH=/usr/local/bin:/usr/local/sbin:/usr/sbin:/usr/bin:/sbin:/bin \
@@ -126,8 +147,35 @@ else
     ANTHROPIC_BASE_URL="${ANTHROPIC_BASE_URL:-}" ANTHROPIC_API_KEY=sk-proxy \
     GOOGLE_GEMINI_BASE_URL="${GOOGLE_GEMINI_BASE_URL:-}" GEMINI_API_KEY=sk-proxy \
     "${forward[@]}" \
-    /run.sh > /output/agent/stdout.log 2> /output/agent/stderr.log || rc=$?
+    /run.sh > /output/agent/stdout.log 2> /output/agent/stderr.log &
 fi
+agent_pid=$!
+
+idled=false
+while [ "$idle" -gt 0 ] && sleep 5 && kill -0 "$agent_pid" 2>/dev/null; do
+  # The clock starts with the agent, not with the edge's bring-up before it.
+  called=$(stat -c %Y "$EDGE_ACTIVITY" 2>/dev/null || echo "$started")
+  [ "$called" -ge "$started" ] || called=$started
+  quiet=$(( $(date +%s) - called ))
+  [ "$quiet" -ge "$idle" ] || continue
+  # Past $TIMEOUT, timeout(1) is already stopping the agent through its 30 s -k
+  # grace, and the bound that fired first keeps the stop (14f).
+  [ $(( $(date +%s) - started )) -lt "${TIMEOUT:-300}" ] || break
+  idled=true
+  # Marked before the stop, so an agent that catches it and exits 0 is idle too
+  # (14e).
+  : > /output/agent/.idle
+  proc-record "stopped: no model call for $quiet s" > /output/agent/idle.log 2>&1
+  # timeout(1) passes the TERM to the agent's process group. It exits as soon
+  # as the agent does, so the KILL goes to the group either way: a child that
+  # ignored the TERM must not run on into grading (14a).
+  kill -TERM "$agent_pid" 2>/dev/null
+  for _ in $(seq 20); do kill -0 "$agent_pid" 2>/dev/null || break; sleep 2; done
+  kill -KILL -- "-$agent_pid" 2>/dev/null || true
+  break
+done
+rc=0
+wait "$agent_pid" || rc=$?
 printf '%s' "$rc" > /output/agent/.exit-code
 
 # On a non-zero exit the agent's own diagnostics (upstream 4xx/5xx from the
@@ -138,8 +186,11 @@ printf '%s' "$rc" > /output/agent/.exit-code
 # to a tail so a normal streaming-client disconnect doesn't dump the whole log;
 # the full trace stays in /output/agent/stderr.log. rc 124 = timeout (rule 14).
 if [ "$rc" -ne 0 ]; then
+  how=
+  [ "$rc" -eq 124 ] && how=' (timeout)'
+  [ "$idled" = true ] && how=" (idle: no model call for ${idle}s, see /output/agent/idle.log)"
   {
-    echo "run-agent: agent '${EVAL_AGENT:-?}' exited $rc$( [ "$rc" -eq 124 ] && echo ' (timeout)' ) — last stderr (full log: /output/agent/stderr.log):"
+    echo "run-agent: agent '${EVAL_AGENT:-?}' exited $rc$how — last stderr (full log: /output/agent/stderr.log):"
     tail -n 25 /output/agent/stderr.log 2>/dev/null | sed 's/^/  | /'
   } >&2
 fi
