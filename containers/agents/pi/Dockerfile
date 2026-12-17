@@ -29,12 +29,13 @@ mkdir -p "$PI_CODING_AGENT_DIR"
 # maxTokens and contextWindow in models.json. pi's own default for a custom model
 # is 16384, and a reasoning model that spends it thinking is cut off (print mode
 # then exits 1), so the cap is 128000, as opencode's is, unless the launch's agent
-# env sets PI_MAX_OUTPUT_TOKENS. A value that is not 1-9 digits means 128000: a
-# longer one would wrap in bash arithmetic.
+# env sets PI_MAX_OUTPUT_TOKENS. A value that is not 1-9 digits means 128000: no
+# cap needs ten, and past 2^63 bash arithmetic wraps.
 # EVAL_MODEL_CONTEXT_WINDOW (agents rules 25-26) becomes contextWindow, and the
-# cap min(its cap, window/4). pi then keeps every request inside the window by its
-# own rules: each request asks for at most what is left of the window after the
-# prompt, and pi compacts between tool calls once the prompt passes
+# cap min(its cap, window/4). pi then keeps each request inside the window by its
+# own rules, on its estimate of the prompt (the last reply's usage plus the
+# characters added since): each request asks for at most what is left of the
+# window after the prompt, and pi compacts between tool calls once the prompt passes
 # window − reserveTokens (16384, pi's default), keeping the last keepRecentTokens
 # (20000) of it. A window of 36384 or less leaves pi nothing it can compact
 # before the threshold, so it is refused.
@@ -81,11 +82,30 @@ export default function (pi) {
   });
 }
 X
+# pi drops a reply it can recover, compacts, and retries it: one rejected as too
+# long, or one cut at a limit below maxTokens (pi lowers a request's limit to fit
+# the window). With too little history to compact (under keepRecentTokens) pi
+# retries nothing and exits 0 with no answer, as if the agent had answered.
+# So when the model's last reply ended on an error or at a limit, exit 1, as
+# print mode does for such a reply it keeps.
+cat > "$PI_CODING_AGENT_DIR/last-reply.js" <<'X'
+export default function (pi) {
+  let failed;
+  pi.on("message_end", ({ message }) => {
+    if (message.role === "assistant") failed = ["error", "length"].includes(message.stopReason) ? message : undefined;
+  });
+  process.on("exit", () => {
+    if (!failed) return;
+    process.exitCode = 1;
+    console.error(`pi: the model's last reply ended on ${failed.stopReason}: ${failed.errorMessage ?? "the output limit"}`);
+  });
+}
+X
 # The task is pi's stdin: pi reads an argument beginning with "-" as an option
 # and one beginning with "@" as a file to attach, the latter even after `--`.
 # pi trims stdin, so neither the here-string's newline nor whitespace around the
 # task reaches the model.
-exec pi --no-session -e "$PI_CODING_AGENT_DIR/bash-timeout.js" -p --model "eval-containers/${MODEL}" <<<"$TASK"
+exec pi --no-session -e "$PI_CODING_AGENT_DIR/bash-timeout.js" -e "$PI_CODING_AGENT_DIR/last-reply.js" -p --model "eval-containers/${MODEL}" <<<"$TASK"
 E
 
 ENTRYPOINT ["/run.sh"]

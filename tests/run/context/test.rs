@@ -5,7 +5,8 @@
 //! runs the agent's `evals/agents-smoke--<name>` image against it twice:
 //!
 //!   - told: `EVAL_MODEL_CONTEXT_WINDOW=64000`. The agent compacts by its own rule and
-//!     finishes: at least one compaction, no rejection, and the final answer.
+//!     finishes: at least one compaction, no rejection, and the final answer, which
+//!     the agent prints before it exits 0.
 //!   - not told: the agent assumes its own, larger window, so a request is
 //!     rejected before any compaction. This proves the mock enforces the window,
 //!     so the told run's pass means something.
@@ -16,6 +17,9 @@
 //! passes the window. Those sizes have no not-told control, so the mock's
 //! enforcement of the larger windows is not separately proven there; the 64k
 //! control stands for the mock's check, which is the same at every size.
+//!
+//! pi also runs not told a second time, to check it exits 1 when the reply it
+//! drops to compact and retry cannot be retried (nothing to compact yet).
 //!
 //! Each run also checks the `context_window` `model/result.json` records (output
 //! rule 9): the window when told, null when not.
@@ -32,6 +36,7 @@
 //! Prerequisite: the `agents-smoke--<name>` images, as for `--test agents`
 //! (or set `AGENTS_SMOKE_BUILD=1` to build them).
 
+use serde_json::Value;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 use testcontainers::core::{Mount, WaitFor};
@@ -91,17 +96,23 @@ async fn start_mock(
     .unwrap_or_else(|e| panic!("start mock from evals/agents-smoke--{agent}: {e:?}"))
 }
 
-/// The mock's events so far, in order.
-async fn events(mock: &ContainerAsync<GenericImage>) -> Vec<String> {
+/// The mock's events so far, in order: each `{"event": <name>, "tokens": ..,
+/// "max_tokens": ..}` it logged for a request.
+async fn events(mock: &ContainerAsync<GenericImage>) -> Vec<Value> {
     let err = mock.stderr_to_vec().await.expect("read mock stderr");
     String::from_utf8_lossy(&err)
         .lines()
         .filter_map(|l| l.strip_prefix("[mock] "))
-        .map(|j| {
-            let v: serde_json::Value = serde_json::from_str(j).expect("mock event is JSON");
-            v["event"].as_str().expect("event name").to_string()
-        })
+        .map(|j| serde_json::from_str(j).expect("mock event is JSON"))
         .collect()
+}
+
+fn name(e: &Value) -> &str {
+    e["event"].as_str().expect("event name")
+}
+
+fn names(events: &[Value]) -> Vec<&str> {
+    events.iter().map(name).collect()
 }
 
 /// How long after the mock's last event `model/result.json` may take to appear:
@@ -128,15 +139,22 @@ async fn model_result(out: &std::path::Path) -> serde_json::Value {
     }
 }
 
-/// Run `agent` against a mock with `window`, told it or not, and return the
-/// mock's events once the run ends.
-async fn run(agent: &str, window: u64, told: bool) -> Vec<String> {
+/// What a run left: the mock's events, and the agent's exit code and stdout.
+struct Run {
+    events: Vec<Value>,
+    exit: String,
+    stdout: String,
+}
+
+/// Run `agent` against a mock with `window`, told the window `told` (usually
+/// the mock's) or not told one, and return what the run left once it ends.
+async fn run(agent: &str, window: u64, told: Option<u64>) -> Run {
     common::ensure_agent_image(agent).await;
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .expect("system time")
         .as_nanos();
-    let arm = if told { "told" } else { "untold" };
+    let arm = told.map_or("untold".to_string(), |t| format!("told{t}"));
     let net = format!("context-{agent}-{arm}-{window}-{nanos}");
     let host = format!("mock-context-{agent}-{arm}-{window}-{nanos}");
     // Under the project root, not /tmp: rootless podman on macOS doesn't share
@@ -150,73 +168,107 @@ async fn run(agent: &str, window: u64, told: bool) -> Vec<String> {
     let mock = start_mock(agent, &net, &host, window).await;
     let timeout = eval_timeout(window);
     let mut env = vec![("EVAL_TIMEOUT", timeout.as_secs().to_string())];
-    if told {
-        env.push(("EVAL_MODEL_CONTEXT_WINDOW", window.to_string()));
+    if let Some(t) = told {
+        env.push(("EVAL_MODEL_CONTEXT_WINDOW", t.to_string()));
     }
     let _agent = common::start_agent(agent, &net, &host, &out, &env).await;
+    let log = |f: &str| std::fs::read_to_string(out.join("agent").join(f)).unwrap_or_default();
     // The agent's own timeout plus container start.
     let run_timeout = timeout + Duration::from_secs(60);
     let deadline = Instant::now() + run_timeout;
     let seen = loop {
         let seen = events(&mock).await;
-        if seen.iter().any(|e| TERMINAL.contains(&e.as_str())) || Instant::now() > deadline {
+        if seen.iter().any(|e| TERMINAL.contains(&name(e))) || Instant::now() > deadline {
             break seen;
         }
         tokio::time::sleep(Duration::from_secs(2)).await;
     };
-    if !seen.iter().any(|e| TERMINAL.contains(&e.as_str())) {
-        let log = |f: &str| std::fs::read_to_string(out.join("agent").join(f)).unwrap_or_default();
-        panic!(
-            "{agent} ({arm}): no terminal event in {run_timeout:?}; mock saw {seen:?}\n\
-             agent stdout:\n{}\nagent stderr:\n{}",
-            log("stdout.log"),
-            log("stderr.log")
-        );
-    }
+    assert!(
+        seen.iter().any(|e| TERMINAL.contains(&name(e))),
+        "{agent} ({arm}): no terminal event in {run_timeout:?}; mock saw {:?}\n\
+         agent stdout:\n{}\nagent stderr:\n{}",
+        names(&seen),
+        log("stdout.log"),
+        log("stderr.log")
+    );
+    let model = model_result(&out).await;
+    // A recovery after a rejection ends after the mock's terminal event, so the
+    // events are read again once the agent has exited.
+    let seen = events(&mock).await;
     let raw = mock.stderr_to_vec().await.expect("read mock stderr");
     eprintln!("{agent} ({arm}):\n{}", String::from_utf8_lossy(&raw));
-    let recorded = if told {
-        serde_json::json!(window)
-    } else {
-        serde_json::Value::Null
-    };
-    let model = model_result(&out).await;
     assert_eq!(
-        model["context_window"], recorded,
+        model["context_window"],
+        serde_json::json!(told),
         "{agent} ({arm}): model/result.json {model}"
     );
+    let run = Run {
+        events: seen,
+        exit: log(".exit-code").trim().to_string(),
+        stdout: log("stdout.log"),
+    };
     std::fs::remove_dir_all(&out).expect("remove output dir");
-    seen
+    run
 }
 
-/// Told the window, the agent compacts by its own rule and finishes inside it.
-async fn assert_fits_when_told(agent: &str, window: u64) {
-    let seen = run(agent, window, true).await;
+/// The run compacted, took effect, and finished: its last task request is the
+/// mock's final answer, smaller than the largest before the first compaction
+/// (so the summary replaced the history rather than joined it), and the agent
+/// exits 0 with that answer, "OK", on its stdout.
+fn assert_finished_compacted(agent: &str, run: &Run) {
+    let seen = names(&run.events);
+    let tokens = |e: &Value| e["tokens"].as_u64().expect("tokens");
+    let compact = seen.iter().position(|e| *e == "compact");
+    let before = run.events[..compact.unwrap_or(0)]
+        .iter()
+        .filter(|e| name(e) == "tool")
+        .map(tokens)
+        .max();
+    // A request without the shell tool (a side request, such as a title) is not
+    // part of the task's conversation.
+    let last = run
+        .events
+        .iter()
+        .rfind(|e| name(e) != "text")
+        .filter(|e| name(e) == "final");
     assert!(
-        !seen.iter().any(|e| e == "reject" || e == "gave-up"),
+        compact.is_some() && last.is_some_and(|f| before.is_some_and(|b| tokens(f) < b)),
+        "{agent} did not finish compacted, with a smaller context after: {:?}",
+        run.events
+    );
+    assert!(
+        run.exit == "0" && run.stdout.contains("OK"),
+        "{agent} did not exit 0 with the final answer: exit {:?}, stdout {:?}",
+        run.exit,
+        run.stdout
+    );
+}
+
+/// Told the window, the agent compacts by its own rule and finishes inside it,
+/// with no request rejected.
+async fn assert_fits_when_told(agent: &str, window: u64) -> Run {
+    let run = run(agent, window, Some(window)).await;
+    let seen = names(&run.events);
+    assert!(
+        !seen.iter().any(|e| *e == "reject" || *e == "gave-up"),
         "{agent} told the window: {seen:?}"
     );
-    assert!(
-        seen.iter().any(|e| e == "compact"),
-        "{agent} told the window never compacted: {seen:?}"
-    );
-    assert_eq!(
-        seen.last().map(String::as_str),
-        Some("final"),
-        "{agent}: {seen:?}"
-    );
+    assert_finished_compacted(agent, &run);
+    run
 }
 
 /// Not told, the agent assumes a larger window and is rejected before it
 /// compacts — the control that shows the mock enforces its window.
-async fn assert_rejected_when_not_told(agent: &str) {
-    let seen = run(agent, WINDOW, false).await;
-    let reject = seen.iter().position(|e| e == "reject");
-    let compact = seen.iter().position(|e| e == "compact");
+async fn assert_rejected_when_not_told(agent: &str) -> Run {
+    let run = run(agent, WINDOW, None).await;
+    let seen = names(&run.events);
+    let reject = seen.iter().position(|e| *e == "reject");
+    let compact = seen.iter().position(|e| *e == "compact");
     assert!(
         reject.is_some() && compact.is_none_or(|c| c > reject.unwrap()),
         "{agent} not told the window should be rejected before compacting: {seen:?}"
     );
+    run
 }
 
 macro_rules! context {
@@ -224,13 +276,13 @@ macro_rules! context {
         #[tokio::test]
         #[ignore]
         async fn $told() {
-            assert_fits_when_told($agent, WINDOW).await
+            assert_fits_when_told($agent, WINDOW).await;
         }
 
         #[tokio::test]
         #[ignore]
         async fn $untold() {
-            assert_rejected_when_not_told($agent).await
+            assert_rejected_when_not_told($agent).await;
         }
     };
 }
@@ -249,20 +301,56 @@ context!(pi_fits_when_told, pi_rejected_when_not_told, "pi");
 #[tokio::test]
 #[ignore]
 async fn claude_code_fits_a_32k_cap_at_200k() {
-    assert_fits_when_told("claude-code", 200_000).await
+    assert_fits_when_told("claude-code", 200_000).await;
 }
 
 #[tokio::test]
 #[ignore]
 async fn claude_code_fits_a_25k_cap_at_100k() {
-    assert_fits_when_told("claude-code", 100_000).await
+    assert_fits_when_told("claude-code", 100_000).await;
 }
 
-// pi at 131072: its compaction point (114688) plus its reply cap (32768) is past
-// the window, so the run fits only because pi lowers each request's max_tokens
-// to what the window has left.
+// pi at 100000: its compaction point (83616) plus its reply cap (25000) is past
+// the window, so the run fits only because pi lowers a request's max_tokens to
+// what the window has left, and some request asks for less than 25000. Not told
+// (a 128000 window and cap), its first request would be rejected.
 #[tokio::test]
 #[ignore]
-async fn pi_fits_a_32k_cap_at_131k() {
-    assert_fits_when_told("pi", 131_072).await
+async fn pi_fits_a_25k_cap_at_100k() {
+    let run = assert_fits_when_told("pi", 100_000).await;
+    assert!(
+        run.events
+            .iter()
+            .any(|e| e["max_tokens"].as_u64().is_some_and(|c| c < 25_000)),
+        "pi never lowered its 25000 cap: {:?}",
+        run.events
+    );
+}
+
+// pi told a window past the server's (131072 against the 64000 mock) sends a
+// request the mock rejects as too long, once it has history to compact. It must
+// compact, retry, finish, and exit 0, so the run is scored.
+#[tokio::test]
+#[ignore]
+async fn pi_recovers_from_a_rejected_request() {
+    let run = run("pi", WINDOW, Some(131_072)).await;
+    let seen = names(&run.events);
+    let reject = seen.iter().position(|e| *e == "reject");
+    let compact = seen.iter().rposition(|e| *e == "compact");
+    assert!(
+        reject.is_some_and(|r| compact.is_some_and(|c| c > r)),
+        "pi should be rejected, then compact: {seen:?}"
+    );
+    assert_finished_compacted("pi", &run);
+}
+
+// pi drops a rejected reply to compact and retry it. Not told the window, its
+// first request is rejected with nothing yet to compact, so nothing is retried:
+// the run must still exit 1 rather than 0 with no answer, as pi 1.10.0 alone
+// does (the image's last-reply.js).
+#[tokio::test]
+#[ignore]
+async fn pi_fails_a_rejected_reply_it_cannot_retry() {
+    let run = assert_rejected_when_not_told("pi").await;
+    assert_eq!(run.exit, "1", "pi: {:?}", run.events);
 }

@@ -1,9 +1,9 @@
 """Mock model with a fixed context window, for tests/run/context.
 
 Serves Anthropic Messages (claude-code), OpenAI Responses (codex) and OpenAI Chat
-Completions (pi) on :4000. A request is counted as its body's bytes / 4 tokens; one
-whose tokens plus its max_tokens exceed MOCK_WINDOW is rejected with vLLM's context-length error, as a
-real server would. Each answer reports that count as usage, so the agent's own
+Completions (pi) on :4000. A request is counted as its body's bytes / 4 tokens;
+one whose tokens plus its max_tokens exceed MOCK_WINDOW is rejected with vLLM's
+context-length error, as a real server would. Each answer reports that count as usage, so the agent's own
 compaction check sees it.
 
 The mock drives the conversation: while the request offers a shell tool it asks
@@ -29,6 +29,12 @@ SUMMARY_MARKS = (
     "CONTEXT CHECKPOINT COMPACTION",
     "You are a context summarization assistant",
 )
+# The field each wire carries the request's output cap in.
+CAP_FIELDS = {
+    "anthropic": ("max_tokens",),
+    "responses": ("max_output_tokens",),
+    "chat": ("max_completion_tokens", "max_tokens"),
+}
 state = {"turns": 0, "compacted": False, "seq": 0}
 
 
@@ -242,11 +248,8 @@ def chat(tokens, text, call):
     }
     events = [
         {**chunk, "choices": [{"index": 0, "delta": delta, "finish_reason": None}]},
-        {
-            **chunk,
-            "choices": [{"index": 0, "delta": {}, "finish_reason": finish}],
-            "usage": usage,
-        },
+        {**chunk, "choices": [{"index": 0, "delta": {}, "finish_reason": finish}]},
+        {**chunk, "choices": [], "usage": usage},
     ]
     return events, body
 
@@ -287,12 +290,7 @@ class Handler(BaseHTTPRequestHandler):
             log("unknown-path", path=path)
             return self.reply(404, {"error": {"message": f"no route {path}"}})
         req = json.loads(raw or b"{}")
-        cap = (
-            req.get("max_tokens")
-            or req.get("max_completion_tokens")
-            or req.get("max_output_tokens")
-            or 0
-        )
+        cap = next((req[f] for f in CAP_FIELDS[wire] if req.get(f)), 0)
         if tokens + cap > WINDOW:
             log("reject", tokens=tokens, max_tokens=cap)
             msg = (
@@ -329,6 +327,11 @@ class Handler(BaseHTTPRequestHandler):
             log("tool", tokens=tokens, max_tokens=cap, turn=state["turns"])
             reply, call = "", found
         events, body = build(tokens, reply, call)
+        # Chat Completions streams usage, in a last chunk, only when asked.
+        if wire == "chat" and not (req.get("stream_options") or {}).get(
+            "include_usage"
+        ):
+            events = events[:-1]
         self.reply(200, body, events if req.get("stream") else None)
 
 

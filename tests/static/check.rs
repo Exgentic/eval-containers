@@ -1850,8 +1850,8 @@ fn a_task_that_begins_with_a_dash_is_the_prompt() {
         ("qwen-code", "qwen", value_of("-p"), String::new()),
         ("bob", "bob", value_of("-p"), String::new()),
         ("goose", "goose", value_of("--text"), String::new()),
-        // pi has no `--`: the task is its stdin, which pi trims (the
-        // here-string's newline too).
+        // pi reads a leading `@` as a file to attach even after `--`, so the
+        // task is its stdin, which pi trims (the here-string's newline too).
         ("pi", "pi", vec![], format!("{task}\n")),
     ];
     let mut wrong = Vec::new();
@@ -1887,7 +1887,7 @@ fn a_task_that_begins_with_a_dash_is_the_prompt() {
 /// window − 16384 (its default reserveTokens, which /run.sh leaves alone) keeping
 /// the last 20000 tokens, so a window of 36384 or less is refused. pi itself
 /// lowers each request's max_tokens to what the window has left
-/// (tests/run/context runs that at 131072). Untold, pi assumes its own window and
+/// (tests/run/context runs that at 100000). Untold, pi assumes its own window and
 /// only the cap is set.
 #[test]
 fn pi_fits_the_window_it_is_told() {
@@ -1908,7 +1908,15 @@ cat "$PI_CODING_AGENT_DIR/settings.json" 2>/dev/null || echo '{}'"#;
             serde_json::json!({}),
             "pi's compaction settings stay as shipped"
         );
-        models["providers"]["eval-containers"]["models"][0].clone()
+        let provider = &models["providers"]["eval-containers"];
+        assert_eq!(provider["api"], "openai-completions");
+        assert!(provider["baseUrl"].is_string() && provider["apiKey"].is_string());
+        let model = provider["models"][0].clone();
+        assert!(
+            model["id"].is_string() && model["id"] == model["name"],
+            "{model}"
+        );
+        model
     };
     let model = parse(&run_with_stub("pi", "pi", stub, None));
     assert!(
@@ -1916,33 +1924,53 @@ cat "$PI_CODING_AGENT_DIR/settings.json" 2>/dev/null || echo '{}'"#;
         "unset must leave pi's window as shipped"
     );
     assert_eq!(model["maxTokens"], 128_000);
-    for window in [1_048_576u64, 131_072, 64_000, 36_385] {
+    for window in [999_999_999u64, 1_048_576, 131_072, 64_000, 36_385] {
         let model = parse(&run_with_stub("pi", "pi", stub, Some(window)));
         assert_eq!(model["contextWindow"], window);
         let cap = model["maxTokens"].as_u64().unwrap();
         assert_eq!(cap, (window / 4).min(128_000), "window {window}: reply cap");
     }
-    // A launch's own cap is kept when it fits; one that is not 1-9 digits means
-    // 128000.
-    for (set, cap) in [
-        ("32000", 32_000),
-        ("lots", 128_000),
-        ("9223372036854775808", 128_000),
+    // A launch's own cap is kept when it fits, told or not, and lowered to
+    // window/4 when it does not; one that is not 1-9 digits means 128000.
+    for (window, set, cap) in [
+        (Some(1_048_576), "32000", 32_000),
+        (None, "32000", 32_000),
+        (Some(131_072), "64000", 32_768),
+        (Some(1_048_576), "lots", 128_000),
+        (Some(1_048_576), "9223372036854775808", 128_000),
     ] {
         let out = run_with_stub_env(
             "pi",
             "pi",
             stub,
-            Some(1_048_576),
+            window,
             Some(("PI_MAX_OUTPUT_TOKENS", set)),
         );
-        assert_eq!(parse(&out)["maxTokens"], cap, "PI_MAX_OUTPUT_TOKENS={set}");
+        assert_eq!(
+            parse(&out)["maxTokens"],
+            cap,
+            "PI_MAX_OUTPUT_TOKENS={set}, window {window:?}"
+        );
     }
     for window in [36_384, 16_384, 1_000_000_000] {
         assert_eq!(
             run_with_stub("pi", "pi", stub, Some(window)).status.code(),
             Some(2),
             "window {window} must be refused"
+        );
+    }
+    for window in ["0", "lots", "-5"] {
+        let out = run_with_stub_env(
+            "pi",
+            "pi",
+            stub,
+            None,
+            Some(("EVAL_MODEL_CONTEXT_WINDOW", window)),
+        );
+        assert_eq!(
+            out.status.code(),
+            Some(2),
+            "window {window:?} must be refused"
         );
     }
 }
