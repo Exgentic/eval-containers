@@ -17,7 +17,7 @@ Goose is Block's extensible AI agent that uses pluggable "extensions" (filesyste
 
 ## How Eval Containers runs it
 
-The entrypoint sets `GOOSE_PROVIDER=openai`, `GOOSE_MODEL=$EVAL_MODEL`, `OPENAI_API_KEY`, and `OPENAI_HOST=$OPENAI_BASE_URL`, disables telemetry, and runs `goose run -t "$TASK" --no-session -q`. `--no-session` keeps evaluation runs one-shot, `-q` suppresses the banner so only the model response reaches stdout.
+The entrypoint sets `GOOSE_PROVIDER=openai`, `GOOSE_MODEL=$EVAL_MODEL`, `OPENAI_API_KEY`, and `OPENAI_HOST=$OPENAI_BASE_URL`, disables telemetry, and runs `goose run --text="$TASK" --no-session -q`; the `=` form keeps a task that begins with `-` from being read as options. `--no-session` keeps evaluation runs one-shot, `-q` suppresses the banner so only the model response reaches stdout.
 
 When the launch sets `EVAL_MODEL_CONTEXT_WINDOW` ([agents rules 25–26](../../../.agents/agents/RULES.md)), the entrypoint passes it as `GOOSE_CONTEXT_LIMIT` and caps replies at min(`GOOSE_MAX_TOKENS` or 32000, window/5). A window under 20,480 fails before the first call. The derivation is in the `/run.sh` comment in the [Dockerfile](Dockerfile). Unset, nothing changes.
 

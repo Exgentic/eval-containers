@@ -1424,6 +1424,13 @@ replay_test!(
     "1462"
 );
 
+replay_test!(
+    replay_terminal_bench_4_1_coq_block_bound_claude_code,
+    "terminal-bench-4.1",
+    "claude-code",
+    "coq-block-bound"
+);
+
 replay_test!(replay_theoremqa_639_crush, "theoremqa", "crush", "639");
 
 replay_test!(

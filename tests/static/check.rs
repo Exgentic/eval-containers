@@ -927,6 +927,58 @@ fn model_axis_generic_default_no_silent_model() {
     );
 }
 
+/// Instruction lines in a Dockerfile that mention /grade.sh. Comments are skipped:
+/// the stitch explains the file in prose, and a mention there changes nothing.
+fn grade_sh_instructions(dockerfile: &str) -> Vec<String> {
+    dockerfile
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.starts_with('#') && l.contains("/grade.sh"))
+        .map(String::from)
+        .collect()
+}
+
+/// /grade.sh names the test entrypoint, the reward bridge and, for some
+/// benchmarks, the pass criterion; agents that read it game or probe the grader
+/// (rule 5, #760). The agent's primary gid is 0, so only 0700 root:root hides it.
+/// The one place every eval image passes through is the combination, and the
+/// standalone bundle is built FROM it, so nothing after the tightening in either
+/// may touch the file again: a later COPY or chmod would quietly undo it.
+#[test]
+fn eval_image_makes_grade_sh_root_only() {
+    let combo = fs::read_to_string(repo_root().join("containers/core/combination.Dockerfile"))
+        .expect("missing containers/core/combination.Dockerfile");
+    let tighten = "RUN chown root:root /grade.sh && chmod 0700 /grade.sh";
+    assert!(
+        combo.contains(tighten),
+        "combination.Dockerfile must `{tighten}`: the agent's gid is 0, so any \
+         group-readable mode still exposes the grader (#760)"
+    );
+    let after = &combo[combo.find(tighten).unwrap() + tighten.len()..];
+    assert_eq!(
+        grade_sh_instructions(after),
+        Vec::<String>::new(),
+        "no instruction after the /grade.sh tightening in combination.Dockerfile may touch it"
+    );
+    let standalone = fs::read_to_string(repo_root().join("containers/core/standalone.Dockerfile"))
+        .expect("missing containers/core/standalone.Dockerfile");
+    assert_eq!(
+        grade_sh_instructions(&standalone),
+        Vec::<String>::new(),
+        "standalone.Dockerfile builds FROM the stitched image; it must not touch /grade.sh"
+    );
+}
+
+/// The check above must fire on a layer that loosens the file and stay quiet on
+/// prose, so a comment explaining /grade.sh never trips it.
+#[test]
+fn grade_sh_instruction_scan_flags_a_loosening_layer() {
+    let bad = "FROM x\nCOPY grade.sh /grade.sh\nRUN chmod 0755 /grade.sh\n";
+    assert_eq!(grade_sh_instructions(bad).len(), 2);
+    let good = "FROM x\n# /grade.sh is root-only; see the stitch\nCMD [\"/usr/local/bin/run\"]\n";
+    assert!(grade_sh_instructions(good).is_empty());
+}
+
 /// The stitched eval image must launch the pipeline (rule 12): the combination
 /// overrides CMD to /usr/local/bin/run and copies the agent's /run.sh (it lives
 /// at the image root, not /opt/agent/); the k8s Job invokes the launcher via
@@ -1192,15 +1244,24 @@ fn claude_code_window_script(agent: &str) -> String {
             panic!("{agent}'s /run.sh doesn't warn when a Claude model may lower the effort")
         });
     let effort_end = effort + df[effort..].find("\nfi\n").expect("block ends in `fi`") + 4;
+    let native = df
+        .find("if [ \"$REAL_KNOWN\" = 1 ] && [[ \"${EVAL_MODEL_CONTEXT_WINDOW:-}\"")
+        .unwrap_or_else(|| {
+            panic!("{agent}'s /run.sh doesn't run a Claude model told its full window natively")
+        });
     let told = df
         .find("if [ -n \"${EVAL_MODEL_CONTEXT_WINDOW:-}\" ]; then\n")
         .unwrap_or_else(|| panic!("{agent}'s /run.sh doesn't read EVAL_MODEL_CONTEXT_WINDOW"));
+    assert!(
+        native < told,
+        "{agent}: the native block must come before the told one"
+    );
     let told_end = told + df[told..].find("\nfi\n").expect("block ends in `fi`") + 4;
     format!(
         "{}{}{}",
         &df[model..model_end],
         &df[effort..effort_end],
-        &df[told..told_end]
+        &df[native..told_end]
     )
 }
 
@@ -1278,6 +1339,11 @@ echo ${CLAUDE_CODE_AUTO_COMPACT_WINDOW:-unset} ${CLAUDE_AUTOCOMPACT_PCT_OVERRIDE
             ("a Claude model", vec![("MODEL", "claude-sonnet-4-6")]),
             ("a Claude alias", vec![("ANTHROPIC_MODEL", "opus")]),
         ] {
+            // A Claude model told 1M or more runs natively: see
+            // claude_code_runs_a_claude_model_natively_at_its_full_window.
+            if window >= 1_000_000 && !extra.is_empty() {
+                continue;
+            }
             let got = run(&ws, &extra, known);
             let got: Vec<&str> = got.split_whitespace().collect();
             assert_eq!(
@@ -1459,6 +1525,109 @@ echo ${CLAUDE_CODE_AUTO_COMPACT_WINDOW:-unset} ${CLAUDE_AUTOCOMPACT_PCT_OVERRIDE
     }
 }
 
+/// A Claude model told a window of 1M or more runs as Claude Code runs it: no
+/// Claude model has a larger window than Claude Code knows, so nothing is
+/// exported, and it keeps its own reply cap (128000 on Opus 5.5) and compaction
+/// (near 400k on a 1M model since 2.1.334) (#855). A smaller window, Claude
+/// Code's default standing in for an unknown model, and a non-Claude model are
+/// still sized, and a launch's own settings pass through untouched.
+#[test]
+fn claude_code_runs_a_claude_model_natively_at_its_full_window() {
+    let cc = claude_code_window_script("claude-code");
+    let vars = "CLAUDE_CODE_MAX_OUTPUT_TOKENS CLAUDE_CODE_AUTO_COMPACT_WINDOW \
+CLAUDE_AUTOCOMPACT_PCT_OVERRIDE CLAUDE_CODE_MAX_CONTEXT_TOKENS CLAUDE_CODE_DISABLE_1M_CONTEXT";
+    let show = format!("for v in {vars}; do printf '%s ' \"${{!v:-unset}}\"; done");
+    let run = |extra: &[(&str, &str)]| {
+        let out = claude_bash(&format!("{cc}{show}"), extra);
+        assert!(
+            out.status.success(),
+            "{extra:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8_lossy(&out.stdout).trim().to_string()
+    };
+    let none = "unset unset unset unset unset";
+    for (what, model) in [
+        ("a Claude model", ("MODEL", "claude-opus-5-5")),
+        (
+            "a provider-prefixed Claude model",
+            ("MODEL", "anthropic/claude-sonnet-5-5"),
+        ),
+        ("a Claude alias", ("ANTHROPIC_MODEL", "opus")),
+        (
+            "a launch's 1M Claude model",
+            ("ANTHROPIC_MODEL", "claude-sonnet-4-6[1m]"),
+        ),
+    ] {
+        for window in ["1000000", "1048576", "999999999"] {
+            assert_eq!(
+                run(&[model, ("EVAL_MODEL_CONTEXT_WINDOW", window)]),
+                none,
+                "{what} told {window}: Claude Code's own cap and compaction, nothing exported"
+            );
+        }
+        assert_eq!(
+            run(&[
+                model,
+                ("EVAL_MODEL_CONTEXT_WINDOW", "1000000"),
+                ("CLAUDE_CODE_MAX_OUTPUT_TOKENS", "64000"),
+                ("CLAUDE_CODE_AUTO_COMPACT_WINDOW", "500000"),
+            ]),
+            "64000 500000 unset unset unset",
+            "{what} told 1M: a launch's own settings pass through untouched"
+        );
+        assert_ne!(
+            run(&[model, ("EVAL_MODEL_CONTEXT_WINDOW", "999999")]),
+            none,
+            "{what} told under 1M: the smaller window is honoured"
+        );
+    }
+    for (what, extra) in [
+        ("Claude Code's default", vec![]),
+        ("compose's eval-model", vec![("MODEL", "eval-model")]),
+        ("an open model", vec![("MODEL", "glm-5-3")]),
+        (
+            "a non-Claude name holding claude-",
+            vec![("MODEL", "claude-distill-qwen")],
+        ),
+    ] {
+        let mut env = extra.clone();
+        env.push(("EVAL_MODEL_CONTEXT_WINDOW", "1000000"));
+        let got = run(&env);
+        assert!(
+            got.starts_with("32000 "),
+            "{what} told 1M: still sized, 32000 per reply, got {got}"
+        );
+    }
+}
+
+/// Both claude-code images turn telemetry off unless the launch sets it, so
+/// Claude Code never fetches feature flags: every run takes the same flag-free
+/// defaults wherever it runs, 2.1.334's ~400k compaction on a 1M Claude model
+/// among them, rather than whatever a rollout reached it with (#855).
+#[test]
+fn claude_code_runs_with_telemetry_off() {
+    for agent in ["claude-code", "claude-code-rtk"] {
+        let df =
+            fs::read_to_string(repo_root().join(format!("containers/agents/{agent}/Dockerfile")))
+                .unwrap_or_else(|e| panic!("read {agent}: {e}"));
+        let line = "export DISABLE_TELEMETRY=\"${DISABLE_TELEMETRY:-1}\"\n";
+        let at = df
+            .find(line)
+            .unwrap_or_else(|| panic!("{agent}'s /run.sh must default DISABLE_TELEMETRY to 1"));
+        let exec = df
+            .find("exec claude ")
+            .unwrap_or_else(|| panic!("{agent}: no exec claude"));
+        let runsh = df
+            .find("RUN cat > /run.sh")
+            .unwrap_or_else(|| panic!("{agent}: no /run.sh"));
+        assert!(
+            runsh < at && at < exec,
+            "{agent}: DISABLE_TELEMETRY must be set in /run.sh before Claude Code starts"
+        );
+    }
+}
+
 /// Untold, a model Claude Code knows keeps its own window and reply cap; one it
 /// can't size (compose's eval-model, no MODEL, or a name it doesn't know) runs as
 /// 2.1.104 did: 1M off (200k) and 32000 per reply. Its default, Opus 5.5, would
@@ -1613,10 +1782,13 @@ fn run_with_stub_env(
             df[start..start + df[start..].find("\nE\n").expect("heredoc ends in E")].to_string()
         }
     };
+    // One directory per call: tests run in parallel, and two may run the same
+    // agent with the same window.
+    static CALLS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     let tmp = std::env::temp_dir().join(format!(
         "ec-{agent}-{}-{}",
         std::process::id(),
-        window.unwrap_or(0)
+        CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
     ));
     let _ = fs::remove_dir_all(&tmp);
     fs::create_dir_all(tmp.join("bin")).unwrap();
@@ -1655,6 +1827,58 @@ fn run_with_stub_env(
     let out = cmd.output().expect("run bash");
     let _ = fs::remove_dir_all(&tmp);
     out
+}
+
+/// A task that begins with "-" reaches each agent's CLI in the form that CLI
+/// takes as its prompt (#342): after `--`, as the value of an `-option=`, or on
+/// stdin, and in no other argument. Where the CLI's parser reads it as options
+/// instead, the agent exits before any model call.
+#[test]
+fn a_task_that_begins_with_a_dash_is_the_prompt() {
+    let task =
+        "- Update the `display` style property to accept `\"grid\"`.\n--version is not an option.";
+    // The stub prints its arguments, then its stdin, NUL-separated.
+    let stub = r#"printf '%s\0' "$@"; cat"#;
+    let after_dashes = || vec!["--".to_string(), task.to_string()];
+    let value_of = |option: &str| vec![format!("{option}={task}")];
+    let cases = [
+        ("cline", "cline", after_dashes(), String::new()),
+        ("continue-cli", "cn", after_dashes(), String::new()),
+        ("crush", "crush", after_dashes(), String::new()),
+        ("factory", "droid", after_dashes(), String::new()),
+        ("gemini-cli", "gemini", value_of("-p"), String::new()),
+        ("qwen-code", "qwen", value_of("-p"), String::new()),
+        ("bob", "bob", value_of("-p"), String::new()),
+        ("goose", "goose", value_of("--text"), String::new()),
+        // pi has no `--`: the task is its stdin, which pi trims (the
+        // here-string's newline too).
+        ("pi", "pi", vec![], format!("{task}\n")),
+    ];
+    let mut wrong = Vec::new();
+    for (agent, binary, carrier, stdin) in cases {
+        let out = run_with_stub_env(agent, binary, stub, None, Some(("TASK", task)));
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        let mut args: Vec<&str> = stdout.split('\0').collect();
+        let input = args.pop().unwrap_or_default();
+        // The task is in the carrier, and in no other argument.
+        let holding = args.iter().filter(|a| a.contains(task)).count();
+        let carried = if carrier.is_empty() {
+            holding == 0
+        } else {
+            holding == 1 && args.windows(carrier.len()).any(|w| w == carrier)
+        };
+        if !out.status.success() || !carried || input != stdin {
+            wrong.push(format!(
+                "{agent}: arguments {args:?}, stdin {input:?}, stderr {:?}",
+                String::from_utf8_lossy(&out.stderr)
+            ));
+        }
+    }
+    assert!(
+        wrong.is_empty(),
+        "a task beginning with \"-\" must reach the CLI as its prompt:\n{}",
+        wrong.join("\n")
+    );
 }
 
 /// pi fits the window it is told with its own compaction (agents/RULES.md 26):
@@ -1805,26 +2029,94 @@ fn crush_fits_the_window_it_is_told() {
     );
 }
 
+/// A codex stub: `codex debug models --bundled` lists two models with codex's own
+/// windows for them, the largest 500000; any other call prints its arguments.
+const CODEX_STUB: &str = r#"if [ "$1" = debug ]; then echo '{"models":[{"slug":"gpt-5.5","context_window":272000},{"slug":"gpt-6.2-sol","context_window":500000}]}'; else printf '%s\n' "$@"; fi"#;
+
+/// The arguments codex's /run.sh passes codex, for a stub and a window. Runs the
+/// script's node check, so node must be on PATH.
+fn codex_args(stub: &str, window: Option<u64>) -> String {
+    let out = run_with_stub("codex", "codex", stub, window);
+    assert!(
+        out.status.success(),
+        "{window:?}: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8_lossy(&out.stdout).to_string()
+}
+
 /// codex is told the window as model_context_window and keeps its own compaction
 /// (90% of it); it sends no reply cap, so nothing else is needed (agents/RULES.md
-/// 25-26). Unset, the flag is absent.
+/// 25-26). It is told any window a model in its catalog doesn't fit, the largest
+/// of their own windows included, and always 90% of it as its compaction point.
+/// Unset, neither flag is passed; a window over 999999999 is refused.
 #[test]
 fn codex_is_told_the_window() {
-    let stub = r#"printf '%s\n' "$@""#;
-    let args = |window: Option<u64>| {
-        let out = run_with_stub("codex", "codex", stub, window);
+    let untold = codex_args(CODEX_STUB, None);
+    assert!(!untold.contains("model_context_window") && !untold.contains("auto_compact"));
+    for (window, point) in [(131_072, 117_963), (499_999, 449_991)] {
+        let args = codex_args(CODEX_STUB, Some(window));
         assert!(
-            out.status.success(),
-            "{}",
-            String::from_utf8_lossy(&out.stderr)
+            args.lines()
+                .any(|l| l == format!("model_context_window={window}")),
+            "told {window}"
         );
-        String::from_utf8_lossy(&out.stdout).to_string()
-    };
-    assert!(!args(None).contains("model_context_window"));
+        assert!(
+            args.lines()
+                .any(|l| l == format!("model_auto_compact_token_limit={point}")),
+            "told {window}: compaction point"
+        );
+    }
+    let out = run_with_stub("codex", "codex", CODEX_STUB, Some(1_000_000_000));
+    assert_eq!(
+        out.status.code(),
+        Some(2),
+        "a window over 999999999 must be refused"
+    );
+}
+
+/// Told a window every model in codex's catalog fits, codex runs as it ships: the
+/// told window could only raise codex's toward a model's maximum, so none is
+/// passed, only the compaction point, which a model's own window keeps lower. If
+/// the catalog can't be read, the window is passed (#877).
+#[test]
+fn codex_runs_as_shipped_when_every_catalog_model_fits() {
+    for (window, point) in [(500_000, 450_000), (1_000_000, 900_000)] {
+        let args = codex_args(CODEX_STUB, Some(window));
+        assert!(!args.contains("model_context_window"), "told {window}");
+        assert!(
+            args.lines()
+                .any(|l| l == format!("model_auto_compact_token_limit={point}")),
+            "told {window}: compaction point"
+        );
+    }
+    let unreadable =
+        r#"if [ "$1" = debug ]; then echo 'not json'; exit 1; else printf '%s\n' "$@"; fi"#;
     assert!(
-        args(Some(131_072))
+        codex_args(unreadable, Some(600_000))
             .lines()
-            .any(|l| l == "model_context_window=131072")
+            .any(|l| l == "model_context_window=600000"),
+        "an unreadable catalog must leave the window told"
+    );
+}
+
+/// A task that begins with "-" is codex's prompt: it comes last, after `--`.
+/// Without the `--`, codex's parser reads it as options and exits 2 before any
+/// model call, as on DeepSWE's ink-grid-box-layout (#884).
+#[test]
+fn codex_takes_a_task_that_begins_with_a_dash_as_its_prompt() {
+    let task = "- Update the `display` style property to accept `\"grid\"`.";
+    let out = run_with_stub_env("codex", "codex", CODEX_STUB, None, Some(("TASK", task)));
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let args: Vec<&str> = stdout.lines().collect();
+    assert!(
+        args.ends_with(&["--", task]),
+        "the task must be codex's last argument, after `--`: {args:?}"
     );
 }
 
@@ -2270,7 +2562,10 @@ fn eval_local_binds_its_bases_in_graph() {
         .and_then(|b| b.split("\n}").next())
         .expect("eval-local target");
     for (var, target) in [
-        ("BENCHMARK_IMAGE", "target:benchmark-${EVAL_BENCHMARK}"),
+        (
+            "BENCHMARK_IMAGE",
+            "target:benchmark-${replace(EVAL_BENCHMARK, \".\", \"_\")}",
+        ),
         ("AGENT_IMAGE", "target:agent-${EVAL_AGENT}"),
         ("GOSU_IMAGE", "target:gosu"),
         ("EDGE_IMAGE", "target:edge"),
@@ -2801,6 +3096,66 @@ fn a_channel_run_publishes_the_per_task_images_that_moved() {
         "`dirty` must count per-task images: merge stitches their per-arch tags, \
          so a push that moved only per-task images is not clean"
     );
+
+    // Run the `dirty` verdict itself: a channel run is clean only when every
+    // list is empty and the bases are clean. Per-task combos are split out of
+    // $combos, so a night whose only stale images are per-task combos must stay
+    // dirty (#897). `set -u` fails the test if the verdict grows an input this
+    // table does not set.
+    let start = enumerate
+        .find("dirty=true\n")
+        .expect("enumerate sets dirty=true");
+    let end = start
+        + enumerate[start..]
+            .find("then dirty=false; fi\n")
+            .expect("enumerate's dirty=false test")
+        + "then dirty=false; fi\n".len();
+    let block = &enumerate[start..end];
+    let clean = [
+        ("IS_CHANNEL", "true"),
+        ("n", "0"),
+        ("combos", "[]"),
+        ("pertask_combo_items", "[]"),
+        ("pertask", "[]"),
+        ("BASES_DIRTY", "false"),
+    ];
+    let dirty = |set: Option<(&str, &str)>| {
+        let out = std::process::Command::new("bash")
+            .args(["-c", &format!("set -euo pipefail\n{block}echo \"$dirty\"")])
+            .envs(clean.iter().map(|&(k, v)| match set {
+                Some((sk, sv)) if sk == k => (k, sv),
+                _ => (k, v),
+            }))
+            .output()
+            .expect("run bash");
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8_lossy(&out.stdout).trim().to_owned()
+    };
+    assert_eq!(
+        dirty(None),
+        "false",
+        "a channel run with nothing stale is clean"
+    );
+    for set in [
+        ("IS_CHANNEL", "false"),
+        ("n", "1"),
+        ("combos", r#"[{"b":"x","a":"y","task":""}]"#),
+        ("pertask_combo_items", r#"[{"b":"x","a":"y","task":"t"}]"#),
+        ("pertask", r#"[{"b":"x","task":"t"}]"#),
+        ("BASES_DIRTY", "true"),
+    ] {
+        assert_eq!(
+            dirty(Some(set)),
+            "true",
+            "{}={} must leave the run dirty",
+            set.0,
+            set.1
+        );
+    }
 }
 
 /// `merge` must take the per-task refs it stitches from the shards artifact —

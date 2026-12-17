@@ -37,10 +37,13 @@ not let us redistribute.
    Don't treat a missing license as permission.
 2. **Tell the user the likely outcome.** Show the details with links, then
    give one of two verdicts:
-   - **Should be OK to redistribute.** Continue with the steps below.
-   - **Can't be redistributed.** Stop and tell the user why. No mechanism keeps
-     a benchmark out of GHCR, and the nightly channel publishes every changed
-     image from `main`, so merging it would publish the data
+   - **Should be OK to redistribute.** Continue with the steps below. When you
+     finish, add the benchmark to `containers/PUBLIC_BENCHMARKS` in the same
+     pull request (step 12); until it is listed, no workflow publishes it.
+   - **Can't be redistributed.** Stop and tell the user why. If they still want
+     the benchmark, build it for local or private use and leave it off
+     `containers/PUBLIC_BENCHMARKS`: the release workflows publish only listed
+     benchmarks, so it will not reach the public registry
      (`.agents/benchmarks/RULES.md:30a`).
 3. **Keep the details for the README.** When you write `README.md` in step 1
    below, give it a `## License` section with the details, the verdict and the
@@ -248,14 +251,22 @@ answer, and any attached files from `EVAL_TASK_ID` alone
     `tests/fixtures/<benchmark>-<task>-<agent>.traces.jsonl`, add
     `LABEL eval.benchmark.released="true"` (`.agents/benchmarks/RULES.md:21a`).
 
+12. **Publish it, if it is cleared.** Add the benchmark's directory name to
+    `containers/PUBLIC_BENCHMARKS` in this pull request, once the verdict in
+    "Before you start" is that it can be redistributed and the `## License`
+    section of its `README.md` says so (`.agents/benchmarks/RULES.md:30-30a`).
+    An unlisted benchmark builds and runs locally but the nightly channel and
+    dispatch runs skip it. Name the rules you checked in the pull request
+    description (`.agents/contributing/RULES.md`).
+
 ## Rules served
 
 - `.agents/benchmarks/RULES.md:1-29` — the
   benchmark contract this skill produces (self-contained, version knobs,
   isolation, three-phase execution, task format, scoring, labels, the three
   deployment surfaces, and testing).
-- `.agents/benchmarks/RULES.md:30-30a` — the license record, and no merge of
-  data that can't be redistributed.
+- `.agents/benchmarks/RULES.md:30-30a` — the license record, and the public
+  allowlist that decides whether a benchmark's images are published.
 
 ## References
 

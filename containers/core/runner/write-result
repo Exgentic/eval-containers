@@ -43,6 +43,15 @@ case "$EXIT_CODE" in
   *)    ERROR="\"agent exited $EXIT_CODE\"" ;;
 esac
 
+# A grader whose verifier never ran (missing container, no answer, its own timeout)
+# says so in /logs/verifier/error — one line. That is a framework failure, not a
+# score (output rule 17): record it as the attempt's error, unless the agent already
+# errored, so the next run of this directory retries it.
+if [ "$ERROR" = null ] && [ -s /logs/verifier/error ]; then
+  VERR=$(head -1 /logs/verifier/error | tr -d '"\\[:cntrl:]' | cut -c1-200)
+  [ -n "$VERR" ] && ERROR="\"$VERR\""
+fi
+
 printf '{"agent":"%s","started_at":"%s","ended_at":"%s","exit_code":%s,"error":%s}\n' \
   "${AGENT:-unknown}" "$STARTED_AT" "$ENDED_AT" "$EXIT_CODE" "$ERROR" \
   > /output/agent/result.json

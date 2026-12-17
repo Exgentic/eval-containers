@@ -35,7 +35,7 @@ only if the drop happens:
 | - | -------- | --------- |
 | B1 | Gateway credentials | `/opt/gateway` root-owned `0700` (rule 8) |
 | B2 | Grading artifacts | `/output` root-owned, not group-writable |
-| B3 | Answers and grading code | `chmod 600 /tasks/all.jsonl` (52 benchmarks); `chmod -R 700 /tests` + `chown root:root` (16) — rules 6 and 7 |
+| B3 | Answers and grading code | `chmod 600 /tasks/all.jsonl` (52 benchmarks); `chmod -R 700 /tests` + `chown root:root` (16); `/grade.sh` `0700 root:root` in every eval image (`combination.Dockerfile`) — rules 5, 6 and 7 |
 
 Two consequences of the drop failing, both measured:
 
@@ -89,7 +89,7 @@ The AWS Foundational Security Best Practices control ECS.5 recommends
 `readonlyRootFilesystem: true`. Measured under `--read-only`: the runtime `mkdir
 /output` fails with *Read-only file system*.
 
-### Assigned-uid platforms — runs, but not cheat-resistant
+### Assigned-uid platforms — starts, but cannot grade
 
 OpenShift `restricted`/`nonroot` and Kubernetes PSA `restricted` assign an
 arbitrary uid (always with GID 0) and drop all capabilities. Red Hat's
@@ -104,16 +104,21 @@ container **start and run** under an assigned uid. What cannot be recovered is
 B3: agent and verifier then hold the **same uid**, so no file permission admits
 one and excludes the other. Measured under `--user 12345:0`,
 `/tasks/all.jsonl` is unreadable — the verifier cannot reach the answers it must
-grade against, and loosening the mode would hand them to the agent.
+grade against, and loosening the mode would hand them to the agent. `/grade.sh`
+is `0700 root:root` and follows the same logic: an assigned uid that is not root
+cannot read it, so `bash /grade.sh` is refused there and **no benchmark can be
+graded** (measured by `assigned_uid_cannot_run_the_grader` in
+`tests/run/uid/test.rs`). Before #760 a benchmark whose answers were not locked
+could still be graded on these platforms; that is no longer so.
 
 A separate verifier container is the only mechanism that restores B3, and it does
 not generalize: code benchmarks grade **inside** the agent's mutated workspace
 (swe-bench's `/grade.sh` does `cd /testbed`, `git diff`, reinstalls the patched
 package, reruns the baked tests), so there is no seam to split along.
 
-On these platforms an eval therefore **runs but is not cheat-resistant**. The
-current chart shares one `runner` container for agent and verifier, so this
-applies to k8s mode as built.
+On these platforms an eval therefore **starts but cannot grade**, and what it
+could grade would not be cheat-resistant. The current chart shares one `runner`
+container for agent and verifier, so this applies to k8s mode as built.
 
 ## Known gap: rule 24d is unimplemented
 
