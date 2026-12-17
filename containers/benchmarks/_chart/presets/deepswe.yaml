@@ -2,7 +2,9 @@
 # one of the 113 tasks sets identically:
 #   [agent].timeout_sec        = 10800 -> the default below (5400 before
 #                                upstream 0b9fabbb, 2026-08-26)
-#   [verifier].timeout_sec     = 1800  -> deadlineGrace (grading runs after the agent)
+#   [verifier].timeout_sec     = 1800  -> VERIFIER_TIMEOUT in the image, and
+#                                deadlineGrace below with 300 s to spare, so
+#                                grading cut short still writes its result
 #   [environment].cpus/memory  = 2 / 8192 MiB -> resources.limits (rule 24e:
 #                                must match compose.yaml's deploy.resources.limits)
 #
@@ -39,7 +41,7 @@
 # knob. Cost is reported per run instead (the dashboard sums gen_ai.usage.cost),
 # so a run that would have breached $3 is visible after the fact.
 timeout: '10800'
-deadlineGrace: 1800
+deadlineGrace: 2100
 # Disk-backed /tmp (#821): Go writes its build temp dirs there, and a cold build
 # of a large repo (helm, kgateway) outgrows the default 1Gi in-memory /tmp. /tmp
 # now shares the 24Gi ephemeral-storage limit below; past it the pod is evicted.

@@ -17,6 +17,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log"
 	"net/http"
 	"net/url"
@@ -26,6 +27,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -142,6 +144,13 @@ var (
 	// sniffed: which header, if any, is the operator's to say.
 	costHeader = os.Getenv("EDGE_COST_HEADER")
 	onLimit    = envOr("EDGE_ON_LIMIT", "refuse")
+
+	// A file whose modification time is the last moment a call moved: one
+	// arriving, or a chunk of a reply reaching the agent. Whoever supervises the
+	// agent reads it to tell a long reply, which keeps touching it, from an agent
+	// that has gone quiet. Empty is off; the edge only keeps the time, and what
+	// counts as too quiet is the supervisor's to say.
+	activity = os.Getenv("EDGE_ACTIVITY")
 )
 
 func envOr(k, d string) string {
@@ -616,6 +625,33 @@ func syncRecord() {
 	lastSync = time.Now()
 }
 
+// The second the activity file was last touched. A reply can stream hundreds of
+// chunks a second, and the time is read in seconds, so it is written once a
+// second at most.
+var touchedAt atomic.Int64
+var activityFailed atomic.Bool
+
+// touch marks the activity file with the current time, creating it if it is
+// missing. A failure is logged, not fatal: a run must not stop because its
+// supervisor's clock could not be written.
+func touch() {
+	if activity == "" {
+		return
+	}
+	now := time.Now()
+	if old := touchedAt.Load(); old == now.Unix() || !touchedAt.CompareAndSwap(old, now.Unix()) {
+		return
+	}
+	err := os.Chtimes(activity, now, now)
+	if errors.Is(err, fs.ErrNotExist) {
+		err = os.WriteFile(activity, nil, 0o644)
+	}
+	// Once: a path that cannot be written stays so, and would log every second.
+	if err != nil && activityFailed.CompareAndSwap(false, true) {
+		log.Println("activity:", err, "(not logged again)")
+	}
+}
+
 func handle(w http.ResponseWriter, r *http.Request) {
 	start := time.Now()
 	wire, path := wireFor(r.URL.Path)
@@ -654,6 +690,10 @@ func handle(w http.ResponseWriter, r *http.Request) {
 	}
 	c.Request, c.Truncated = clip(agentBody)
 
+	// Only a call that goes upstream is the agent working (edge rule 23): one
+	// refused above, for size or a spent cap, would keep an agent that retries
+	// it from ever reading as idle.
+	touch()
 	resp, retries, err := forward(r, upstreamPath, wire, upstreamBody)
 	c.Retries = retries
 	if err != nil {
@@ -701,6 +741,7 @@ func handle(w http.ResponseWriter, r *http.Request) {
 			if flusher != nil {
 				flusher.Flush()
 			}
+			touch()
 		}
 		if rerr != nil {
 			break
@@ -873,6 +914,15 @@ func main() {
 
 	if err := configError(); err != nil {
 		log.Fatal(err)
+	}
+	// Written at bring-up, so the launcher can tell an edge that keeps the time
+	// from one that does not (benchmarks rule 14d); its clock starts with the
+	// agent, later.
+	if activity != "" {
+		if err := os.MkdirAll(filepath.Dir(activity), 0o755); err != nil {
+			log.Println("activity:", err)
+		}
+		touch()
 	}
 	http.HandleFunc("/", handle)
 	// Never the upstream: the log sits in /output, which the agent can read.

@@ -59,6 +59,7 @@ shared artifact that ignores `EVAL_MODEL`. Both are pull-not-build; see
 | Variable | Meaning | Default |
 |---|---|---|
 | `EVAL_TIMEOUT` | Agent timeout in seconds | `300` |
+| `EVAL_IDLE_TIMEOUT` | Seconds with no model call through the edge before the agent is stopped and graded, errored `idle`, with what was running in `agent/idle.log`; `0` is off, empty is the default, a value that is not whole seconds is refused, and a native harness is never stopped this way | `1800` |
 | `EVAL_MODEL_MAX_BUDGET` | Hard cap on model spend (USD) for this run | `1` |
 | `EVAL_API_KEY_HEADER` | Header carrying the upstream credential on direct-provider or Bifrost Job runs; Bifrost requires `EVAL_MODEL_API=openai`; see [edge configuration](../../containers/core/edge/README.md#configuration) | wire-native authentication header |
 | `EVAL_AGENT_REASONING_EFFORT` | Reasoning effort the agent applies (`low`/`medium`/`high`; some also accept `xhigh`/`max`) | agent default |
@@ -73,6 +74,17 @@ The two version axes are orthogonal: the **tag** controls which container to
 pull (Docker-native), the **version** is a runtime override the entrypoint
 installs at container start. Every image ships a reproducible default, so casual
 users never set these — see [Overview → Two version axes](../concepts/overview.md).
+
+## Grading limit — *image-baked, not operator-settable*
+
+| Variable | Meaning | Default |
+|---|---|---|
+| `VERIFIER_TIMEOUT` | Seconds `/grade.sh` may run. Past it, grading is ended and the attempt is errored `verifier timeout`, with what was running in `task/verifier-timeout.log`. Set in the benchmark's image; a value set at launch wins. `0` is unbounded, and a value that is set but not whole seconds is refused before the agent starts | unset (unbounded) |
+
+Like `EVAL_INTERNET`, it is baked into a benchmark's image via `ENV`, as a
+property of its grading (deepswe sets upstream's `[verifier].timeout_sec`,
+1800). It has no `EVAL_` prefix because it is not part of a run's configuration,
+so setting it in an image does not stop earlier run directories from resuming.
 
 ## Internet policy — *image-baked, not operator-settable*
 

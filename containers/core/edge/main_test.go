@@ -1889,3 +1889,117 @@ func TestTheEdgeTrustsPublicCertsOnAHostWithNoCAStore(t *testing.T) {
 			"upstream fails to verify: %v\n%s", err, out)
 	}
 }
+
+// ── Activity ────────────────────────────────────────────────────────
+
+// withActivity points the edge's activity file into a fresh directory and
+// forgets the last touch, so each test starts from a file the edge has never
+// written.
+func withActivity(t *testing.T) string {
+	t.Helper()
+	prev := activity
+	activity = filepath.Join(t.TempDir(), "edge", "activity")
+	if err := os.MkdirAll(filepath.Dir(activity), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	touchedAt.Store(0)
+	t.Cleanup(func() { activity = prev; touchedAt.Store(0) })
+	return activity
+}
+
+func mtime(t *testing.T, path string) time.Time {
+	t.Helper()
+	fi, err := os.Stat(path)
+	if err != nil {
+		t.Fatalf("the activity file: %v", err)
+	}
+	return fi.ModTime()
+}
+
+func TestActivityIsMarkedWhenACallArrives(t *testing.T) {
+	path := withActivity(t)
+	edge, _, _ := edgeAgainst(t, func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, `{"ok":true}`)
+	})
+	before := time.Now().Add(-time.Second) // mtime may be second-grained
+	resp := post(t, edge.URL+"/openai/v1/chat/completions", `{"model":"p"}`, nil)
+	_, _ = io.Copy(io.Discard, resp.Body)
+	resp.Body.Close()
+	if got := mtime(t, path); got.Before(before) {
+		t.Errorf("activity file marked %v, before the call at %v", got, before)
+	}
+}
+
+// A long reply keeps the clock moving: the supervisor must be able to tell a
+// model that is still answering from an agent that has gone quiet.
+func TestActivityKeepsMovingWhileAReplyStreams(t *testing.T) {
+	path := withActivity(t)
+	second := make(chan struct{})
+	edge, _, _ := edgeAgainst(t, func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("content-type", "text/event-stream")
+		_, _ = io.WriteString(w, "data: first\n\n")
+		w.(http.Flusher).Flush()
+		<-second
+		_, _ = io.WriteString(w, "data: second\n\n")
+		w.(http.Flusher).Flush()
+	})
+	resp := post(t, edge.URL+"/openai/v1/chat/completions", `{"model":"p","stream":true}`, nil)
+	defer resp.Body.Close()
+	first := make([]byte, len("data: first\n\n"))
+	if _, err := io.ReadFull(resp.Body, first); err != nil {
+		t.Fatal(err)
+	}
+	marked := mtime(t, path)
+	// Past the once-a-second throttle, so the next chunk must move the mark.
+	time.Sleep(2100 * time.Millisecond)
+	close(second)
+	_, _ = io.Copy(io.Discard, resp.Body)
+	if got := mtime(t, path); !got.After(marked.Add(time.Second)) {
+		t.Errorf("activity still marked %v after a chunk arrived 2 s later (first mark %v)", got, marked)
+	}
+}
+
+func TestActivityIsWrittenAtMostOnceASecond(t *testing.T) {
+	path := withActivity(t)
+	touch()
+	first := mtime(t, path)
+	// Back-date the file: a second touch in the same second must leave it alone.
+	old := first.Add(-time.Hour)
+	if err := os.Chtimes(path, old, old); err != nil {
+		t.Fatal(err)
+	}
+	if time.Now().Unix() != touchedAt.Load() {
+		t.Skip("the second rolled over between the two touches")
+	}
+	touch()
+	if got := mtime(t, path); !got.Equal(old) {
+		t.Errorf("a second touch in the same second rewrote the file: %v", got)
+	}
+}
+
+func TestActivityFileIsRecreatedWhenMissing(t *testing.T) {
+	path := withActivity(t)
+	touch()
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	touchedAt.Store(0)
+	touch()
+	if _, err := os.Stat(path); err != nil {
+		t.Errorf("the edge did not recreate a deleted activity file: %v", err)
+	}
+}
+
+func TestActivityIsOffByDefault(t *testing.T) {
+	path := withActivity(t)
+	activity = "" // what an unset EDGE_ACTIVITY leaves
+	touch()
+	edge, _, _ := edgeAgainst(t, func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, `{"ok":true}`)
+	})
+	resp := post(t, edge.URL+"/openai/v1/chat/completions", `{"model":"p"}`, nil)
+	resp.Body.Close()
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Errorf("with EDGE_ACTIVITY unset the edge wrote %s (err %v)", path, err)
+	}
+}

@@ -1,0 +1,16 @@
+#!/bin/bash
+# /usr/local/bin/proc-record WHY — print every process in this container, under
+# a first line saying WHY, for the record a bound leaves when it fires
+# (benchmarks rules 14g, 14l): run-agent's idle.log, run-verifier's
+# verifier-timeout.log. The pod and its processes are gone by the time anyone
+# looks, so what held the task is kept here.
+#
+# From /proc, so no base needs procps: pid, parent, state (R running, S
+# sleeping, D waiting on I/O, T stopped, Z exited) and command line.
+echo "$(date -u +%FT%TZ): ${1:-}"
+for d in /proc/[0-9]*; do
+  read -r line 2>/dev/null < "$d/stat" || continue
+  # The fields after the name, which may hold spaces or parentheses.
+  read -ra f <<< "${line##*) }"
+  echo "-- pid ${d#/proc/} ppid ${f[1]} state ${f[0]}: $(tr '\0' ' ' 2>/dev/null < "$d/cmdline")"
+done

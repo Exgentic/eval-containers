@@ -96,6 +96,13 @@ timeout: "300"
 # the MODEL, not the benchmark — see presets/deepswe.yaml for measured per-model
 # recommendations. Empty -> the preset (or this default) applies.
 timeoutOverride: ""
+# Seconds with no model call before the agent is stopped and its work graded
+# (run-agent; `error: "idle"`); "0" is off. Set it above the longest a working
+# agent goes without a call, such as one reply running several long commands.
+# Empty -> run's default, 1800, and nothing is added to the Job, so a run
+# directory recorded before this setting existed still resumes (output rule 23
+# compares every EVAL_* the run was given).
+idleTimeout: ""
 # Overrides a preset's `resources.limits.memory` for this run
 # (`--set memoryOverride=16Gi`). Plain `--set resources.limits.memory=` cannot win,
 # for the same reason `timeout` couldn't: a preset is mergeOverwrite'd on top of
