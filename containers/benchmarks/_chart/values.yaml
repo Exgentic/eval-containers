@@ -252,6 +252,16 @@ edgeExtraVolumeMounts: []
 gatewayExtraVolumeMounts: []  # e.g. mount a private-CA ConfigMap at /etc/eval-ca for an internal upstream; the gateway's start script appends it to the system roots (do NOT set SSL_CERT_FILE to the CA-only file — that var sets the whole trust store, dropping the public roots)
 extraVolumes: []
 extraManifests: []          # extra Deployments/Services (full manifests)
+# Separate-verifier container: for a benchmark whose grader is its own image run beside
+# the agent's (Harbor `environment_mode = "separate"`, terminal-bench-4.1). When
+# `enabled`, the Job pod gets a native sidecar `verifier` from
+# <registry>/evals/<benchmark>-<task>--verifier (or `imageRef`) and an emptyDir
+# `verifier-io` mounted at /verifier-io in both it and the runner. `resources`
+# defaults to the runner's.
+verifier:
+  enabled: false
+  imageRef: ""
+  resources: {}
 # Per-task service sidecars. A catalog of name → {image, port,
 # [profile], [shmSize]}; the chart renders a Deployment+Service and a readiness
 # gate for each whose `profile` (default: the name) the current task needs. The

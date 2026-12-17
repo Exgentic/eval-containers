@@ -71,7 +71,7 @@ fn target_name_for(category: &str, name: &str) -> String {
     match category {
         "core" => name.replace('.', "_"),
         "agents" => format!("agent-{}", name),
-        "benchmarks" => format!("benchmark-{}", name),
+        "benchmarks" => format!("benchmark-{}", name.replace('.', "_")),
         "gateways" => format!("gateway-{}", name),
         "models" => format!("model-{}", name.replace('.', "_")),
         _ => name.to_string(),

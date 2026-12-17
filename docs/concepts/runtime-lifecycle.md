@@ -39,7 +39,9 @@ missing a required file, the build breaks.
 - `/entrypoint.sh` — materializes the task (sets `TASK`), then hands
   off with `exec "$@"`
 - `/grade.sh` — scores the agent's output, writes to
-  `/logs/verifier/reward.txt`
+  `/logs/verifier/reward.txt`. The eval image makes it `0700 root:root`
+  and only root runs it, so the agent can't read it; don't write a
+  benchmark that needs the agent to open or run it
 
 **If you're writing an agent**, you provide:
 
@@ -81,8 +83,9 @@ access those paths.
 
 ### 3. Grade — score the output
 
-The benchmark's grading script (`/grade.sh`) runs after the agent
-finishes. It reads whatever the agent produced and writes a score to
+The benchmark's grading script (`/grade.sh`) runs, as root, after the agent
+finishes. It is root-only (`0700`), so the agent can't read it to learn
+how it is graded. It reads whatever the agent produced and writes a score to
 `/logs/verifier/reward.txt` — a number between 0 and 1. How it decides
 that score is entirely up to the benchmark: string comparison, a test
 suite, a judge LLM, or something custom.

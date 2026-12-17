@@ -41,6 +41,10 @@ name = "grader"
 path = "grader.rs"
 
 [[test]]
+name = "cvdp_heavy_workspace"
+path = "cvdp_heavy_workspace.rs"
+
+[[test]]
 name = "input_hash"
 path = "input_hash.rs"
 

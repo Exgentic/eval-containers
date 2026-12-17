@@ -49,6 +49,17 @@ RUN curl -fsSL "https://raw.githubusercontent.com/NVlabs/cvdp_benchmark/${CVDP_R
 # The simulator toolchain on PATH for every user (the agent is told it can
 # compile and simulate); /venv carries cocotb + pytest.
 ENV PATH=/venv/bin:/usr/local/bin:$PATH
+# The ENV above reaches root (the grader) but not the agent: core/runner/run-agent
+# starts it under `env -i PATH=/usr/local/bin:…`, so its python3 was Ubuntu's and
+# `import cocotb` failed — agents could not run the repos' own cocotb testbenches.
+# Expose the venv's entry points in /usr/local/bin as exec wrappers (a symlinked
+# python3 would not find pyvenv.cfg and would stay outside the venv).
+RUN for f in /venv/bin/*; do \
+      b=${f##*/}; \
+      case "$b" in activate*|Activate*) continue ;; esac; \
+      [ -e "/usr/local/bin/$b" ] && continue; \
+      printf '#!/bin/sh\nexec %s "$@"\n' "$f" > "/usr/local/bin/$b" && chmod 755 "/usr/local/bin/$b"; \
+    done
 
 # Shared grader — root-only (benchmarks rule 5): runs a task's own CVDP harness.
 # It runs on /usr/bin/python3 with Ubuntu's PyYAML, leaving upstream's /venv as
