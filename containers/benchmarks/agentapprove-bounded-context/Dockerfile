@@ -113,6 +113,8 @@ printf '%s' "$RAW" | jq -c --argjson gold "$EXPECTED_ANSWER" '
                     | if length > 0 then add / length else 0 end ) }
 ' > /logs/verifier/grading_details.json
 jq -r '.reward' /logs/verifier/grading_details.json > /logs/verifier/reward.txt
+# Keep the counts with the run output: /logs/verifier is not collected, /output/task is.
+mkdir -p /output/task && cp /logs/verifier/grading_details.json /output/task/grading_details.json 2>/dev/null || true
 GRADE
 RUN chmod +x /grade.sh
 CMD ["/grade.sh"]
