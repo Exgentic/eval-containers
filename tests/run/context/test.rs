@@ -240,6 +240,7 @@ context!(
     "claude-code"
 );
 context!(codex_fits_when_told, codex_rejected_when_not_told, "codex");
+context!(pi_fits_when_told, pi_rejected_when_not_told, "pi");
 
 // claude-code's reply cap past 20000 (32000 at 200k, window/4 = 25000 at 100k)
 // comes off its compaction window, or under 100k its share, so the compaction

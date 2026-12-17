@@ -1881,15 +1881,17 @@ fn a_task_that_begins_with_a_dash_is_the_prompt() {
     );
 }
 
-/// pi fits the window it is told with its own compaction (agents/RULES.md 26):
-/// it compacts past window − reserveTokens, so with the reply cap at
-/// min(its 128000, window/4) the reserve must cover the cap. Unset, pi's
-/// config is as shipped: no contextWindow, no settings.json, no cap override.
+/// pi fits the window it is told (agents/RULES.md 25–26), set where a pi user
+/// sets it: the model's contextWindow and maxTokens in models.json. The reply cap
+/// is min(PI_MAX_OUTPUT_TOKENS or 128000, window/4), and pi compacts past
+/// window − 16384 (its default reserveTokens, which /run.sh leaves alone), so the
+/// window must be larger than that reserve. pi itself lowers each request's
+/// max_tokens to what the window has left. Untold, pi assumes its own window and
+/// only the cap is set.
 #[test]
 fn pi_fits_the_window_it_is_told() {
     let stub = r#"cat "$PI_CODING_AGENT_DIR/models.json"
-cat "$PI_CODING_AGENT_DIR/settings.json" 2>/dev/null || echo '{}'
-echo "${PI_MAX_OUTPUT_TOKENS:-unset}""#;
+cat "$PI_CODING_AGENT_DIR/settings.json" 2>/dev/null || echo '{}'"#;
     let parse = |out: &std::process::Output| {
         assert!(
             out.status.success(),
@@ -1900,30 +1902,35 @@ echo "${PI_MAX_OUTPUT_TOKENS:-unset}""#;
         let lines: Vec<&str> = text.lines().collect();
         let models: serde_json::Value = serde_json::from_str(lines[0]).unwrap();
         let settings: serde_json::Value = serde_json::from_str(lines[1]).unwrap();
-        let model = models["providers"]["eval-containers"]["models"][0].clone();
-        (model, settings, lines[2].to_string())
+        assert_eq!(
+            settings,
+            serde_json::json!({}),
+            "pi's compaction settings stay as shipped"
+        );
+        models["providers"]["eval-containers"]["models"][0].clone()
     };
-    let (model, settings, cap) = parse(&run_with_stub("pi", "pi", stub, None));
+    let model = parse(&run_with_stub("pi", "pi", stub, None));
     assert!(
         model.get("contextWindow").is_none(),
         "unset must leave pi's window as shipped"
     );
-    assert_eq!(
-        settings,
-        serde_json::json!({}),
-        "unset must leave pi's compaction as shipped"
-    );
-    assert_eq!(cap, "unset");
+    assert_eq!(model["maxTokens"], 128_000);
     for window in [1_048_576u64, 131_072, 64_000, 32_000] {
-        let (model, settings, cap) = parse(&run_with_stub("pi", "pi", stub, Some(window)));
+        let model = parse(&run_with_stub("pi", "pi", stub, Some(window)));
         assert_eq!(model["contextWindow"], window);
-        let cap: u64 = cap.parse().unwrap();
+        let cap = model["maxTokens"].as_u64().unwrap();
         assert_eq!(cap, (window / 4).min(128_000), "window {window}: reply cap");
-        let reserve = settings["compaction"]["reserveTokens"].as_u64().unwrap();
-        assert!(
-            window - reserve + cap <= window,
-            "window {window}: compaction point + reply cap overflows"
+    }
+    // A launch's own cap is kept when it fits, a non-numeric one means 128000.
+    for (set, cap) in [("32000", 32_000), ("lots", 128_000)] {
+        let out = run_with_stub_env(
+            "pi",
+            "pi",
+            stub,
+            Some(1_048_576),
+            Some(("PI_MAX_OUTPUT_TOKENS", set)),
         );
+        assert_eq!(parse(&out)["maxTokens"], cap, "PI_MAX_OUTPUT_TOKENS={set}");
     }
     assert_eq!(
         run_with_stub("pi", "pi", stub, Some(16_384)).status.code(),
@@ -2608,14 +2615,6 @@ fn claude_code_betas_follow_the_launch() {
             assert_eq!(betas(Some(v)), v, "{a}: a launch's {v} reaches Claude Code");
         }
     }
-}
-
-#[test]
-fn pi_reply_cap_is_raised() {
-    let dockerfile = repo_root().join("containers/agents/pi/Dockerfile");
-    assert!(fs::read_to_string(dockerfile).unwrap().contains(
-        r#"? "max_tokens" : "max_completion_tokens"] = Number(process.env.PI_MAX_OUTPUT_TOKENS) || 128000;"#
-    ));
 }
 
 // The eval.benchmark.internet label <-> ENV EVAL_INTERNET agreement contract

@@ -19,7 +19,7 @@ Parent: [.agents/verification/RULES.md](../../../.agents/verification/RULES.md)
    is what fixed it. Each run also checks `model/result.json`'s `context_window`
    (output rule 9): the mock's window when told, null when not.
 
-2. **Agents covered:** claude-code and codex. An agent is added with one
+2. **Agents covered:** claude-code, codex and pi. An agent is added with one
    `context!` line in `test.rs`.
 
 3. **`#[ignore]` by default.** Each run starts two containers. Like the agents
@@ -28,10 +28,11 @@ Parent: [.agents/verification/RULES.md](../../../.agents/verification/RULES.md)
 ## The mock
 
 4. **A standalone script, not `models/replay`.** `mock.py` (stdlib Python) serves
-   Anthropic Messages and OpenAI Responses on :4000. It runs as a second container
-   from the agent's own `evals/agents-smoke--<name>` image (agents-smoke is
-   `FROM python:3.12-slim`), so the suite adds no image and no replay code. It
-   makes no upstream call, so no credential is involved (parent rule 7).
+   Anthropic Messages, OpenAI Responses and OpenAI Chat Completions on :4000. It
+   runs as a second container from the agent's own `evals/agents-smoke--<name>`
+   image (agents-smoke is `FROM python:3.12-slim`), so the suite adds no image and
+   no replay code. It makes no upstream call, so no credential is involved
+   (parent rule 7).
 
 5. **It enforces a window as vLLM does.** A request counts as its body's
    bytes / 4 tokens. One whose tokens plus `max_tokens` exceed the window gets

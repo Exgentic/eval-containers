@@ -322,6 +322,8 @@ hang!(
 
 // opencode: the call and 10 retries (about 84 s with no Retry-After), then exit 1.
 budget!(opencode_gives_up_on_a_spent_budget, "opencode");
+// pi: a spent budget is not retried; exit 1.
+budget!(pi_gives_up_on_a_spent_budget, "pi");
 
 // opencode: compacts on the provider's context-length error and goes on.
 overflow!(opencode_recovers_from_a_context_overflow, "opencode");
