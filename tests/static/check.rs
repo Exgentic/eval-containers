@@ -1850,8 +1850,8 @@ fn a_task_that_begins_with_a_dash_is_the_prompt() {
         ("qwen-code", "qwen", value_of("-p"), String::new()),
         ("bob", "bob", value_of("-p"), String::new()),
         ("goose", "goose", value_of("--text"), String::new()),
-        // pi has no `--`: the task is its stdin, which pi trims (the
-        // here-string's newline too).
+        // pi reads a leading `@` as a file to attach even after `--`, so the
+        // task is its stdin, which pi trims (the here-string's newline too).
         ("pi", "pi", vec![], format!("{task}\n")),
     ];
     let mut wrong = Vec::new();
@@ -1881,15 +1881,18 @@ fn a_task_that_begins_with_a_dash_is_the_prompt() {
     );
 }
 
-/// pi fits the window it is told with its own compaction (agents/RULES.md 26):
-/// it compacts past window − reserveTokens, so with the reply cap at
-/// min(its 128000, window/4) the reserve must cover the cap. Unset, pi's
-/// config is as shipped: no contextWindow, no settings.json, no cap override.
+/// pi fits the window it is told (agents/RULES.md 25–26), set where a pi user
+/// sets it: the model's contextWindow and maxTokens in models.json. The reply cap
+/// is min(PI_MAX_OUTPUT_TOKENS or 128000, window/4), and pi compacts past
+/// window − 16384 (its default reserveTokens, which /run.sh leaves alone) keeping
+/// the last 20000 tokens, so a window of 36384 or less is refused. pi itself
+/// lowers each request's max_tokens to what the window has left
+/// (tests/run/context runs that at 100000). Untold, pi assumes its own window and
+/// only the cap is set.
 #[test]
 fn pi_fits_the_window_it_is_told() {
     let stub = r#"cat "$PI_CODING_AGENT_DIR/models.json"
-cat "$PI_CODING_AGENT_DIR/settings.json" 2>/dev/null || echo '{}'
-echo "${PI_MAX_OUTPUT_TOKENS:-unset}""#;
+cat "$PI_CODING_AGENT_DIR/settings.json" 2>/dev/null || echo '{}'"#;
     let parse = |out: &std::process::Output| {
         assert!(
             out.status.success(),
@@ -1900,35 +1903,87 @@ echo "${PI_MAX_OUTPUT_TOKENS:-unset}""#;
         let lines: Vec<&str> = text.lines().collect();
         let models: serde_json::Value = serde_json::from_str(lines[0]).unwrap();
         let settings: serde_json::Value = serde_json::from_str(lines[1]).unwrap();
-        let model = models["providers"]["eval-containers"]["models"][0].clone();
-        (model, settings, lines[2].to_string())
-    };
-    let (model, settings, cap) = parse(&run_with_stub("pi", "pi", stub, None));
-    assert!(
-        model.get("contextWindow").is_none(),
-        "unset must leave pi's window as shipped"
-    );
-    assert_eq!(
-        settings,
-        serde_json::json!({}),
-        "unset must leave pi's compaction as shipped"
-    );
-    assert_eq!(cap, "unset");
-    for window in [1_048_576u64, 131_072, 64_000, 32_000] {
-        let (model, settings, cap) = parse(&run_with_stub("pi", "pi", stub, Some(window)));
-        assert_eq!(model["contextWindow"], window);
-        let cap: u64 = cap.parse().unwrap();
-        assert_eq!(cap, (window / 4).min(128_000), "window {window}: reply cap");
-        let reserve = settings["compaction"]["reserveTokens"].as_u64().unwrap();
+        assert_eq!(
+            settings,
+            serde_json::json!({}),
+            "pi's compaction settings stay as shipped"
+        );
+        let provider = &models["providers"]["eval-containers"];
+        assert_eq!(provider["api"], "openai-completions");
+        assert!(provider["baseUrl"].is_string() && provider["apiKey"].is_string());
+        let model = provider["models"][0].clone();
         assert!(
-            window - reserve + cap <= window,
-            "window {window}: compaction point + reply cap overflows"
+            model["id"].is_string() && model["id"] == model["name"],
+            "{model}"
+        );
+        model
+    };
+    // Unset, or set empty as run-agent passes it when the launch has none.
+    for model in [
+        parse(&run_with_stub("pi", "pi", stub, None)),
+        parse(&run_with_stub_env(
+            "pi",
+            "pi",
+            stub,
+            None,
+            Some(("EVAL_MODEL_CONTEXT_WINDOW", "")),
+        )),
+    ] {
+        assert!(
+            model.get("contextWindow").is_none(),
+            "unset must leave pi's window as shipped"
+        );
+        assert_eq!(model["maxTokens"], 128_000);
+    }
+    for window in [999_999_999u64, 1_048_576, 131_072, 64_000, 36_385] {
+        let model = parse(&run_with_stub("pi", "pi", stub, Some(window)));
+        assert_eq!(model["contextWindow"], window);
+        let cap = model["maxTokens"].as_u64().unwrap();
+        assert_eq!(cap, (window / 4).min(128_000), "window {window}: reply cap");
+    }
+    // A launch's own cap is kept when it fits, told or not, and lowered to
+    // window/4 when it does not; one that is not 1-9 digits means 128000.
+    for (window, set, cap) in [
+        (Some(1_048_576), "32000", 32_000),
+        (None, "32000", 32_000),
+        (Some(131_072), "64000", 32_768),
+        (Some(1_048_576), "lots", 128_000),
+        (Some(1_048_576), "9223372036854775808", 128_000),
+    ] {
+        let out = run_with_stub_env(
+            "pi",
+            "pi",
+            stub,
+            window,
+            Some(("PI_MAX_OUTPUT_TOKENS", set)),
+        );
+        assert_eq!(
+            parse(&out)["maxTokens"],
+            cap,
+            "PI_MAX_OUTPUT_TOKENS={set}, window {window:?}"
         );
     }
-    assert_eq!(
-        run_with_stub("pi", "pi", stub, Some(16_384)).status.code(),
-        Some(2)
-    );
+    for window in [36_384, 16_384, 1_000_000_000] {
+        assert_eq!(
+            run_with_stub("pi", "pi", stub, Some(window)).status.code(),
+            Some(2),
+            "window {window} must be refused"
+        );
+    }
+    for window in ["0", "lots", "-5"] {
+        let out = run_with_stub_env(
+            "pi",
+            "pi",
+            stub,
+            None,
+            Some(("EVAL_MODEL_CONTEXT_WINDOW", window)),
+        );
+        assert_eq!(
+            out.status.code(),
+            Some(2),
+            "window {window:?} must be refused"
+        );
+    }
 }
 
 /// opencode fits the window it is told (agents/RULES.md 25–26): the model's
@@ -2608,14 +2663,6 @@ fn claude_code_betas_follow_the_launch() {
             assert_eq!(betas(Some(v)), v, "{a}: a launch's {v} reaches Claude Code");
         }
     }
-}
-
-#[test]
-fn pi_reply_cap_is_raised() {
-    let dockerfile = repo_root().join("containers/agents/pi/Dockerfile");
-    assert!(fs::read_to_string(dockerfile).unwrap().contains(
-        r#"? "max_tokens" : "max_completion_tokens"] = Number(process.env.PI_MAX_OUTPUT_TOKENS) || 128000;"#
-    ));
 }
 
 // The eval.benchmark.internet label <-> ENV EVAL_INTERNET agreement contract
