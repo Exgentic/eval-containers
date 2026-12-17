@@ -25,6 +25,8 @@
 #   /usr/local/bin/run-agent         shared agent launcher (rule 7 allow-list, one home)
 #   /usr/local/bin/start-edge        shared edge bring-up (edge rules 1/6/10, one home)
 #   /usr/local/bin/write-result      final result writer
+#   /usr/local/bin/run-verifier      runs /grade.sh under the benchmark's verifier limit
+#   /usr/local/bin/proc-record       the process record a bound leaves when it fires
 #   /usr/local/bin/materialize-task  per-task setup helper
 #   /usr/local/bin/reap-sidecars     post-run sidecar reaper (k8s shareProcessNamespace)
 #   /root/tasks/                     benchmark task data (mode 0700 root-only)
@@ -95,6 +97,8 @@ COPY --link runner/run-agent        /usr/local/bin/run-agent
 COPY --link runner/edge-env         /usr/local/bin/edge-env
 COPY --link runner/start-edge       /usr/local/bin/start-edge
 COPY --link runner/write-result     /usr/local/bin/write-result
+COPY --link runner/run-verifier     /usr/local/bin/run-verifier
+COPY --link runner/proc-record      /usr/local/bin/proc-record
 COPY --link entrypoint/eval-materialize-task /usr/local/bin/materialize-task
 COPY --link entrypoint/reap-sidecars         /usr/local/bin/reap-sidecars
 
@@ -105,6 +109,8 @@ RUN chmod 0755 /usr/local/bin/gosu \
               /usr/local/bin/run-agent \
               /usr/local/bin/start-edge \
               /usr/local/bin/write-result \
+              /usr/local/bin/run-verifier \
+              /usr/local/bin/proc-record \
               /usr/local/bin/materialize-task \
               /usr/local/bin/reap-sidecars
 

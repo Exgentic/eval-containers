@@ -56,6 +56,7 @@ overrides the env var.
 | `--agent-version <v>` | `EVAL_AGENT_VERSION` | upstream CLI version inside the image |
 | `--litellm-version <v>` | `EVAL_LITELLM_VERSION` | LiteLLM version inside the image |
 | `--timeout <secs>` | `EVAL_TIMEOUT` | default `300` |
+| `--idle-timeout <secs>` | `EVAL_IDLE_TIMEOUT` | default `1800`; `0` is off |
 | `--max-budget <usd>` | `EVAL_MODEL_MAX_BUDGET` | hard spend cap, enforced by the gateway; default `$1` |
 | `--max-tokens <n>` | `EVAL_MAX_TOKENS` | hard cap on input + output tokens, enforced by the edge (which reads it as `EDGE_MAX_TOKENS`, mapped by `runner/edge-env`); default none |
 | `--output-dir <dir>` | `EVAL_OUTPUT_DIR` | output root; results at `<dir>/<benchmark>/<agent>/<model>/<run-id>/<task>/`; default `./output` (`job`: `runs`) |

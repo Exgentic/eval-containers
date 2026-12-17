@@ -135,6 +135,11 @@ pub struct RunArgs {
     #[arg(long)]
     timeout: Option<u32>,
 
+    /// Seconds with no model call before the agent is stopped and graded
+    /// (maps to $EVAL_IDLE_TIMEOUT; 0 = off). Default: 1800.
+    #[arg(long)]
+    idle_timeout: Option<u32>,
+
     /// Hard cap on model spend in USD for this run (maps to
     /// $EVAL_MODEL_MAX_BUDGET). The litellm proxy enforces it and
     /// returns an error once spend crosses the cap, which crashes
@@ -333,6 +338,9 @@ pub fn execute(registry: &str, args: RunArgs) -> Result<(), String> {
 
     if let Some(timeout) = args.timeout {
         envs.push(("EVAL_TIMEOUT", timeout.to_string()));
+    }
+    if let Some(idle) = args.idle_timeout {
+        envs.push(("EVAL_IDLE_TIMEOUT", idle.to_string()));
     }
     if let Some(budget) = args.max_budget {
         envs.push(("EVAL_MODEL_MAX_BUDGET", budget.to_string()));
@@ -869,6 +877,10 @@ fn run_job(
     if let Some(t) = args.max_tokens {
         helm.push("--set-string".into());
         helm.push(format!("maxTokens={t}"));
+    }
+    if let Some(i) = args.idle_timeout {
+        helm.push("--set-string".into());
+        helm.push(format!("idleTimeout={i}"));
     }
     if let Some(h) = &args.api_key_header {
         helm.push("--set-string".into());

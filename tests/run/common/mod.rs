@@ -2,7 +2,7 @@
 #![allow(dead_code)]
 
 use eval_containers::{bake, naming};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use testcontainers::core::{Mount, WaitFor};
 use testcontainers::runners::AsyncRunner;
 use testcontainers::{ContainerAsync, GenericImage, ImageExt};
@@ -265,6 +265,19 @@ pub async fn start_agent(
     output_dir: &Path,
     extra_env: &[(&str, String)],
 ) -> ContainerAsync<GenericImage> {
+    start_agent_with_mounts(agent, net, mock_host, output_dir, extra_env, &[]).await
+}
+
+/// As `start_agent`, with files bind-mounted over the image's own: `(host path,
+/// container path)`, such as a stub `/run.sh` or `/grade.sh`.
+pub async fn start_agent_with_mounts(
+    agent: &str,
+    net: &str,
+    mock_host: &str,
+    output_dir: &Path,
+    extra_env: &[(&str, String)],
+    mounts: &[(PathBuf, &str)],
+) -> ContainerAsync<GenericImage> {
     // We use the agents-smoke EVAL image (NOT the bare agent image): its
     // ENTRYPOINT is core/entrypoint/eval-entrypoint.sh which handles
     // user creation + install.sh + `su` into non-root. The bare agent
@@ -329,6 +342,12 @@ pub async fn start_agent(
     .with_env_var("GEMINI_API_KEY", "sk-proxy");
     for (k, v) in extra_env {
         req = req.with_env_var(*k, v.clone());
+    }
+    for (host, path) in mounts {
+        req = req.with_mount(Mount::bind_mount(
+            host.to_str().expect("utf8 mount path"),
+            *path,
+        ));
     }
     req.start().await.unwrap_or_else(|e| {
         panic!(
