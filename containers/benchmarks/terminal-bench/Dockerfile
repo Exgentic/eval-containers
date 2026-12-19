@@ -9,7 +9,8 @@
 # overlays the eval pipeline on it (TASK_BASE = the env image).
 #
 # We add ONLY: the instruction (TASK), a root-only copy of the test harness, the
-# grader, and the entrypoint. The gold solution is NEVER baked, and the raw tests
+# grader, the entrypoint, and the license + attribution (from the `pipeline`
+# context, this directory). The gold solution is NEVER baked, and the raw tests
 # are root-only (chmod 700) — the agent can read neither the answer nor the tests
 # (benchmarks/RULES.md rule 9 / 24g; see core/oracle, solution.sh).
 ARG TASK_BASE
@@ -41,6 +42,10 @@ ENV EVAL_BENCHMARK=tbench \
 # chart default applies.
 ARG EVAL_AGENT_TIMEOUT
 LABEL eval.benchmark.timeout="${EVAL_AGENT_TIMEOUT}"
+
+# The license and attribution of the data this image carries
+# (benchmarks/RULES.md 30b), root-only: the agent needs neither (rule 5).
+COPY --from=pipeline --chmod=0600 LICENSE ATTRIBUTION.md /licenses/
 
 # Give the agent its workspace. terminal-bench tasks are authored for agent=root
 # (daytona) and ship /app root-owned, but the eval pipeline runs the agent

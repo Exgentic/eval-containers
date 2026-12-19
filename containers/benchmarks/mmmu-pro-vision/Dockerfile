@@ -64,6 +64,10 @@ LABEL eval.benchmark.url="https://github.com/MMMU-Benchmark/MMMU/tree/main/mmmu-
 LABEL eval.benchmark.license="Apache-2.0"
 LABEL eval.benchmark.paper="https://arxiv.org/abs/2409.02813"
 
+# The license and attribution of the data this image carries
+# (benchmarks/RULES.md 30b), root-only: the agent needs neither (rule 5).
+COPY --chmod=0600 LICENSE ATTRIBUTION.md /licenses/
+
 COPY --from=data /tasks /tasks
 ENV EVAL_BENCHMARK=mmmu-pro-vision
 ENV EVAL_MMMU_PRO_SETTING=vision

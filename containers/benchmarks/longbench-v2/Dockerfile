@@ -34,6 +34,11 @@ LABEL eval.benchmark.data_revision="${BENCHMARK_VERSION}"
 LABEL eval.benchmark.url="https://huggingface.co/datasets/zai-org/LongBench-v2"
 LABEL eval.benchmark.license="Apache-2.0"
 LABEL eval.benchmark.paper="https://arxiv.org/abs/2412.15204"
+
+# The license and attribution of the data this image carries
+# (benchmarks/RULES.md 30b), root-only: the agent needs neither (rule 5).
+COPY --chmod=0600 LICENSE ATTRIBUTION.md /licenses/
+
 ENV EVAL_BENCHMARK=longbench-v2
 # The single-container bundle reads no compose file or preset, so the image
 # carries the same bound (5 tries of 600 s); a caller's EVAL_TIMEOUT wins.

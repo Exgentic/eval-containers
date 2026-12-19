@@ -55,6 +55,11 @@ LABEL eval.benchmark.upstream_base="public.ecr.aws/d3j8x8q7/swe-bench-202605 (pe
 ARG EVAL_TASK_ID
 ARG DEEPSWE_REF
 LABEL eval.benchmark.data_revision="${DEEPSWE_REF}"
+
+# The license and attribution of the data this image carries
+# (benchmarks/RULES.md 30b), root-only: the agent needs neither (rule 5).
+COPY --from=pipeline --chmod=0600 LICENSE ATTRIBUTION.md /licenses/
+
 ENV EVAL_BENCHMARK=deepswe \
     EVAL_TASK_ID=${EVAL_TASK_ID} \
     DEEPSWE_TASK=${EVAL_TASK_ID} \

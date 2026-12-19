@@ -17,6 +17,11 @@ LABEL eval.benchmark.env="shared-env"
 LABEL eval.platforms="linux/amd64"
 LABEL eval.benchmark.internet="false"
 ENV EVAL_INTERNET=false
+
+# The license and attribution of the data this image carries
+# (benchmarks/RULES.md 30b), root-only: the agent needs neither (rule 5).
+COPY --chmod=0600 LICENSE ATTRIBUTION.md /licenses/
+
 ENV EVAL_BENCHMARK=osworld-verified-offline
 
 # The tasks keep the order they have in osworld-verified, so a task's number

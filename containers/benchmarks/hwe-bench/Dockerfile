@@ -49,6 +49,11 @@ ENV EVAL_INTERNET=${EVAL_INTERNET}
 LABEL eval.benchmark.data_revision="82a42e0a05719366a326e09ddc668ea0d46c91f6"
 LABEL eval.benchmark.url="https://github.com/pku-liang/hwe-bench"
 LABEL eval.benchmark.paper="https://arxiv.org/abs/2604.14709"
+
+# The license and attribution of the data this image carries
+# (benchmarks/RULES.md 30b), root-only: the agent needs neither (rule 5).
+COPY --chmod=0600 LICENSE ATTRIBUTION.md /licenses/
+
 ENV EVAL_BENCHMARK=hwe-bench
 
 # python3 runs the grader (stdlib-only) and extracts the dataset row; curl fetches
