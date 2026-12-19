@@ -1,0 +1,8 @@
+# Layered by deploy/kind/run.sh: an offline benchmark's way out is the
+# eval-gateway Service deploy/kind/create.sh runs (#753). It is one of this
+# repo's gateways, so `url` is set; a values file naming a provider instead
+# sets `url: ""`.
+offlineGateway:
+  podSelector: { app: eval-gateway }
+  port: 4000
+  url: http://eval-gateway:4000
