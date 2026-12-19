@@ -28,7 +28,10 @@ provider (`eval-containers`) whose `baseUrl` is `$OPENAI_BASE_URL` and whose
 `maxTokens`, its reply cap, is `$PI_MAX_OUTPUT_TOKENS` (default 128000, as
 opencode's is; set it through the launch's agent env): pi's own default for a
 custom model is 16384, and a reasoning model that spends that thinking cuts its
-reply short. A pi extension, `bash-timeout.js`, loaded with `-e`, gives a bash
+reply short. The model's `input` is `["text", "image"]`: pi takes a custom model
+without it as text-only and replaces every image its `read` tool returns with
+"(tool image omitted: model does not support images)", which leaves it blind on
+OSWorld's screenshots and SWE-bench Multimodal's images. A pi extension, `bash-timeout.js`, loaded with `-e`, gives a bash
 call the model starts without a positive timeout one of 600 s: pi's bash tool has
 no default, so a command that never returns (a watch-mode test runner, a
 deadlocked script) otherwise holds the task until `EVAL_TIMEOUT` (#744). The bash
