@@ -1916,6 +1916,9 @@ cat "$PI_CODING_AGENT_DIR/settings.json" 2>/dev/null || echo '{}'"#;
             model["id"].is_string() && model["id"] == model["name"],
             "{model}"
         );
+        // Untold, pi takes a custom model as text-only and replaces every image
+        // its read tool returns with "tool image omitted": blind on OSWorld.
+        assert_eq!(model["input"], serde_json::json!(["text", "image"]));
         model
     };
     // Unset, or set empty as run-agent passes it when the launch has none.
