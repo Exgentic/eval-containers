@@ -25,10 +25,7 @@ RUN npm install -g --ignore-scripts @opencode/cli@${AGENT_VERSION} \
 RUN cat > /opt/agent/install.sh <<'I' && chmod +x /opt/agent/install.sh && echo "${AGENT_VERSION}" > /opt/agent/VERSION
 #!/bin/bash
 set -euo pipefail
-# opencode is a native binary, which runs on no node. node, npm and npx are
-# linked only where the base has no node (core/agent-base-node).
-/opt/agent/link-node.sh
-ln -sf /opt/agent/node/bin/opencode /usr/local/bin/opencode
+/opt/agent/link-node.sh opencode
 # opencode's search tools use a system `rg`; with none they download ripgrep at
 # first use, which a run with no internet cannot do. Best-effort: install.sh must
 # work on any base (rule 11), offline or without apt-get.

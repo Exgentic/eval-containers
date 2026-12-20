@@ -33,7 +33,7 @@ export GEMINI_SANDBOX=false
 # threshold already set is kept, and a file that isn't plain JSON is left alone.
 if [ -n "${EVAL_MODEL_CONTEXT_WINDOW:-}" ]; then
   mkdir -p "$HOME/.gemini"
-  node -e 'const fs=require("fs"), f=process.argv[1];
+  /opt/agent/node/bin/node -e 'const fs=require("fs"), f=process.argv[1];
 let s = {};
 try { s = JSON.parse(fs.readFileSync(f, "utf8")); } catch (e) {
   if (e.code !== "ENOENT") { console.error(`gemini-cli: ${f} is not plain JSON, left alone`); process.exit(0); }

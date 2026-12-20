@@ -1,6 +1,7 @@
 # syntax=docker/dockerfile:1
 # Shared base for node-runtime agents (Rule 11a).
-# Provides: apt-retry wrapper, node tarball install with arch detect, /opt/agent skeleton.
+# Provides: apt-retry wrapper, node tarball install with arch detect, /opt/agent skeleton,
+# and /opt/agent/link-node.sh, which every node agent's install.sh runs.
 # Pin platform: benchmark bases are amd64 (python:3.12-slim pulls amd64
 # by default on our build hosts), so the combo runtime is amd64. Node
 # binaries COPYd from here into the combo must match that arch or fail
@@ -61,14 +62,12 @@ RUN npm config set fetch-retries 10 --global && \
 #   tar       CVE-2026-23745/.../31802    (fixed >= 7.5.11)
 RUN npm install -g --fetch-retries 10 npm@11.17.0
 # Every node agent's install.sh runs this inside the benchmark image
-# (core/combination.Dockerfile), naming the agent's node CLIs. The benchmark's
-# grader runs after the agent in that same container, so the benchmark's node,
-# npm and npx are never replaced or shadowed (agents rule 15): this Node 22 over
-# deepswe's Node 24 broke the repo's own tests. Where run-agent's PATH has no node
-# and /usr/local/bin holds no node link (a dangling one included), the three are
-# linked, so the model's shell has a node; where it has one, none is, and that
-# node never runs this npm, which needs Node 20+. Each CLI named is started by
-# this node by path, whatever node the PATH has: pi needs 22.19 or later.
+# (core/combination.Dockerfile), naming the agent's CLIs. The grader runs there
+# after the agent, so the benchmark's node, npm and npx are never replaced or
+# shadowed (agents rule 15): they are linked only where run-agent's PATH has no
+# node and /usr/local/bin has no node link, dangling or not. A CLI that is a node
+# script is started by this node, with its shebang's flags, whatever node the
+# PATH has (pi needs 22.19 or later); a native binary is linked.
 RUN cat > /opt/agent/link-node.sh <<'L' && chmod +x /opt/agent/link-node.sh
 #!/bin/bash
 set -euo pipefail
@@ -79,13 +78,21 @@ if ! PATH=/usr/local/bin:/usr/local/sbin:/usr/sbin:/usr/bin:/sbin:/bin command -
   done
 fi
 for b in "$@"; do
+  f=/opt/agent/node/bin/$b
+  [ -e "$f" ] || { echo "link-node.sh: no $f" >&2; exit 1; }
   rm -f "/usr/local/bin/$b"
-  printf '#!/bin/sh\nexec /opt/agent/node/bin/node /opt/agent/node/bin/%s "$@"\n' "$b" > "/usr/local/bin/$b"
-  chmod 755 "/usr/local/bin/$b"
+  line=
+  read -r line < "$f" || true
+  case $line in
+    '#!/usr/bin/env node'*|'#!/usr/bin/env -S node'*)
+      printf '#!/bin/sh\nexec /opt/agent/node/bin/node%s %s "$@"\n' "${line#*node}" "$f" > "/usr/local/bin/$b"
+      chmod 755 "/usr/local/bin/$b" ;;
+    *) ln -s "$f" "/usr/local/bin/$b" ;;
+  esac
 done
 L
 
-# Default skeleton: subclass agent Dockerfiles overwrite both.
+# Default skeletons: subclass agent Dockerfiles overwrite install.sh and /run.sh.
 RUN cat > /opt/agent/install.sh <<'I' && chmod +x /opt/agent/install.sh
 #!/bin/bash
 exec /opt/agent/link-node.sh

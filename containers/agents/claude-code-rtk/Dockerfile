@@ -51,9 +51,7 @@ RUN mkdir -p /opt/agent/bin \
 RUN cat > /opt/agent/install.sh <<'I' && chmod +x /opt/agent/install.sh
 #!/bin/bash
 set -euo pipefail
-# claude is a native binary, which runs on no node.
-/opt/agent/link-node.sh
-ln -sf /opt/agent/node/bin/claude /usr/local/bin/claude
+/opt/agent/link-node.sh claude
 ln -sf /opt/agent/bin/rtk /usr/local/bin/rtk
 I
 
