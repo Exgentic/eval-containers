@@ -2619,6 +2619,7 @@ fn claude_code_ends_options_before_the_task() {
 /// node agent's shipped install.sh runs here in a sandbox, its fixed prefixes
 /// re-rooted, and its /run.sh never calls node by name.
 #[test]
+#[cfg(unix)]
 fn node_agents_keep_the_benchmarks_node() {
     use std::os::unix::fs::{PermissionsExt, symlink};
     let heredoc = |df: &str, open: &str, end: &str| -> Option<String> {
@@ -2632,7 +2633,8 @@ fn node_agents_keep_the_benchmarks_node() {
         fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
     };
     let script = |path: &Path, body: &str| exe(path, format!("#!/bin/sh\n{body}\n").as_bytes());
-    let t = std::env::temp_dir().join(format!("ec-node-{}", std::process::id()));
+    // Under /tmp, not $TMPDIR: the re-rooted scripts take the path unquoted.
+    let t = Path::new("/tmp").join(format!("ec-node-{}", std::process::id()));
     let _ = fs::remove_dir_all(&t);
     let root = t.to_str().unwrap();
     // The helper looks for the benchmark's node on the PATH the agent runs with.
@@ -2684,8 +2686,13 @@ fn node_agents_keep_the_benchmarks_node() {
     };
     // Through sh, so macOS does not vet each new wrapper.
     let runs = |cli: &str| {
+        let wrapper = bin.join(cli);
+        let mode = fs::metadata(&wrapper).unwrap().permissions().mode();
+        assert_eq!(mode & 0o111, 0o111, "{cli} is not executable");
+        let text = fs::read_to_string(&wrapper).unwrap();
+        assert!(text.starts_with("#!/bin/sh\n"), "{cli}: {text}");
         let out = std::process::Command::new("sh")
-            .arg(bin.join(cli))
+            .arg(&wrapper)
             .arg("--version")
             .env_clear()
             .env(
@@ -2694,6 +2701,11 @@ fn node_agents_keep_the_benchmarks_node() {
             )
             .output()
             .unwrap();
+        assert!(
+            out.status.success(),
+            "{cli}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
         String::from_utf8_lossy(&out.stdout).trim().to_string()
     };
     let at = |cli: &str| agent_bin.join(cli).display().to_string();
