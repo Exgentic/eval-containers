@@ -531,23 +531,122 @@ func TestConcurrentCallsProduceOneValidRecordEach(t *testing.T) {
 	}
 }
 
-func TestOversizeBodiesAreClippedAndFlagged(t *testing.T) {
+// A body past the cap keeps its start and its end, and says between them how
+// much it dropped: a request carries its newest turn last, and a stream says
+// how it ended — its stop reason, its usage, `[DONE]` — in its last events.
+func TestOversizeBodiesKeepTheirStartAndEnd(t *testing.T) {
+	sent := "start" + strings.Repeat("y", 4096) + "end"
 	edge, _, _ := edgeAgainst(t, func(w http.ResponseWriter, _ *http.Request) {
-		_, _ = w.Write([]byte(strings.Repeat("y", 4096)))
+		_, _ = w.Write([]byte(sent))
 	})
 	prev := maxRecord
 	maxRecord = 128
 	defer func() { maxRecord = prev }()
 
-	post(t, edge.URL+"/openai/v1/chat/completions",
-		`{"model":"p","pad":"`+strings.Repeat("x", 4096)+`"}`, nil).Body.Close()
+	req := `{"model":"p","pad":"` + strings.Repeat("x", 4096) + `","newest":"turn"}`
+	post(t, edge.URL+"/openai/v1/chat/completions", req, nil).Body.Close()
 
 	c := records(t)[0]
 	if !c.Truncated {
 		t.Error("an oversize exchange was recorded without the truncated flag")
 	}
-	if len(c.Request) > maxRecord {
-		t.Errorf("recorded request is %d bytes, cap is %d", len(c.Request), maxRecord)
+	if c.RequestBytes != len(req) || c.ResponseBytes != len(sent) {
+		t.Errorf("recorded sizes = %d / %d, want what crossed: %d / %d",
+			c.RequestBytes, c.ResponseBytes, len(req), len(sent))
+	}
+	for _, b := range []struct{ what, rec, sent string }{
+		{"request", c.Request, req},
+		{"response", c.Response, sent},
+	} {
+		mark := fmt.Sprintf("\n\n: edge: %d bytes not recorded (EDGE_MAX_RECORD_BYTES)\n\n", len(b.sent)-maxRecord)
+		head := strings.Index(b.rec, mark)
+		if head <= 0 || head >= maxRecord {
+			t.Errorf("the recorded %s does not say where and how much it dropped: %q", b.what, b.rec)
+			continue
+		}
+		// The cap's worth of the body, its start and its end, and nothing else.
+		if want := b.sent[:head] + mark + b.sent[len(b.sent)-(maxRecord-head):]; b.rec != want {
+			t.Errorf("recorded %s = %q, want %q", b.what, b.rec, want)
+		}
+	}
+}
+
+// The 46ab terminal-bench adaptive-rejection-sampler call: GLM streamed one
+// 128000-token reply as 11.4 MB of SSE, in reasoning deltas of about 260
+// bytes, and said how it ended only in its last three events. Kept to its
+// first 8 MiB, the record read as a stalled call with no tokens, and a token
+// or cost cap counted none of it.
+func TestALongStreamStillSaysHowItEndedAndWhatItCost(t *testing.T) {
+	prev := maxRecord
+	maxRecord = 64 << 10
+	defer func() { maxRecord = prev }()
+
+	const chunk = `data: {"id":"chatcmpl-1","object":"chat.completion.chunk","model":"glm","choices":[`
+	delta := chunk + `{"index":0,"delta":{"reasoning_content":"Then the envelope must stay log-concave, so "},"finish_reason":null}]}` + "\n\n"
+	end := chunk + `{"finish_reason":"length","index":0,"delta":{}}]}` + "\n\n" +
+		chunk + `{"index":0,"delta":{},"finish_reason":null}],"usage":{"completion_tokens":128000,"prompt_tokens":311679,` +
+		`"completion_tokens_details":{"reasoning_tokens":128000},"prompt_tokens_details":{"cached_tokens":301952}}}` + "\n\n" +
+		"data: [DONE]\n\n"
+	deltas := maxRecord * 7 / 5 / len(delta) // 11.4 MB against 8 MiB
+	edge, _, _ := edgeAgainst(t, func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("content-type", "text/event-stream")
+		for i := 0; i < deltas; i++ {
+			_, _ = io.WriteString(w, delta)
+			w.(http.Flusher).Flush()
+		}
+		_, _ = io.WriteString(w, end)
+	})
+	maxTokens = 1 << 30 // a cap far off, so the edge counts what the call cost
+
+	resp := post(t, edge.URL+"/openai/v1/chat/completions", `{"model":"p","stream":true}`, nil)
+	served, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+
+	whole := strings.Repeat(delta, deltas) + end
+	if string(served) != whole {
+		t.Fatalf("the agent was served %d bytes of a %d-byte stream", len(served), len(whole))
+	}
+	c := records(t)[0]
+	if !c.Truncated || c.ResponseBytes != len(whole) {
+		t.Errorf("recorded truncated=%v response_bytes=%d, want true and %d", c.Truncated, c.ResponseBytes, len(whole))
+	}
+	if !strings.HasPrefix(c.Response, delta) || !strings.HasSuffix(c.Response, end) {
+		t.Errorf("the record lost how the stream began or ended; it ends:\n%s", c.Response[max(len(c.Response)-600, 0):])
+	}
+	spendMu.Lock()
+	got := spent
+	spendMu.Unlock()
+	if want := (usage{in: 311679 - 301952, cacheRead: 301952, out: 128000}); got != want {
+		t.Errorf("the cap counted %+v, want %+v", got, want)
+	}
+}
+
+// Every wire's usage outlives the cut: Anthropic's is split between its first
+// event and its last, the other wires put theirs at the end.
+func TestEveryWireCountsAStreamLongerThanTheRecord(t *testing.T) {
+	pad := `data: {"pad":"` + strings.Repeat("x", 200) + `"}` + "\n\n"
+	for _, c := range wireCases {
+		t.Run(c.name, func(t *testing.T) {
+			prev := maxRecord
+			maxRecord = 2048
+			defer func() { maxRecord = prev }()
+			edge, _, _ := edgeAgainst(t, serveSSE(append([]string{c.sse[0], strings.Repeat(pad, 20)}, c.sse[1:]...)))
+			maxTokens = 1 << 20
+
+			resp := post(t, edge.URL+c.streamPath(), c.req, nil)
+			_, _ = io.Copy(io.Discard, resp.Body)
+			resp.Body.Close()
+
+			if !records(t)[0].Truncated {
+				t.Fatal("the stream fit in the record, so this proves nothing")
+			}
+			spendMu.Lock()
+			got := spent
+			spendMu.Unlock()
+			if got.in != fixtureIn || got.out != fixtureOut {
+				t.Errorf("run totals = %+v, want %d in / %d out", got, fixtureIn, fixtureOut)
+			}
+		})
 	}
 }
 
@@ -756,8 +855,8 @@ func TestOversizeRequestIsRefusedNotForwardedUnpinned(t *testing.T) {
 	maxRequest = 256
 	defer func() { maxRequest = prev }()
 
-	resp := post(t, edge.URL+"/openai/v1/chat/completions",
-		`{"model":"p","pad":"`+strings.Repeat("x", 4096)+`"}`, nil)
+	body := `{"model":"p","pad":"` + strings.Repeat("x", 4096) + `"}`
+	resp := post(t, edge.URL+"/openai/v1/chat/completions", body, nil)
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusRequestEntityTooLarge {
@@ -766,8 +865,10 @@ func TestOversizeRequestIsRefusedNotForwardedUnpinned(t *testing.T) {
 	if upstreamCalls != 0 {
 		t.Error("an unpinnable request was forwarded upstream anyway — model authority broken")
 	}
-	if c := records(t)[0]; c.Status != http.StatusRequestEntityTooLarge || !c.Truncated {
-		t.Errorf("refusal recorded as status=%d truncated=%v", c.Status, c.Truncated)
+	// The record keeps none of the request, so its size is all it can say of it.
+	if c := records(t)[0]; c.Status != http.StatusRequestEntityTooLarge || !c.Truncated || c.RequestBytes != len(body) {
+		t.Errorf("refusal recorded as status=%d truncated=%v request_bytes=%d, want 413, true, %d",
+			c.Status, c.Truncated, c.RequestBytes, len(body))
 	}
 }
 
@@ -1117,6 +1218,8 @@ func TestEveryWireSavesTheWholeExchange(t *testing.T) {
 				t.Errorf("recorded status = %d", rec.Status)
 			case rec.Truncated:
 				t.Error("a small exchange was recorded as truncated")
+			case rec.RequestBytes != len(c.req) || rec.ResponseBytes != len(c.resp):
+				t.Errorf("recorded sizes = %d / %d, want %d / %d", rec.RequestBytes, rec.ResponseBytes, len(c.req), len(c.resp))
 			case rec.StartUnix <= 0 || rec.TotalMs < 0:
 				t.Errorf("record timing = start %v total %v", rec.StartUnix, rec.TotalMs)
 			case len(rec.Chunks) == 0:

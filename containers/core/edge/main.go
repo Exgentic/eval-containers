@@ -52,6 +52,11 @@ type call struct {
 	Chunks    [][2]float64      `json:"chunks"` // [ms since request start, bytes]
 	Truncated bool              `json:"truncated,omitempty"`
 	Retries   int               `json:"retries,omitempty"`
+	// The request's and the response's real sizes: what tells a reader how
+	// much a truncated record left out, and all the edge's own 413 keeps of
+	// the request it refused.
+	RequestBytes  int `json:"request_bytes,omitempty"`
+	ResponseBytes int `json:"response_bytes,omitempty"`
 	// What this call cost, when anything knew: the upstream's own figure if it
 	// reported one, else the tokens at the configured prices. The tokens are in
 	// the response already — this is the one number that is not.
@@ -499,11 +504,45 @@ func capNotice() string {
 	return ", no cap"
 }
 
-func clip(b []byte) (string, bool) {
-	if len(b) > maxRecord {
-		return string(b[:maxRecord]), true
+// kept is one body as the record holds it: whole while it fits in maxRecord,
+// else its first three quarters of that and its last quarter. The end is what a
+// cut must not lose: a stream says how it ended there — its stop reason, its
+// usage, `[DONE]` — and a request carries its newest turn there. Written as the
+// body passes, so a stream is never held whole.
+type kept struct {
+	head, tail bytes.Buffer
+	size       int // the whole body, kept or not
+}
+
+func (k *kept) Write(p []byte) {
+	k.size += len(p)
+	last := maxRecord / 4
+	n := min(len(p), max(maxRecord-last-k.head.Len(), 0))
+	k.head.Write(p[:n])
+	if p = p[n:]; len(p) >= last {
+		k.tail.Reset()
+		p = p[len(p)-last:]
 	}
-	return string(b), false
+	k.tail.Write(p)
+	k.tail.Next(max(k.tail.Len()-last, 0))
+}
+
+// text is the record's copy, and whether it is less than the body. A cut is
+// marked where it is, on a line of its own: an SSE comment, which every stream
+// reader skips, and nothing a JSON reader could take for part of the body.
+func (k *kept) text() (string, bool) {
+	dropped := k.size - k.head.Len() - k.tail.Len()
+	if dropped == 0 {
+		return k.head.String() + k.tail.String(), false
+	}
+	return fmt.Sprintf("%s\n\n: edge: %d bytes not recorded (EDGE_MAX_RECORD_BYTES)\n\n%s",
+		k.head.Bytes(), dropped, k.tail.Bytes()), true
+}
+
+func clip(b []byte) (string, bool) {
+	var k kept
+	k.Write(b)
+	return k.text()
 }
 
 func record(c call) {
@@ -628,6 +667,8 @@ func handle(w http.ResponseWriter, r *http.Request) {
 			Path: r.URL.Path, Wire: wire, StartUnix: float64(start.UnixNano()) / 1e9,
 			Model: model, Headers: safeHeaders(r.Header), RespHead: map[string]string{},
 			Status: http.StatusRequestEntityTooLarge, Truncated: true, TotalMs: msSince(start),
+			// As the agent declared it: past the cap the body is not read on.
+			RequestBytes: int(max(r.ContentLength, 0)),
 		}
 		record(c)
 		return
@@ -651,6 +692,7 @@ func handle(w http.ResponseWriter, r *http.Request) {
 	c := call{
 		Path: r.URL.Path, Wire: wire, StartUnix: float64(start.UnixNano()) / 1e9,
 		Model: model, Headers: safeHeaders(r.Header), RespHead: map[string]string{},
+		RequestBytes: len(agentBody),
 	}
 	c.Request, c.Truncated = clip(agentBody)
 
@@ -681,18 +723,14 @@ func handle(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(resp.StatusCode)
 	c.Status = resp.StatusCode
 
-	var body bytes.Buffer
+	var body kept
 	buf := make([]byte, 32*1024)
 	flusher, _ := w.(http.Flusher)
 	for {
 		n, rerr := resp.Body.Read(buf)
 		if n > 0 {
 			chunk := buf[:n]
-			if body.Len() < maxRecord {
-				body.Write(chunk)
-			} else {
-				c.Truncated = true
-			}
+			body.Write(chunk)
 			c.Chunks = append(c.Chunks, [2]float64{msSince(start), float64(n)})
 			if _, werr := w.Write(chunk); werr != nil {
 				break
@@ -707,10 +745,14 @@ func handle(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	c.Response = body.String()
+	var cut bool
+	c.Response, cut = body.text()
+	c.ResponseBytes, c.Truncated = body.size, c.Truncated || cut
 	c.TotalMs = msSince(start)
 	// Only when something asked for it: reading usage means parsing the whole
-	// response, which a run that priced nothing and capped nothing need not pay.
+	// record, which a run that priced nothing and capped nothing need not pay.
+	// The record is enough: a cut keeps a stream's first and last events, where
+	// every wire reports what the call used.
 	if capped() || priced() {
 		c.CostUSD = spend(c.Response, chargedFor(resp.Header))
 	}
