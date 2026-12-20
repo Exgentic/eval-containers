@@ -323,6 +323,50 @@ async fn an_errored_attempt_is_recorded_not_signalled() {
     let _ = std::fs::remove_dir_all(dir.parent().expect("run directory"));
 }
 
+/// Rule 17's `timeout`, for an agent that ignores the TERM at its deadline:
+/// `timeout -k 30` KILLs it 30 s later, and the KILL ends `timeout` too, so the
+/// agent exits 137, not 124. A pi run on cybergym ran 16,833 s against its
+/// 16,800 s limit that way and was recorded `agent exited 137`. An agent killed
+/// before its deadline, out of memory say, exits 137 too, and that one did not
+/// time out. Both run in one directory, as aider-polyglot's second round does, so
+/// the first's timeout must not carry over to the second.
+#[tokio::test]
+#[ignore]
+async fn an_agent_killed_at_its_deadline_timed_out() {
+    ensure_image();
+    let dir = task_dir("deadline");
+    let result = dir.join("agent/result.json");
+
+    in_dir(
+        &dir,
+        r#"mkdir -p /output/agent /output/task /output/model
+         printf '#!/bin/bash\ntrap "" TERM\nwhile :; do sleep 1; done\n' > /run.sh
+         TIMEOUT=1 /usr/local/bin/run-agent
+         TASK_ID=0 BENCHMARK=agents-smoke AGENT=mock /usr/local/bin/write-result"#,
+    )
+    .await;
+    let stubborn = read(&result);
+    assert!(
+        stubborn.contains(r#""exit_code":137"#) && stubborn.contains(r#""error":"timeout""#),
+        "an agent KILLed after ignoring its deadline's TERM was not recorded as a timeout: {stubborn}"
+    );
+
+    in_dir(
+        &dir,
+        r#"printf '#!/bin/bash\nkill -KILL $$\n' > /run.sh
+         TIMEOUT=300 /usr/local/bin/run-agent
+         TASK_ID=0 BENCHMARK=agents-smoke AGENT=mock /usr/local/bin/write-result"#,
+    )
+    .await;
+    let killed = read(&result);
+    assert!(
+        killed.contains(r#""error":"agent exited 137""#),
+        "an agent killed long before its deadline was recorded as a timeout: {killed}"
+    );
+
+    let _ = std::fs::remove_dir_all(dir.parent().expect("run directory"));
+}
+
 /// The launcher empties the directory it is given, so being given the wrong one
 /// is the expensive mistake: a mount with no subPath, or a path composed a level
 /// short, would take every other run on the volume. Every surface passes through

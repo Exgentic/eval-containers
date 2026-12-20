@@ -130,6 +130,16 @@ else
 fi
 printf '%s' "$rc" > /output/agent/.exit-code
 
+# timeout(1) exits 124 when its TERM ends the agent. An agent that ignores the
+# TERM is KILLed 30 s later, and the KILL ends timeout(1) too, so it exits 137,
+# the same as an agent killed for memory. Still running at $TIMEOUT is what
+# tells them apart: that agent timed out (rule 14), however it then ended. The
+# mark is for write-result, which keeps the real exit code; it is cleared first
+# because aider-polyglot's grade.sh runs a second round. $SECONDS counts from
+# this script's start, a moment before the agent's.
+rm -f /output/agent/.timed-out
+[ "$rc" -ne 0 ] && [ "$SECONDS" -ge "${TIMEOUT:-300}" ] && : > /output/agent/.timed-out
+
 # On a non-zero exit the agent's own diagnostics (upstream 4xx/5xx from the
 # gateway, connection refused, auth rejections) sit only in stderr.log, and the
 # verifier that runs next reports a downstream symptom ("answer file missing")
