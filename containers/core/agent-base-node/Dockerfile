@@ -83,10 +83,14 @@ for b in "$@"; do
   rm -f "/usr/local/bin/$b"
   line=
   read -r line < "$f" || true
+  flags=${line#*node}
   case $line in
-    '#!/usr/bin/env node'*|'#!/usr/bin/env -S node'*)
-      printf '#!/bin/sh\nexec /opt/agent/node/bin/node%s %s "$@"\n' "${line#*node}" "$f" > "/usr/local/bin/$b"
+    # Flags that are plain words mean the same to sh as to env -S.
+    '#!/usr/bin/env node'|'#!/usr/bin/env -S node '*)
+      [[ $flags =~ ^[[:alnum:][:space:]=._,:/-]*$ ]] || { echo "link-node.sh: cannot pass on $f's shebang: $line" >&2; exit 1; }
+      printf '#!/bin/sh\nexec /opt/agent/node/bin/node%s %s "$@"\n' "$flags" "$f" > "/usr/local/bin/$b"
       chmod 755 "/usr/local/bin/$b" ;;
+    '#!'*node*) echo "link-node.sh: cannot tell how $f starts node: $line" >&2; exit 1 ;;
     *) ln -s "$f" "/usr/local/bin/$b" ;;
   esac
 done

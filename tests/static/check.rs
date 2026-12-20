@@ -2633,8 +2633,14 @@ fn node_agents_keep_the_benchmarks_node() {
         fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
     };
     let script = |path: &Path, body: &str| exe(path, format!("#!/bin/sh\n{body}\n").as_bytes());
-    // Under /tmp, not $TMPDIR: the re-rooted scripts take the path unquoted.
-    let t = Path::new("/tmp").join(format!("ec-node-{}", std::process::id()));
+    // Cargo's own scratch dir, which can run programs as its target dir does; the
+    // re-rooted scripts take the path unquoted.
+    let t = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("ec-node-{}", std::process::id()));
+    assert!(
+        !t.to_string_lossy().contains(char::is_whitespace),
+        "{}: this test needs a checkout path with no spaces",
+        t.display()
+    );
     let _ = fs::remove_dir_all(&t);
     let root = t.to_str().unwrap();
     // The helper looks for the benchmark's node on the PATH the agent runs with.
@@ -2712,7 +2718,8 @@ fn node_agents_keep_the_benchmarks_node() {
 
     // The helper starts a node script with the agent's node and the script's
     // own node flags, links anything else (claude, droid and opencode are native
-    // binaries), and fails on a CLI that is not there.
+    // binaries, and scripts that are not node's), and fails on a CLI that is not
+    // there or a node shebang it cannot pass on as it stands.
     fs::create_dir_all(&bin).unwrap();
     exe(&agent_bin.join("plain"), b"#!/usr/bin/env node\n");
     exe(
@@ -2720,9 +2727,10 @@ fn node_agents_keep_the_benchmarks_node() {
         b"#!/usr/bin/env -S node --no-warnings=DEP0040\n",
     );
     exe(&agent_bin.join("native"), b"\x7fELF\x02\x01\x01\0\0\0\n");
+    exe(&agent_bin.join("shell"), b"#!/bin/sh\n");
     let out = install(
         &t.join("opt/agent/link-node.sh"),
-        &["plain", "flagged", "native"],
+        &["plain", "flagged", "native", "shell"],
     );
     assert!(
         out.status.success(),
@@ -2740,15 +2748,18 @@ fn node_agents_keep_the_benchmarks_node() {
             at("flagged")
         )
     );
-    assert_eq!(
-        fs::read_link(bin.join("native")).ok(),
-        Some(agent_bin.join("native"))
+    for cli in ["native", "shell"] {
+        assert_eq!(fs::read_link(bin.join(cli)).ok(), Some(agent_bin.join(cli)));
+    }
+    exe(&agent_bin.join("spaced"), b"#! /usr/bin/env  node\n");
+    exe(
+        &agent_bin.join("commented"),
+        b"#!/usr/bin/env -S node --no-warnings # why\n",
     );
-    let out = install(&t.join("opt/agent/link-node.sh"), &["missing"]);
-    assert!(
-        !out.status.success(),
-        "link-node.sh took a CLI that is not there"
-    );
+    for cli in ["missing", "spaced", "commented"] {
+        let out = install(&t.join("opt/agent/link-node.sh"), &[cli]);
+        assert!(!out.status.success(), "link-node.sh took {cli}");
+    }
 
     let mut agents: Vec<(String, String)> = sibling_dirs("agents")
         .into_iter()
