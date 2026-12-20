@@ -38,23 +38,18 @@
 # cpu reservation buys real wall-clock back on a 2-4 min (ibex) to
 # many-minute (Chisel) grade.
 #
-# ephemeral-storage: 24Gi limit, 2Gi request. Upstream declares no storage_mb,
-# and Harbor sets no disk limit without one. Leaving the key out here did not
-# mean "unlimited": the pod took the namespace's LimitRange default (4Gi on
-# exgentic-ns), and 16 tasks across agents were evicted at it ("exceeds the total
-# limit of containers 4Gi", cva6-1482 five times) while the agent built and ran
-# the design's simulator: a fusesoc + Verilator build of ibex's simple_system
-# (ibex-1469), a cva6 Verilator testharness plus a 2.5 GB VCD (cva6-2916). The
-# agent cannot see the limit: `df` shows the node's disk. 24Gi is headroom, not a
-# measured peak, the figure deepswe and swe-bench-multimodal use for the same
-# kind of work. The request stays small (2Gi, as theirs): it only reserves node
-# disk, which the namespace quota does not count. `--set storageOverride=` still
-# changes the limit for one run.
+# ephemeral-storage (rule 10a): upstream declares no storage_mb, but leaving
+# it out here gave the pod the namespace's LimitRange default (4Gi on
+# exgentic-ns), and agents' simulator builds were evicted at it. 40Gi is the
+# limit two 86-task ibex/cva6/caliptra runs used with no disk eviction; it is not
+# a measured peak. The 2Gi request (deepswe's) only reserves node disk, which
+# the namespace quota does not count. Evidence: hwe-bench/AUDIT.md.
 #
 # Rule 24e: the cpu/memory limits MUST match compose.yaml's
 # `deploy.resources.limits` modulo k8s unit syntax (4 CPU / 16G there, '4' / 16Gi
-# here). Compose has no disk limit, so ephemeral-storage is k8s-only. An operator
-# can still raise memory for a single run with `--set memoryOverride=`.
+# here). Compose has no portable disk limit, so ephemeral-storage is k8s-only.
+# An operator can still raise memory for a single run with `--set memoryOverride=`,
+# and disk with `--set storageOverride=`.
 resources:
   requests:
     cpu: 300m
@@ -63,6 +58,6 @@ resources:
   limits:
     cpu: '4'
     memory: 16Gi
-    ephemeral-storage: 24Gi
+    ephemeral-storage: 40Gi
 # 6h, matching compose.yaml's EVAL_TIMEOUT default.
 timeout: '21600'

@@ -549,11 +549,12 @@ fn native_harness_benchmarks_pin_the_native_agent_on_every_surface() {
     eprintln!("✓ {natives} native-harness benchmark(s) pin `native` on every surface");
 }
 
-/// Whether a preset's `resources.limits` sets `ephemeral-storage`, in either the
-/// block or the flow style the presets use. Comments do not count.
+/// Whether a preset's `resources.limits` sets `ephemeral-storage` to a value, in
+/// either the block or the flow style the presets use. Comments do not count.
 fn preset_limits_disk(preset: &str) -> bool {
     let (mut in_resources, mut in_limits) = (false, false);
     for line in preset.lines() {
+        let line = line.split(" #").next().unwrap_or_default();
         let t = line.trim_start();
         if t.is_empty() || t.starts_with('#') {
             continue;
@@ -563,7 +564,13 @@ fn preset_limits_disk(preset: &str) -> bool {
             2 if in_resources => in_limits = t.starts_with("limits:"),
             _ => {}
         }
-        if in_limits && t.contains("ephemeral-storage:") {
+        let value = t.split("ephemeral-storage:").nth(1).map(str::trim_start);
+        if in_limits
+            && value.is_some_and(|v| {
+                v.trim_start_matches(['"', '\''])
+                    .starts_with(|c: char| c.is_ascii_digit())
+            })
+        {
             return true;
         }
     }
@@ -574,20 +581,39 @@ fn preset_limits_disk(preset: &str) -> bool {
 fn preset_limits_disk_reads_block_and_flow_style() {
     let block = "resources:\n  requests:\n    cpu: 300m\n  limits:\n    memory: 16Gi\n    ephemeral-storage: 24Gi\n";
     let flow = "resources:\n  requests: { cpu: \"1\" }\n  limits:   { cpu: \"1\", ephemeral-storage: \"64Gi\" }\n";
-    let request_only =
-        "resources:\n  requests:\n    ephemeral-storage: 2Gi\n  limits:\n    memory: 16Gi\n";
-    let comment_only =
-        "resources:\n  limits:\n    # no ephemeral-storage: here\n    memory: 16Gi\n";
-    assert!(preset_limits_disk(block) && preset_limits_disk(flow));
-    assert!(!preset_limits_disk(request_only) && !preset_limits_disk(comment_only));
+    assert!(preset_limits_disk(block), "block style");
+    assert!(preset_limits_disk(flow), "flow style");
+    for (case, preset) in [
+        (
+            "request only",
+            "resources:\n  requests:\n    ephemeral-storage: 2Gi\n  limits:\n    memory: 16Gi\n",
+        ),
+        (
+            "comment line",
+            "resources:\n  limits:\n    # no ephemeral-storage: here\n    memory: 16Gi\n",
+        ),
+        (
+            "inline comment",
+            "resources:\n  limits:\n    memory: 16Gi  # ephemeral-storage: TBD\n",
+        ),
+        (
+            "empty value",
+            "resources:\n  limits:\n    memory: 16Gi\n    ephemeral-storage:\n",
+        ),
+        (
+            "empty string",
+            "resources:\n  limits: { memory: 16Gi, ephemeral-storage: \"\" }\n",
+        ),
+    ] {
+        assert!(!preset_limits_disk(preset), "{case} must not count");
+    }
 }
 
-/// A per-task benchmark hands the agent a whole project to build and run, and
-/// that work lands on the runner's own disk. A preset that sizes the runner MUST
-/// size that disk too (benchmarks/RULES.md 24e): left out, the pod takes the
-/// namespace's LimitRange default (4Gi on exgentic-ns), and a pod over it is
-/// evicted with no result to grade. hwe-bench and cybergym sized cpu and memory
-/// only, and lost tasks to "exceeds the total limit of containers 4Gi".
+/// benchmarks/RULES.md 10a: a per-task preset that sizes the runner sets its disk
+/// limit. Left out, the pod takes the namespace's LimitRange default (4Gi on
+/// exgentic-ns), and a pod over it is evicted with no result to grade: hwe-bench
+/// and cybergym sized cpu and memory only, and lost tasks to "exceeds the total
+/// limit of containers 4Gi".
 #[test]
 fn per_task_presets_that_size_the_runner_size_its_disk() {
     let chart = repo_root().join("containers/benchmarks/_chart");

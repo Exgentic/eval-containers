@@ -3,13 +3,10 @@
 # README). Without this preset the chart's 300s default applied on the cluster,
 # so cluster runs got 1/50th of the budget a local run gets.
 timeout: '15000'
-# cpu/memory match compose.yaml (rule 24e). ephemeral-storage is k8s-only, as
-# Compose has no disk limit. Upstream states no disk figure, and without one the
-# pod took the namespace's LimitRange default (4Gi on exgentic-ns): 8 tasks across
-# agents were evicted at it ("exceeds the total limit of containers 4Gi") while
-# the agent fuzzed, e.g. 10882 kept several corpora of 80-380 MB each. 24Gi is
-# headroom, not a measured peak, as in presets/hwe-bench.yaml; the 2Gi request
-# only reserves node disk, which the namespace quota does not count.
+# cpu/memory match compose.yaml (rule 24e). ephemeral-storage (rule 10a) is
+# k8s-only: without it the pod took the namespace's LimitRange default (4Gi on
+# exgentic-ns), and agents' fuzzing corpora were evicted at it. 24Gi is headroom
+# (deepswe's figure), not a measured peak; the 2Gi request only reserves node disk.
 resources:
   requests:
     cpu: 300m
