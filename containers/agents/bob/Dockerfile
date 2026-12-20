@@ -27,7 +27,7 @@ export OPENAI_BASE_URL="${OPENAI_BASE_URL:-http://model:4000}"
 export OPENAI_API_KEY="${OPENAI_API_KEY:-sk-proxy}"
 export BOB_ACCEPT_LICENSE=1
 export BOB_TELEMETRY=off
-# The task is bob's stdin, which bob ends with two spaces: as an argument, one
+# The task is bob's stdin, which bob ends with a blank line: as an argument, one
 # over 128 KiB fails exec, and a positional one beginning with "-" is parsed as
 # options.
 exec bob --yolo --accept-license < "$EVAL_TASK_FILE"

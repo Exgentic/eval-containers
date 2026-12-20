@@ -33,7 +33,7 @@ if [ -n "${EVAL_MODEL_CONTEXT_WINDOW:-}" ]; then
   printf '{"openai/%s":{"max_input_tokens":%d}}\n' "${MODEL:-default}" "$EVAL_MODEL_CONTEXT_WINDOW" > "$META"
 fi
 # --message-file: as an argument, a task over 128 KiB fails exec. aider reads
-# the file as text, so a \r\n in the task reaches the model as \n.
+# the file as text, so a \r\n or lone \r in the task reaches the model as \n.
 exec /opt/aider-venv/bin/aider --yes-always --no-git --no-auto-commits --no-stream \
   --openai-api-base "${OPENAI_BASE_URL:-http://model:4000}" ${META:+--model-metadata-file "$META"} \
   --model "openai/${MODEL:-default}" ${EVAL_AGENT_REASONING_EFFORT:+--reasoning-effort $EVAL_AGENT_REASONING_EFFORT} --message-file "$EVAL_TASK_FILE"

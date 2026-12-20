@@ -89,9 +89,12 @@ def main() -> None:
 
     agent_answer = read_file("/output/agent/stdout.log")
     expected = os.environ.get("EXPECTED_ANSWER", "").strip()
-    # The runner hands the task over as a file, never $TASK (agents/RULES.md 2).
+    # The runner hands the task over as a file (agents/RULES.md 2); this image
+    # grading on its own, with no runner, has only $TASK.
     task_file = os.environ.get("EVAL_TASK_FILE")
-    question = open(task_file, newline="").read().strip() if task_file else ""
+    question = (
+        open(task_file, newline="").read() if task_file else os.environ.get("TASK", "")
+    ).strip()
 
     if not agent_answer:
         print("judge: no agent output found", file=sys.stderr)

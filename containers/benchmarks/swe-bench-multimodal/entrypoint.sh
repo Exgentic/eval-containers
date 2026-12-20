@@ -18,8 +18,7 @@ The issue's screenshots are image files under /problem_assets/; the issue text g
 $(cat /tasks/0/problem.txt)"
   # A file, not $TASK: an issue can be longer than Linux lets one environment
   # string be (128 KiB; prism-2680's is 135 KB), and `exec` below would fail.
-  EVAL_TASK_FILE=$(mktemp)
-  printf '%s' "$task" > "$EVAL_TASK_FILE"
+  EVAL_TASK_FILE=$(mktemp) && printf '%s' "$task" > "$EVAL_TASK_FILE" || exit
   export EVAL_TASK_FILE
 fi
 exec "$@"

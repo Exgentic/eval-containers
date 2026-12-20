@@ -17,7 +17,7 @@ OpenClaw is a general-purpose agent CLI with a JSON configuration model and a pl
 
 ## How Eval Containers runs it
 
-The entrypoint writes `~/.openclaw/openclaw.json` declaring a `eval-containers` provider whose `baseUrl` is `$OPENAI_BASE_URL`, and `~/.openclaw/exec-approvals.json` that sets every agent's exec policy to `security: full, ask: off` so tool calls run without prompts. It then runs `openclaw agent --local --message "$(cat "$EVAL_TASK_FILE")" --output text`. Output is plain text on stdout. openclaw takes its task only as `--message`, and Linux refuses an argument over 128 KiB, so a longer task cannot reach it.
+The entrypoint writes `~/.openclaw/openclaw.json` declaring a `eval-containers` provider whose `baseUrl` is `$OPENAI_BASE_URL`, and `~/.openclaw/exec-approvals.json` that sets every agent's exec policy to `security: full, ask: off` so tool calls run without prompts. It then runs `openclaw agent --local --message <task>`, the task read from `$EVAL_TASK_FILE`. openclaw takes its task only as `--message`, and Linux refuses an argument over 128 KiB, so node puts the task into openclaw's own arguments in-process, where no exec carries it, and `OPENCLAW_NO_RESPAWN=1` keeps openclaw from re-executing itself with them. Output is plain text on stdout.
 
 ## Version
 

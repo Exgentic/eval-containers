@@ -45,6 +45,20 @@ fi
 # the request with no override.
 sed -i 's/startup_timeout: float = 1.0/startup_timeout: float = 60.0/' \
   /opt/swe-agent-venv/lib/python*/site-packages/swerex/runtime/abstract.py
+# SWE-agent exports the whole task into its tool shell as PROBLEM_STATEMENT, and
+# Linux refuses an environment string over 128 KiB, so after a longer task every
+# command that shell ran failed (126). The variable's one reader, the submit
+# review, looks in SWE-agent's registry first, so the task goes there instead.
+python3 - /opt/swe-agent/sweagent/agent/agents.py <<'PATCH'
+import sys
+path = sys.argv[1]
+old = 'self._env.set_env_variables({"PROBLEM_STATEMENT": self._problem_statement.get_problem_statement()})'
+new = 'self._env.write_file("/root/.swe-agent-env", json.dumps({**json.loads(self._env.read_file("/root/.swe-agent-env")), "PROBLEM_STATEMENT": self._problem_statement.get_problem_statement()}))'
+source = open(path).read()
+if new not in source:
+    assert source.count(old) == 1, "SWE-agent no longer sets PROBLEM_STATEMENT where this patch expects"
+    open(path, "w").write(source.replace(old, new))
+PATCH
 # SWE-agent's LocalDeployment assumes uid-0 root: it writes /root/state.json
 # + /root/.swe-agent-env and copies tool bundles into /root/tools. The eval
 # framework runs the agent as uid 1002, so open up /root at build time.

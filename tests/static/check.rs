@@ -1860,10 +1860,11 @@ fn run_with_stub_task(
     out
 }
 
-/// Linux refuses an exec that carries any one argument or environment string
-/// longer than this (MAX_ARG_STRLEN): the exec fails and the shell exits 126.
-/// macOS has no such limit, so the tests measure the strings themselves.
-const MAX_ARG_STRLEN: usize = 131_072;
+/// The longest argument or environment string Linux's exec takes: its
+/// MAX_ARG_STRLEN, 131,072 bytes, counts the terminating NUL. Past it the exec
+/// fails and the shell exits 126. macOS has no such limit, so the tests measure
+/// the strings themselves.
+const LONGEST_ARG: usize = 131_071;
 
 /// Every agent: each directory under containers/agents.
 fn agent_dirs() -> Vec<String> {
@@ -1943,9 +1944,8 @@ printf '%s\0' "$EVAL_TASK_FILE" "$m" "$#" "$@"; cat"#;
         ("terminus-2", "python", Read),
         ("zerostack", "zerostack", Words),
     ];
-    // Not run here: ra-aid has a test of its own; plandex needs its server; mock
-    // and native take no task; and openclaw takes its task only as an argument,
-    // so one over 128 KiB cannot reach it (its README says so).
+    // Not run here: openclaw and ra-aid run in-process and have tests of their
+    // own; plandex needs its server; mock and native take no task.
     let elsewhere = ["mock", "native", "openclaw", "plandex", "ra-aid"];
     let unlisted: Vec<String> = agent_dirs()
         .into_iter()
@@ -1990,8 +1990,7 @@ printf '%s\0' "$EVAL_TASK_FILE" "$m" "$#" "$@"; cat"#;
             Read => !file.is_empty() && input.is_empty(),
         };
         let longest = args.iter().map(|a| a.len()).max().unwrap_or(0);
-        if !out.status.success() || !carried || longest > MAX_ARG_STRLEN || env_max > MAX_ARG_STRLEN
-        {
+        if !out.status.success() || !carried || longest > LONGEST_ARG || env_max > LONGEST_ARG {
             wrong.push(format!(
                 "{agent}: exit {:?}, carried {carried}, longest argument {longest}, longest \
                  environment string {env_max}, stderr {:?}",
@@ -2006,7 +2005,7 @@ printf '%s\0' "$EVAL_TASK_FILE" "$m" "$#" "$@"; cat"#;
     assert!(
         wrong.is_empty(),
         "a {}-byte task beginning with \"-\" must reach the agent whole, in no argument or \
-         environment string over {MAX_ARG_STRLEN} bytes:\n{}",
+         environment string over {LONGEST_ARG} bytes:\n{}",
         task.len(),
         wrong.join("\n")
     );
@@ -2022,7 +2021,7 @@ fn ra_aid_takes_a_long_task_in_process() {
     // exec, then runs the script's code against a ra-aid whose main prints its
     // arguments. -P is python 3.11's, and the host's may be older.
     let stub = format!(
-        r#"for a in "$@"; do [ ${{#a}} -le {MAX_ARG_STRLEN} ] || {{ echo "an argument of ${{#a}} bytes" >&2; exit 126; }}; done
+        r#"for a in "$@"; do [ ${{#a}} -le {LONGEST_ARG} ] || {{ echo "an argument of ${{#a}} bytes" >&2; exit 126; }}; done
 [ "$1" != -P ] || shift
 mkdir -p "$HOME/py/ra_aid"
 printf '%s\n' 'import sys' 'def main():' '    sys.stdout.write("\0".join(sys.argv[1:]))' > "$HOME/py/ra_aid/__main__.py"
@@ -2045,11 +2044,109 @@ PYTHONPATH="$HOME/py" exec python3 "$@""#
     );
 }
 
+/// openclaw takes its task only as `--message`, so `/run.sh` has node put it
+/// into openclaw's own arguments in-process: the exec carries no argument over
+/// 128 KiB, and openclaw still gets the whole task, trailing newline and all.
+/// openclaw would re-exec itself with those arguments, so `/run.sh` tells it not
+/// to.
+#[test]
+fn openclaw_takes_a_long_task_in_process() {
+    let task = long_task();
+    let node = std::env::split_paths(&std::env::var_os("PATH").unwrap())
+        .map(|d| d.join("node"))
+        .find(|n| n.is_file())
+        .expect("node on PATH");
+    // The node the script runs: it fails on an argument too long for Linux's
+    // exec, then runs the script's code against an openclaw that prints its
+    // arguments.
+    let stub = format!(
+        r#"for a in "$@"; do [ ${{#a}} -le {LONGEST_ARG} ] || {{ echo "an argument of ${{#a}} bytes" >&2; exit 126; }}; done
+printf '%s\n' 'process.stdout.write([process.env.OPENCLAW_NO_RESPAWN, ...process.argv.slice(2)].join("\0"))' > "$(dirname "$0")/openclaw.mjs"
+exec {} "$@""#,
+        node.display()
+    );
+    let out = run_with_stub_task("openclaw", "node openclaw", &stub, None, None, &task);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let args: Vec<&str> = stdout.split('\0').collect();
+    assert!(
+        args.first() == Some(&"1") && args.ends_with(&["--message", &task]),
+        "openclaw must get the whole task as --message, and not re-exec itself: {:?}",
+        args.iter()
+            .map(|a| a.chars().take(60).collect::<String>())
+            .collect::<Vec<_>>()
+    );
+}
+
+/// SWE-agent exports the whole task into its tool shell as PROBLEM_STATEMENT,
+/// and after a task over 128 KiB every command that shell ran failed (126). The
+/// image patches SWE-agent to keep the task in its registry, where the one
+/// reader of the variable, the submit review, looks first. Runs the image's
+/// patch on SWE-agent 1.1.0's line, twice, and on source without it.
+#[test]
+fn swe_agent_keeps_the_task_out_of_its_tool_shell() {
+    let df =
+        fs::read_to_string(repo_root().join("containers/agents/swe-agent/Dockerfile")).unwrap();
+    let start = df
+        .find("python3 - /opt/swe-agent/sweagent/agent/agents.py <<'PATCH'\n")
+        .expect("swe-agent's image must patch how SWE-agent hands its tool shell the task");
+    let patch = &df[start..];
+    let patch = &patch[patch.find('\n').unwrap() + 1..patch.find("\nPATCH\n").unwrap()];
+    let upstream = r#"        self._env.set_env_variables({"PROBLEM_STATEMENT": self._problem_statement.get_problem_statement()})"#;
+    let sb = std::env::temp_dir().join(format!("ec-swe-agent-{}", std::process::id()));
+    fs::create_dir_all(&sb).unwrap();
+    let source = sb.join("agents.py");
+    let apply = |text: &str| {
+        fs::write(&source, text).unwrap();
+        let mut child = std::process::Command::new("python3")
+            .arg("-")
+            .arg(&source)
+            .stdin(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .expect("python3");
+        use std::io::Write;
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(patch.as_bytes())
+            .unwrap();
+        (
+            child.wait().unwrap().success(),
+            fs::read_to_string(&source).unwrap(),
+        )
+    };
+    let (ok, patched) = apply(&format!("import json\n{upstream}\n"));
+    let (again, twice) = apply(&patched);
+    let (moved, _) = apply("import json\n");
+    let _ = fs::remove_dir_all(&sb);
+    assert!(
+        ok && !patched.contains("set_env_variables")
+            && patched.contains(r#""/root/.swe-agent-env""#)
+            && patched.contains(
+                r#""PROBLEM_STATEMENT": self._problem_statement.get_problem_statement()"#
+            ),
+        "the task must go to SWE-agent's registry, not its shell's environment:\n{patched}"
+    );
+    assert!(
+        again && twice == patched,
+        "the patch must apply once, however often it runs"
+    );
+    assert!(
+        !moved,
+        "the build must fail when SWE-agent no longer has that line"
+    );
+}
+
 /// No agent reads its task from the environment: the runner hands it over only
 /// as the file `$EVAL_TASK_FILE` (agents/RULES.md 2), since one environment
 /// string over 128 KiB fails every exec that carries it. Every agent but the
-/// two that take no task reads that file, and none but openclaw, whose CLI
-/// takes its task only that way, makes it one argument again.
+/// two that take no task reads that file, and none makes it one argument again.
 #[test]
 fn every_agent_reads_its_task_from_the_file() {
     let mut wrong = Vec::new();
@@ -2076,7 +2173,7 @@ fn every_agent_reads_its_task_from_the_file() {
         let as_argument = sources.contains("$(cat \"$EVAL_TASK_FILE\")")
             || sources.contains("$(<\"$EVAL_TASK_FILE\")");
         let takes_none = ["mock", "native"].contains(&agent.as_str());
-        if reads_env || reads_file == takes_none || as_argument != (agent == "openclaw") {
+        if reads_env || reads_file == takes_none || as_argument {
             wrong.push(format!(
                 "{agent}: reads $TASK {reads_env}, reads $EVAL_TASK_FILE {reads_file}, \
                  makes it one argument {as_argument}"
@@ -2106,6 +2203,13 @@ fn the_runner_keeps_the_task_in_a_file() {
         .find("id agent &>/dev/null")
         .expect("run checks for the agent user");
     let step = &run[start..end];
+    assert!(
+        step.contains("mktemp /var/tmp/eval-task."),
+        "the task must be kept outside the /tmp the agent owns"
+    );
+    let sb = std::env::temp_dir().join(format!("ec-runner-task-{}", std::process::id()));
+    fs::create_dir_all(&sb).unwrap();
+    let step = step.replace("mktemp /var/tmp/", &format!("mktemp {}/", sb.display()));
     let task_step = |env: &[(&str, &str)]| {
         let mut cmd = std::process::Command::new("bash");
         cmd.arg("-c")
@@ -2131,10 +2235,7 @@ fn the_runner_keeps_the_task_in_a_file() {
         use std::os::unix::fs::PermissionsExt;
         let mode = fs::metadata(&file).unwrap().permissions().mode() & 0o777;
         let _ = fs::remove_file(&file);
-        assert!(
-            !file.starts_with("/tmp/") && mode == 0o644,
-            "the task must be a readable file outside /tmp: {file}, mode {mode:o}"
-        );
+        assert_eq!(mode, 0o644, "the task must be readable: {file}");
         (task, file, held)
     };
 
@@ -2159,6 +2260,7 @@ fn the_runner_keeps_the_task_in_a_file() {
     );
 
     let (_, _, held) = task_step(&[("TASK", short), ("EVAL_INTERNET", "false")]);
+    let _ = fs::remove_dir_all(&sb);
     assert!(
         held.starts_with(short) && held.to_lowercase().contains("no internet"),
         "the no-internet note must follow the task: {held:?}"
@@ -2214,7 +2316,7 @@ printf '%s\0' "$m"; cat "$EVAL_TASK_FILE""#,
     let _ = fs::remove_dir_all(&sb);
     let (longest, held) = seen.split_once('\0').unwrap_or(("0", ""));
     assert!(
-        longest.parse::<usize>().unwrap() <= MAX_ARG_STRLEN,
+        longest.parse::<usize>().unwrap() <= LONGEST_ARG,
         "an environment string of {longest} bytes fails exec on Linux"
     );
     assert!(
@@ -2242,6 +2344,49 @@ printf '%s\0' "$m"; cat "$EVAL_TASK_FILE""#,
     );
 }
 
+/// BrowseComp's judge shows the model the question: from the runner's task
+/// file, or from `$TASK` when the benchmark image grades on its own (its
+/// default command), with no runner to write the file.
+#[test]
+fn browsecomp_judge_reads_the_question_with_or_without_the_runner() {
+    let sb = std::env::temp_dir().join(format!("ec-browsecomp-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&sb);
+    fs::create_dir_all(sb.join("output/agent")).unwrap();
+    fs::write(sb.join("output/agent/stdout.log"), "an answer").unwrap();
+    fs::write(sb.join("task"), "the question\n").unwrap();
+    let root = sb.to_str().unwrap();
+    // The judge, its paths in the sandbox and its model call printing the question.
+    let judge = fs::read_to_string(repo_root().join("containers/benchmarks/browsecomp/judge.py"))
+        .unwrap()
+        .replace("\"/output/", &format!("\"{root}/output/"))
+        .replace("\"/logs/", &format!("\"{root}/logs/"))
+        .replace(
+            "judge_output = call_judge(",
+            "judge_output = print(repr(question)) or (",
+        );
+    fs::write(sb.join("judge.py"), judge).unwrap();
+    let question = |env: (&str, &str)| {
+        let out = std::process::Command::new("python3")
+            .arg(sb.join("judge.py"))
+            .env_clear()
+            .env("PATH", "/usr/bin:/bin")
+            .env("EXPECTED_ANSWER", "an answer")
+            .env(env.0, env.1)
+            .output()
+            .expect("python3");
+        String::from_utf8_lossy(&out.stdout).to_string()
+    };
+    let with_runner = question(("EVAL_TASK_FILE", sb.join("task").to_str().unwrap()));
+    let alone = question(("TASK", "the question\n"));
+    let _ = fs::remove_dir_all(&sb);
+    for (how, printed) in [("from the task file", with_runner), ("from $TASK", alone)] {
+        assert!(
+            printed.contains("'the question'"),
+            "the judge must read the question {how}:\n{printed}"
+        );
+    }
+}
+
 /// SWE-bench Multimodal hands its task over as a file. prism-2680's issue is
 /// 135,339 bytes, one line an 82,353-character URL; as `$TASK`, the entrypoint's
 /// `exec` into the runner failed (126) on every run, for every agent.
@@ -2250,6 +2395,22 @@ fn swe_bench_multimodal_hands_over_an_issue_too_long_for_the_environment() {
     let sb = std::env::temp_dir().join(format!("ec-swe-mm-{}", std::process::id()));
     let _ = fs::remove_dir_all(&sb);
     fs::create_dir_all(sb.join("tasks/0")).unwrap();
+    // chown stubbed, since the entrypoint hands /testbed to the agent; and a
+    // mktemp that fails, for a task that cannot be written.
+    for (stub, body) in [
+        ("bin/chown", ""),
+        ("failing/chown", ""),
+        ("failing/mktemp", "exit 1"),
+    ] {
+        let stub = sb.join(stub);
+        fs::create_dir_all(stub.parent().unwrap()).unwrap();
+        fs::write(&stub, format!("#!/bin/bash\n{body}\n")).unwrap();
+        std::process::Command::new("chmod")
+            .arg("+x")
+            .arg(&stub)
+            .status()
+            .unwrap();
+    }
     let issue = long_task();
     fs::write(sb.join("tasks/0/problem.txt"), &issue).unwrap();
     let script = fs::read_to_string(
@@ -2263,20 +2424,28 @@ fn swe_bench_multimodal_hands_over_an_issue_too_long_for_the_environment() {
     let next = r#"LC_ALL=C; m=0
 for v in $(compgen -e); do l=${!v}; n=$(( ${#v} + 1 + ${#l} )); [ "$n" -le "$m" ] || m=$n; done
 printf '%s\0' "$m"; cat "$EVAL_TASK_FILE""#;
-    let out = std::process::Command::new("bash")
-        .arg(sb.join("entrypoint.sh"))
-        .args(["bash", "-c", next])
-        .env_clear()
-        .env("PATH", "/usr/bin:/bin")
-        .env("EVAL_TASK_ID", "prismjs__prism-2680")
-        .env("TMPDIR", &sb)
-        .output()
-        .expect("run the entrypoint");
+    let entrypoint = |bin: &str| {
+        std::process::Command::new("bash")
+            .arg(sb.join("entrypoint.sh"))
+            .args(["bash", "-c", next])
+            .env_clear()
+            .env("PATH", format!("{}:/usr/bin:/bin", sb.join(bin).display()))
+            .env("EVAL_TASK_ID", "prismjs__prism-2680")
+            .env("TMPDIR", &sb)
+            .output()
+            .expect("run the entrypoint")
+    };
+    let out = entrypoint("bin");
+    let unwritable = entrypoint("failing");
     let _ = fs::remove_dir_all(&sb);
+    assert!(
+        !unwritable.status.success() && unwritable.stdout.is_empty(),
+        "an entrypoint that cannot write the task must stop, not start the agent without it"
+    );
     let stdout = String::from_utf8(out.stdout).unwrap();
     let (longest, task) = stdout.split_once('\0').unwrap_or(("0", ""));
     assert!(
-        longest.parse::<usize>().unwrap() <= MAX_ARG_STRLEN,
+        longest.parse::<usize>().unwrap() <= LONGEST_ARG,
         "an environment string of {longest} bytes fails exec on Linux"
     );
     assert!(
