@@ -1825,6 +1825,12 @@ fn run_with_stub_task(
             None => from = i + 5,
         }
     }
+    // The agent's own node and CLIs are the stubs; where no stub stands in for
+    // its node, the script gets the host's, from PATH (cline).
+    if !binary.split_whitespace().any(|b| b == "node") {
+        script = script.replace("/opt/agent/node/bin/node", "node");
+    }
+    let script = script.replace("/opt/agent/node/bin/", &format!("{}/bin/", tmp.display()));
     fs::write(tmp.join("run.sh"), script).unwrap();
     // `binary` may name several, each the stub.
     for name in binary.split_whitespace() {
@@ -2098,9 +2104,12 @@ PYTHONPATH="$HOME/py" exec python3 "$@""#
 /// into openclaw's own arguments in-process: the exec carries no argument over
 /// 128 KiB, and openclaw still gets the whole task, trailing newline and all.
 /// openclaw would re-exec itself with those arguments, so `/run.sh` tells it not
-/// to.
+/// to. It runs on the agent's own node and openclaw.mjs, never the PATH's: the
+/// benchmark's node may be older than openclaw takes, and the PATH's openclaw
+/// may be a wrapper script, not a link to openclaw.mjs.
 #[test]
 fn openclaw_takes_a_long_task_in_process() {
+    use std::os::unix::fs::PermissionsExt;
     let task = long_task();
     let node = std::env::split_paths(&std::env::var_os("PATH").unwrap())
         .map(|d| d.join("node"))
@@ -2115,7 +2124,32 @@ printf '%s\n' 'process.stdout.write([process.env.OPENCLAW_NO_RESPAWN, ...process
 exec {} "$@""#,
         node.display()
     );
-    let out = run_with_stub_task("openclaw", "node openclaw", &stub, None, None, &task);
+    // The PATH a benchmark with a node:18 base gives it.
+    let bench = std::env::temp_dir().join(format!("ec-openclaw-bench-{}", std::process::id()));
+    fs::create_dir_all(&bench).unwrap();
+    for (name, body) in [
+        (
+            "node",
+            "echo 'Node.js v22.12+ is required (current: v18.20.8)' >&2; exit 1",
+        ),
+        (
+            "openclaw",
+            "exec /opt/agent/node/bin/node /opt/agent/node/bin/openclaw \"$@\"",
+        ),
+    ] {
+        fs::write(bench.join(name), format!("#!/bin/sh\n{body}\n")).unwrap();
+        fs::set_permissions(bench.join(name), fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let path = format!("{}:/usr/bin:/bin", bench.display());
+    let out = run_with_stub_task(
+        "openclaw",
+        "node openclaw",
+        &stub,
+        None,
+        Some(("PATH", &path)),
+        &task,
+    );
+    let _ = fs::remove_dir_all(&bench);
     assert!(
         out.status.success(),
         "{}",
