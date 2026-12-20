@@ -327,10 +327,11 @@ async fn an_errored_attempt_is_recorded_not_signalled() {
 /// KILLs it 30 s later, and the KILL ends `timeout` too, so the agent exits 137,
 /// not 124. A pi run on cybergym ran 16,833 s against its 16,800 s limit that way
 /// and was recorded `agent exited 137`. An agent killed before its deadline, out
-/// of memory say, exits 137 too and did not time out, nor did one that failed
-/// in the second before it, or one that had no limit (`TIMEOUT=0`). The rounds
-/// share one container, as aider-polyglot's two do, so a timeout in one must not
-/// carry over to the next.
+/// of memory say, exits 137 too and did not time out; nor did one that failed
+/// with its clock read late (a slow write to /output, a poll), or one with no
+/// limit (`TIMEOUT=0`). Bash starts `$SECONDS` from the environment's value,
+/// which is how a round reads its clock late. The rounds share one container, as
+/// aider-polyglot's two do, so a timeout in one must not carry over to the next.
 #[tokio::test]
 #[ignore]
 async fn an_agent_killed_at_its_deadline_timed_out() {
@@ -338,27 +339,26 @@ async fn an_agent_killed_at_its_deadline_timed_out() {
     let dir = task_dir("deadline");
     let round = |name: &str| read(&dir.join(format!("agent/{name}.json")));
 
-    // The stubborn round takes its 1 s limit plus the 30 s kill grace, inside
-    // in_dir's 60 s. The early round starts late in a clock second, so its exit
-    // 0.7 s before the deadline falls in the deadline's own second.
+    // `round NAME TIMEOUT STATUS [CLOCK]`: run-agent, its clock started CLOCK
+    // seconds ahead, must exit STATUS. The stubborn round takes its 1 s limit
+    // plus the 30 s kill grace, inside in_dir's 60 s.
     in_dir(
         &dir,
         r#"set -e
          mkdir -p /output/agent /output/task /output/model
          round() {
-           TIMEOUT=$2 /usr/local/bin/run-agent || :
+           rc=0; SECONDS=${4:-0} TIMEOUT=$2 /usr/local/bin/run-agent || rc=$?
+           [ "$rc" = "$3" ]
            TASK_ID=0 BENCHMARK=agents-smoke AGENT=mock /usr/local/bin/write-result
            cp /output/agent/result.json "/output/agent/$1.json"
          }
          printf '#!/bin/bash\ntrap "" TERM\nwhile :; do sleep 1; done\n' > /run.sh
-         round stubborn 1
+         round stubborn 1 137
          printf '#!/bin/bash\nkill -KILL $$\n' > /run.sh
-         round killed 300
-         printf '#!/bin/bash\nsleep 2.3\nexit 1\n' > /run.sh
-         until [ "$(date +%N | cut -c1)" = 9 ]; do :; done
-         round early 3
+         round killed 300 137
+         round unlimited 0 137 100
          printf '#!/bin/bash\nexit 1\n' > /run.sh
-         round unlimited 0"#,
+         round late 5 1 100"#,
     )
     .await;
     let stubborn = round("stubborn");
@@ -371,15 +371,15 @@ async fn an_agent_killed_at_its_deadline_timed_out() {
         killed.contains(r#""error":"agent exited 137""#),
         "an agent killed long before its deadline was recorded as a timeout: {killed}"
     );
-    let early = round("early");
-    assert!(
-        early.contains(r#""error":"agent exited 1""#),
-        "an agent that failed before its deadline was recorded as a timeout: {early}"
-    );
     let unlimited = round("unlimited");
     assert!(
-        unlimited.contains(r#""error":"agent exited 1""#),
+        unlimited.contains(r#""error":"agent exited 137""#),
         "an agent with no time limit was recorded as a timeout: {unlimited}"
+    );
+    let late = round("late");
+    assert!(
+        late.contains(r#""error":"agent exited 1""#),
+        "an agent that failed before its deadline was recorded as a timeout: {late}"
     );
 
     let _ = std::fs::remove_dir_all(dir.parent().expect("run directory"));

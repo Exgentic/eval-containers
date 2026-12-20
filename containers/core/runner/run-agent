@@ -131,14 +131,14 @@ fi
 printf '%s' "$rc" > /output/agent/.exit-code
 
 # An agent that ignores the TERM at $TIMEOUT is KILLed 30 s later, and the KILL
-# ends timeout(1) too: 137, as for an agent killed for memory. One still running
-# at a $TIMEOUT it had (0 is none) timed out, however it then ended (rule 14):
-# marked for write-result, which keeps the real code, and cleared each round
-# (aider-polyglot runs two). $SECONDS counts whole clock seconds from a moment
-# before the agent, so only past $TIMEOUT has it surely run that long.
+# ends timeout(1) too: 137, as for an agent killed for memory, but only that
+# KILL comes so late. The agent timed out (rule 14): marked for write-result,
+# which keeps the real code, and cleared each round (aider-polyglot runs two).
+# 0 is no limit. $SECONDS starts a moment before the agent; read a few seconds
+# late (a slow write to /output), it still cannot make an earlier 137 that late.
 rm -f /output/agent/.timed-out
-[ "$rc" -ne 0 ] && [ "${TIMEOUT:-300}" -gt 0 ] && [ "$SECONDS" -gt "${TIMEOUT:-300}" ] \
-  && : > /output/agent/.timed-out
+[ "$rc" -eq 137 ] && [ "${TIMEOUT:-300}" -gt 0 ] \
+  && [ "$SECONDS" -ge $(( ${TIMEOUT:-300} + 30 )) ] && : > /output/agent/.timed-out
 
 # On a non-zero exit the agent's own diagnostics (upstream 4xx/5xx from the
 # gateway, connection refused, auth rejections) sit only in stderr.log, and the
