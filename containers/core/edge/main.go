@@ -347,6 +347,10 @@ var tokenField = map[string]bool{
 	"candidatesTokenCount": true, "thoughtsTokenCount": true,
 }
 
+// A usage object's key, on every wire. Never matched inside a string, where
+// the closing quote would be escaped.
+var usageKey = regexp.MustCompile(`"(?:usage|usageMetadata)"\s*:`)
+
 // usageOf reads the tokens a response reports, on any wire, streamed or not. It
 // takes the LARGEST value seen for each field rather than the last or the sum,
 // which is what lets one function serve all three: a whole body reports each
@@ -356,14 +360,19 @@ func usageOf(body string) usage {
 	seen := map[string]int{}
 	for _, line := range strings.Split(body, "\n") {
 		line = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(line), "data:"))
-		if !strings.HasPrefix(line, "{") {
-			continue
-		}
 		var v any
-		if json.Unmarshal([]byte(line), &v) != nil {
+		if strings.HasPrefix(line, "{") && json.Unmarshal([]byte(line), &v) == nil {
+			walkTokens(v, seen)
 			continue
 		}
-		walkTokens(v, seen)
+		// A line the record cut (`kept`) is no JSON, but the usage objects in
+		// it still are, and every wire reports its usage last.
+		for _, at := range usageKey.FindAllStringIndex(line, -1) {
+			var u any
+			if json.NewDecoder(strings.NewReader(line[at[1]:])).Decode(&u) == nil {
+				walkTokens(u, seen)
+			}
+		}
 	}
 	// Largest per field, then combined: repeats of one field across a stream
 	// are the same charge restated, while different fields are charges that add
@@ -752,9 +761,8 @@ func handle(w http.ResponseWriter, r *http.Request) {
 	c.TotalMs = msSince(start)
 	// Only when something asked for it: reading usage means parsing the whole
 	// record, which a run that priced nothing and capped nothing need not pay.
-	// A cut stream still has its first and last events here, which is where
-	// every wire reports what the call used. A whole body past the cap, or a last
-	// event longer than the kept tail, still reads as nothing.
+	// The record is enough even when it is cut: it keeps the end, where every
+	// wire reports what the call used (Anthropic's input is at the start).
 	if capped() || priced() {
 		c.CostUSD = spend(c.Response, chargedFor(resp.Header))
 	}

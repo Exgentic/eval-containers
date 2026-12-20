@@ -694,6 +694,61 @@ func TestEveryWireCountsAStreamLongerThanTheRecord(t *testing.T) {
 	}
 }
 
+// A line the record cut is no JSON, but the usage at its end still is: a whole
+// reply longer than the record, or a stream's last event longer than the tail
+// kept, which a Responses `response.completed` is on a long reply, since it
+// repeats the whole output.
+func TestEveryWireCountsAReplyCutMidLine(t *testing.T) {
+	long := strings.Repeat("x", 4096)
+	for _, c := range wireCases {
+		t.Run(c.name, func(t *testing.T) {
+			prev := maxRecord
+			maxRecord = 1024
+			defer func() { maxRecord = prev }()
+			reply := strings.Replace(c.resp, `"hello"`, `"hello`+long+`"`, 1)
+			edge, _, _ := edgeAgainst(t, func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte(reply)) })
+			maxTokens = 1 << 20
+
+			resp := post(t, edge.URL+c.path, c.req, nil)
+			_, _ = io.Copy(io.Discard, resp.Body)
+			resp.Body.Close()
+
+			if !records(t)[0].Truncated {
+				t.Fatal("the reply fit in the record, so this proves nothing")
+			}
+			spendMu.Lock()
+			got := spent
+			spendMu.Unlock()
+			if got.in != fixtureIn || got.out != fixtureOut {
+				t.Errorf("run totals = %+v, want %d in / %d out", got, fixtureIn, fixtureOut)
+			}
+		})
+	}
+	t.Run("openai-responses-streamed", func(t *testing.T) {
+		prev := maxRecord
+		maxRecord = 1024
+		defer func() { maxRecord = prev }()
+		edge, _, _ := edgeAgainst(t, serveSSE([]string{
+			"event: response.output_text.delta\ndata: {\"delta\":\"" + long + "\"}\n\n",
+			"event: response.completed\ndata: {\"response\":{\"id\":\"resp_1\",\"output\":[{\"type\":\"message\",\"content\":[{\"type\":\"output_text\",\"text\":\"" +
+				long + "\"}]}],\"usage\":{\"input_tokens\":11,\"output_tokens\":3}}}\n\n",
+		}))
+		maxTokens = 1 << 20
+
+		resp := post(t, edge.URL+"/openai/v1/responses", `{"model":"p","stream":true}`, nil)
+		_, _ = io.Copy(io.Discard, resp.Body)
+		resp.Body.Close()
+
+		awaitRecords(t, 1)
+		spendMu.Lock()
+		got := spent
+		spendMu.Unlock()
+		if got.in != fixtureIn || got.out != fixtureOut {
+			t.Errorf("run totals = %+v, want %d in / %d out", got, fixtureIn, fixtureOut)
+		}
+	})
+}
+
 // ── Replay ──────────────────────────────────────────────────────────
 
 // An agent that hangs up mid-stream must not leave the edge reading upstream
@@ -1611,6 +1666,12 @@ func TestUsageOfIgnoresWhatIsNotAToken(t *testing.T) {
 	u = usageOf(`{"usageMetadata":{"promptTokenCount":11,"cachedContentTokenCount":8,"candidatesTokenCount":3,"thoughtsTokenCount":40,"totalTokenCount":54}}`)
 	if u.in != 3 || u.cacheRead != 8 || u.out != 43 {
 		t.Errorf("gemini usage = %+v, want 3 fresh / 8 cached / 43 out", u)
+	}
+	// A line the record cut is searched for its usage, but never inside a
+	// string: a reply that writes a usage object as text is not charged for it.
+	u = usageOf(`ent":"say \"usage\": {\"prompt_tokens\": 999}"}}],"usage":{"prompt_tokens":11,"completion_tokens":3}`)
+	if u.in != 11 || u.out != 3 {
+		t.Errorf("cut line usage = %+v, want 11 in / 3 out", u)
 	}
 }
 
