@@ -60,5 +60,35 @@ RUN npm config set fetch-retries 10 --global && \
 #   picomatch CVE-2026-33671              (fixed >= 4.0.4)
 #   tar       CVE-2026-23745/.../31802    (fixed >= 7.5.11)
 RUN npm install -g --fetch-retries 10 npm@11.17.0
-RUN printf '#!/bin/bash\nset -euo pipefail\n# Default skeleton: subclass agent Dockerfiles overwrite this.\nfor b in node npm npx; do ln -sf /opt/agent/node/bin/$b /usr/local/bin/$b 2>/dev/null || true; done\n' > /opt/agent/install.sh && chmod +x /opt/agent/install.sh && \
-    printf '#!/bin/bash\necho "ERROR: agent-base entrypoint not overridden by subclass" >&2\nexit 1\n' > /run.sh && chmod +x /run.sh
+# Every node agent's install.sh runs this inside the benchmark image
+# (core/combination.Dockerfile), naming the agent's node CLIs. The benchmark's
+# grader runs after the agent in that same container, so the benchmark's node,
+# npm and npx are never replaced or shadowed (agents rule 15): this Node 22 over
+# deepswe's Node 24 broke the repo's own tests. Where run-agent's PATH has no node
+# and /usr/local/bin holds no node link (a dangling one included), the three are
+# linked, so the model's shell has a node; where it has one, none is, and that
+# node never runs this npm, which needs Node 20+. Each CLI named is started by
+# this node by path, whatever node the PATH has: pi needs 22.19 or later.
+RUN cat > /opt/agent/link-node.sh <<'L' && chmod +x /opt/agent/link-node.sh
+#!/bin/bash
+set -euo pipefail
+if ! PATH=/usr/local/bin:/usr/local/sbin:/usr/sbin:/usr/bin:/sbin:/bin command -v node >/dev/null 2>&1 \
+  && [ ! -L /usr/local/bin/node ]; then
+  for b in node npm npx; do
+    [ -e "/usr/local/bin/$b" ] || [ -L "/usr/local/bin/$b" ] || ln -s "/opt/agent/node/bin/$b" "/usr/local/bin/$b"
+  done
+fi
+for b in "$@"; do
+  rm -f "/usr/local/bin/$b"
+  printf '#!/bin/sh\nexec /opt/agent/node/bin/node /opt/agent/node/bin/%s "$@"\n' "$b" > "/usr/local/bin/$b"
+  chmod 755 "/usr/local/bin/$b"
+done
+L
+
+# Default skeleton: subclass agent Dockerfiles overwrite both.
+RUN cat > /opt/agent/install.sh <<'I' && chmod +x /opt/agent/install.sh
+#!/bin/bash
+exec /opt/agent/link-node.sh
+I
+
+RUN printf '#!/bin/bash\necho "ERROR: agent-base entrypoint not overridden by subclass" >&2\nexit 1\n' > /run.sh && chmod +x /run.sh

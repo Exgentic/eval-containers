@@ -17,7 +17,10 @@ RUN npm install -g droid@${AGENT_VERSION}
 RUN cat > /opt/agent/install.sh <<'I' && chmod +x /opt/agent/install.sh && echo "${AGENT_VERSION}" > /opt/agent/VERSION
 #!/bin/bash
 set -euo pipefail
-for b in node npm npx droid; do [ -e /opt/agent/node/bin/$b ] && ln -sf /opt/agent/node/bin/$b /usr/local/bin/$b || true; done
+# droid's postinstall writes its native binary over the node shim, so it runs
+# on no node.
+/opt/agent/link-node.sh
+ln -sf /opt/agent/node/bin/droid /usr/local/bin/droid
 I
 
 RUN cat > /run.sh <<'E' && chmod +x /run.sh

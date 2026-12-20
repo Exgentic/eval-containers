@@ -2606,6 +2606,161 @@ fn claude_code_ends_options_before_the_task() {
     }
 }
 
+/// A node agent's install.sh runs inside the benchmark image
+/// (core/combination.Dockerfile), and the grader runs the repo's tests after the
+/// agent, in that same container. So the benchmark's own node, npm and npx must
+/// come through install.sh untouched (agents rule 15). pi and claude-code linked
+/// their Node 22 over deepswe's Node 24, and three of its tasks then failed in
+/// every one of their runs: a native module built for 24 would not load, and 22's
+/// test reporter writes no file names. The agent's CLI must still run on the
+/// agent's own node, whatever node the benchmark has: pi needs 22.19 or later.
+/// Each node agent's shipped install.sh runs here in a sandbox, its fixed
+/// prefixes re-rooted.
+#[test]
+fn node_agents_keep_the_benchmarks_node() {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+    let heredoc = |df: &str, open: &str, end: &str| -> Option<String> {
+        let body = df.find(open)? + open.len();
+        let body = body + df[body..].find('\n')? + 1;
+        Some(df[body..body + df[body..].find(end)?].to_string())
+    };
+    let exe = |path: &Path, text: &str| {
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+        fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+    };
+    let script = |path: &Path, body: &str| exe(path, &format!("#!/bin/sh\n{body}\n"));
+    let t = std::env::temp_dir().join(format!("ec-node-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&t);
+    let root = t.to_str().unwrap();
+    let reroot = |s: &str| {
+        s.replace("/usr/local/bin", &format!("{root}/usr/local/bin"))
+            .replace("/opt/agent", &format!("{root}/opt/agent"))
+            // run-agent's PATH, less the host's own dirs and their node.
+            .replace(
+                &format!("{root}/usr/local/bin:/usr/local/sbin:/usr/sbin:/usr/bin:/sbin:/bin"),
+                &format!("{root}/usr/local/bin:{root}/usr/bin"),
+            )
+    };
+    // Written once: macOS takes ~0.2 s to start a program it has not seen.
+    let base =
+        fs::read_to_string(repo_root().join("containers/core/agent-base-node/Dockerfile")).unwrap();
+    let helper = heredoc(&base, "cat > /opt/agent/link-node.sh <<'L'", "\nL\n").unwrap_or_default();
+    exe(&t.join("opt/agent/link-node.sh"), &reroot(&helper));
+    let agent_bin = t.join("opt/agent/node/bin");
+    for b in ["node", "npm", "npx"] {
+        script(&agent_bin.join(b), &format!("echo agent-{b} \"$@\""));
+    }
+    // opencode installs ripgrep where the base has none; a stand-in keeps that
+    // step from reaching for apt-get here.
+    script(&t.join("tools/rg"), "true");
+    // npm places these as native binaries (droid's postinstall writes its over
+    // the node shim), which need no node and which node cannot run.
+    let native = ["claude", "droid", "opencode"];
+    let mut agents: Vec<(String, String)> = sibling_dirs("agents")
+        .into_iter()
+        .filter_map(|(name, dir)| Some((name, fs::read_to_string(dir.join("Dockerfile")).ok()?)))
+        .filter(|(_, df)| df.contains("agent-base-node"))
+        .collect();
+    assert!(agents.len() >= 13, "found {} node agents", agents.len());
+    agents.push(("agent-base-node".into(), base.clone()));
+    let bin = t.join("usr/local/bin");
+    for (agent, df) in &agents {
+        let install = heredoc(df, "cat > /opt/agent/install.sh <<'I'", "\nI\n")
+            .unwrap_or_else(|| panic!("{agent}: no install.sh heredoc"));
+        fs::write(t.join("opt/agent/install.sh"), reroot(&install)).unwrap();
+        // Where the benchmark's node is: /usr/local/bin (node:24), /usr/bin (apt),
+        // nowhere, or a /usr/local/bin/node link that leads nowhere.
+        for case in ["usr-local", "usr-bin", "none", "dangling"] {
+            let _ = fs::remove_dir_all(t.join("usr"));
+            fs::create_dir_all(&bin).unwrap();
+            fs::create_dir_all(t.join("usr/bin")).unwrap();
+            match case {
+                "usr-local" => {
+                    for b in ["node", "npm", "npx"] {
+                        script(&bin.join(b), &format!("echo benchmark-{b}"));
+                    }
+                }
+                "usr-bin" => script(&t.join("usr/bin/node"), "echo benchmark-node"),
+                "dangling" => symlink(t.join("gone"), bin.join("node")).unwrap(),
+                _ => {}
+            }
+            let out = std::process::Command::new("bash")
+                .arg(t.join("opt/agent/install.sh"))
+                .env_clear()
+                .env("PATH", format!("{root}/tools:/usr/bin:/bin"))
+                .output()
+                .unwrap();
+            assert!(
+                out.status.success(),
+                "{agent} ({case}): install.sh failed: {}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+            let link = |b: &str| fs::read_link(bin.join(b)).ok();
+            for b in ["node", "npm", "npx"] {
+                let after = match case {
+                    "usr-local" => fs::read_to_string(bin.join(b))
+                        .ok()
+                        .filter(|_| link(b).is_none()),
+                    _ => link(b).map(|p| p.display().to_string()),
+                };
+                let want = match (case, b) {
+                    ("usr-local", _) => Some(format!("#!/bin/sh\necho benchmark-{b}\n")),
+                    ("dangling", "node") => Some(t.join("gone").display().to_string()),
+                    ("none", _) => Some(agent_bin.join(b).display().to_string()),
+                    _ => None,
+                };
+                assert_eq!(after, want, "{agent} ({case}): /usr/local/bin/{b}");
+            }
+            // Each CLI install.sh added runs on the agent's node: a native binary
+            // is linked, a node script is started by the agent's node, by path.
+            let clis: Vec<String> = fs::read_dir(&bin)
+                .unwrap()
+                .flatten()
+                .map(|e| e.file_name().to_string_lossy().into_owned())
+                .filter(|n| !["node", "npm", "npx"].contains(&n.as_str()))
+                .collect();
+            assert!(
+                !clis.is_empty() || agent == "agent-base-node",
+                "{agent}: install.sh put no CLI on the PATH"
+            );
+            for cli in clis {
+                let path = bin.join(&cli);
+                if let Some(target) = link(&cli) {
+                    assert!(
+                        !target.starts_with(&agent_bin) || native.contains(&cli.as_str()),
+                        "{agent}: /usr/local/bin/{cli} links the npm bin, so it runs on whatever node the PATH has"
+                    );
+                    continue;
+                }
+                assert!(
+                    !native.contains(&cli.as_str()),
+                    "{agent}: {cli} is a native binary, which node cannot start"
+                );
+                let mode = fs::metadata(&path).unwrap().permissions().mode();
+                assert_eq!(mode & 0o111, 0o111, "{agent}: {cli} is not executable");
+                // Through sh, so macOS does not vet each new wrapper.
+                let ran = std::process::Command::new("sh")
+                    .arg(&path)
+                    .arg("--version")
+                    .env_clear()
+                    .env(
+                        "PATH",
+                        format!("{root}/usr/local/bin:{root}/usr/bin:/usr/bin:/bin"),
+                    )
+                    .output()
+                    .unwrap();
+                assert_eq!(
+                    String::from_utf8_lossy(&ran.stdout).trim(),
+                    format!("agent-node {} --version", agent_bin.join(&cli).display()),
+                    "{agent} ({case}): {cli} must run on the agent's node"
+                );
+            }
+        }
+    }
+    let _ = fs::remove_dir_all(&t);
+}
+
 /// `build eval --no-pull` binds every base to its in-graph target. BuildKit
 /// looks a FROM up by its ref minus a leading "docker.io/" and a trailing
 /// ":latest", so a full `repo:latest` key never matched and the combo carried

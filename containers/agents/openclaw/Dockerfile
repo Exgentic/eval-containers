@@ -15,7 +15,7 @@ RUN npm install -g openclaw@${AGENT_VERSION}
 RUN cat > /opt/agent/install.sh <<'I' && chmod +x /opt/agent/install.sh && echo "${AGENT_VERSION}" > /opt/agent/VERSION
 #!/bin/bash
 set -euo pipefail
-for b in node npm npx openclaw; do [ -e /opt/agent/node/bin/$b ] && ln -sf /opt/agent/node/bin/$b /usr/local/bin/$b || true; done
+/opt/agent/link-node.sh openclaw
 I
 
 RUN cat > /run.sh <<'E' && chmod +x /run.sh
