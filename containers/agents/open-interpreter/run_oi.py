@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
 import os
-import sys
 from interpreter import interpreter
 
 interpreter.llm.api_base = os.environ.get("OPENAI_BASE_URL", "http://model:4000")
@@ -33,9 +32,8 @@ interpreter.auto_run = True
 interpreter.offline = False
 interpreter.disable_telemetry = True
 
-task = os.environ.get("TASK", "")
-if len(sys.argv) > 1 and not task:
-    task = sys.argv[1]
+# newline="": the task's own line endings, \r\n included, reach the model.
+task = open(os.environ["EVAL_TASK_FILE"], newline="").read()
 
 messages = interpreter.chat(task, display=False, stream=False)
 final = ""

@@ -59,17 +59,21 @@ CONF
 # the agent runs unguarded and never blocks on a permission prompt (agents/RULES.md
 # rule 10, no self-sandboxing). --no-context-files: skip the AGENTS.md/ARCHITECTURE.md
 # scan, which otherwise prompts "Create one? [y/N]" and pollutes stdout when there is
-# no TTY. `--` guards a task that starts with '-'.
+# no TTY. `--` guards a task that starts with '-'. zerostack takes its prompt
+# only as arguments, joined with spaces, and Linux refuses any one over 128 KiB,
+# so the task goes as its space-separated words.
 # Model name comes from $MODEL: run-agent scrubs the env (`env -i`) and forwards
 # only an allow-list — it maps EVAL_MODEL → MODEL, so the agent never sees
 # EVAL_MODEL itself.
+words=()
+while IFS= read -r -d ' ' word || [ -n "$word" ]; do words+=("$word"); done < "$EVAL_TASK_FILE"
 exec zerostack -p \
   --provider eval \
   --model "${MODEL:?MODEL must be set}" \
   --no-session \
   --dangerously-skip-permissions \
   --no-context-files \
-  -- "$TASK"
+  -- "${words[@]}"
 E
 
 ENTRYPOINT ["/run.sh"]

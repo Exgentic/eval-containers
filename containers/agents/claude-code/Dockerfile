@@ -199,9 +199,9 @@ fi
 # real fix, tracked separately).
 DENY_WEB=""
 if [ "${EVAL_INTERNET:-}" = "false" ]; then DENY_WEB="--disallowed-tools WebSearch,WebFetch"; fi
-# `--`: a task beginning with "--" is otherwise parsed as an option, and the
-# agent exits 1 without running.
-exec claude -p ${EVAL_AGENT_REASONING_EFFORT:+--effort $EVAL_AGENT_REASONING_EFFORT} ${DENY_WEB} --dangerously-skip-permissions -- "$TASK"
+# The task is claude's stdin: as an argument, one over 128 KiB fails exec, and
+# one beginning with "--" is parsed as an option.
+exec claude -p ${EVAL_AGENT_REASONING_EFFORT:+--effort $EVAL_AGENT_REASONING_EFFORT} ${DENY_WEB} --dangerously-skip-permissions < "$EVAL_TASK_FILE"
 E
 
 ENTRYPOINT ["/run.sh"]

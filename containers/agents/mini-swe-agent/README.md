@@ -17,9 +17,9 @@ Mini-SWE-agent is the minimal sibling of the full SWE-agent: a single bash tool,
 
 ## How Eval Containers runs it
 
-The entrypoint runs `mini --model "openai/$MODEL" --yolo --exit-immediately --cost-limit 0 --task "$TASK"` against `OPENAI_BASE_URL`. `--yolo` auto-approves actions; `--exit-immediately` skips the post-submit confirmation prompt. Mini's own cost tracking is set to ignore unknown models and its cost cap is disabled — the gateway is the cost authority and `run-agent` enforces the timeout. Its config and trajectory go to `/tmp/mini-swe-agent`. The agent's messages stream to stdout.
+The entrypoint runs `mini --model "openai/$MODEL" --yolo --exit-immediately --cost-limit 0 -c task.yaml` against `OPENAI_BASE_URL`, the task in that config file (`run.task`), never an argument, which Linux refuses past 128 KiB. `--yolo` auto-approves actions; `--exit-immediately` skips the post-submit confirmation prompt. Mini's own cost tracking is set to ignore unknown models and its cost cap is disabled — the gateway is the cost authority and `run-agent` enforces the timeout. Its config and trajectory go to `/tmp/mini-swe-agent`. The agent's messages stream to stdout.
 
-**Images.** When `$TASK` names an image file that exists (e.g. swe-bench-multimodal's `/problem_assets/0-shot.png`), `/opt/agent/attach-images.py` inlines it as a data URL in mini's multimodal tag and the entrypoint sets `model.multimodal_regex`, so the model receives the screenshot as an `image_url` part instead of a path. A task that names no image runs exactly as before. The model must accept image input.
+**Images.** When the task names an image file that exists (e.g. swe-bench-multimodal's `/problem_assets/0-shot.png`), `/opt/agent/attach-images.py` inlines it as a data URL in mini's multimodal tag and sets `model.multimodal_regex` in the same config file, so the model receives the screenshot as an `image_url` part instead of a path. A task that names no image runs exactly as before. The model must accept image input.
 
 ## Version
 

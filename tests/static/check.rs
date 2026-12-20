@@ -1770,6 +1770,19 @@ fn run_with_stub_env(
     window: Option<u64>,
     extra: Option<(&str, &str)>,
 ) -> std::process::Output {
+    run_with_stub_task(agent, binary, stub, window, extra, "t")
+}
+
+/// `run_with_stub_env`, with `task` as the task: the file `$EVAL_TASK_FILE`
+/// names, as the runner hands it over (agents/RULES.md 2).
+fn run_with_stub_task(
+    agent: &str,
+    binary: &str,
+    stub: &str,
+    window: Option<u64>,
+    extra: Option<(&str, &str)>,
+    task: &str,
+) -> std::process::Output {
     let dir = repo_root().join("containers/agents").join(agent);
     let script = match fs::read_to_string(dir.join("entrypoint.sh")) {
         Ok(s) => s,
@@ -1803,6 +1816,7 @@ fn run_with_stub_env(
         .arg(&bin)
         .status()
         .unwrap();
+    fs::write(tmp.join("task"), task).unwrap();
     let mut cmd = std::process::Command::new("bash");
     cmd.arg(tmp.join("run.sh"))
         .env_clear()
@@ -1816,7 +1830,7 @@ fn run_with_stub_env(
             ),
         )
         .env("HOME", tmp.join("home"))
-        .env("TASK", "t")
+        .env("EVAL_TASK_FILE", tmp.join("task"))
         .env("MODEL", "m");
     if let Some(w) = window {
         cmd.env("EVAL_MODEL_CONTEXT_WINDOW", w.to_string());
@@ -1829,55 +1843,364 @@ fn run_with_stub_env(
     out
 }
 
-/// A task that begins with "-" reaches each agent's CLI in the form that CLI
-/// takes as its prompt (#342): after `--`, as the value of an `-option=`, or on
-/// stdin, and in no other argument. Where the CLI's parser reads it as options
-/// instead, the agent exits before any model call.
+/// Linux refuses an exec that carries any one argument or environment string
+/// longer than this (MAX_ARG_STRLEN): the exec fails and the shell exits 126.
+/// macOS has no such limit, so the tests measure the strings themselves.
+const MAX_ARG_STRLEN: usize = 131_072;
+
+/// A task too long to be one argument or environment string, shaped like
+/// SWE-bench Multimodal's prism-2680: 135,339 bytes, one line an 82,353-character
+/// URL. It begins with "-" (#342) and holds what a shell would expand.
+fn long_task() -> String {
+    let mut task = String::from(
+        "- Update the `display` style property to accept `\"grid\"`.\n--version is not an option, and $HOME is text.\n",
+    );
+    task.push_str(&format!("https://prismjs.com/#{}", "a".repeat(82_353 - 21)));
+    while task.len() < 135_338 {
+        task.push_str("\nThe issue goes on, in words.");
+    }
+    task.truncate(135_338);
+    task.push('\n');
+    task
+}
+
+/// Every agent gets its whole task, however long, as its CLI's prompt: on
+/// stdin, in a file the CLI reads, or (zerostack, which takes its prompt only
+/// as arguments) as its words. Never as one argument or environment string:
+/// Linux refuses one over 128 KiB, and the agent exited 126 before its first
+/// call. A task beginning with "-" stays the prompt, not options (#342).
 #[test]
-fn a_task_that_begins_with_a_dash_is_the_prompt() {
-    let task =
-        "- Update the `display` style property to accept `\"grid\"`.\n--version is not an option.";
-    // The stub prints its arguments, then its stdin, NUL-separated.
-    let stub = r#"printf '%s\0' "$@"; cat"#;
-    let after_dashes = || vec!["--".to_string(), task.to_string()];
-    let value_of = |option: &str| vec![format!("{option}={task}")];
+fn a_task_longer_than_one_argument_reaches_every_agent_whole() {
+    enum Carrier {
+        /// stdin, with what the script adds after the task
+        Stdin(&'static str),
+        /// the file named after this option, as the next argument or after `=`
+        File(&'static str),
+        /// its words, after `--`
+        Words,
+    }
+    use Carrier::*;
+    let task = long_task();
+    // The stub prints, NUL-separated: the task file, its longest environment
+    // string, its arguments' count and the arguments, then its stdin.
+    let stub = r#"LC_ALL=C; m=0
+for v in $(compgen -e); do l=${!v}; n=$(( ${#v} + 1 + ${#l} )); [ "$n" -le "$m" ] || m=$n; done
+printf '%s\0' "$EVAL_TASK_FILE" "$m" "$#" "$@"; cat"#;
     let cases = [
-        ("cline", "cline", after_dashes(), String::new()),
-        ("continue-cli", "cn", after_dashes(), String::new()),
-        ("crush", "crush", after_dashes(), String::new()),
-        ("factory", "droid", after_dashes(), String::new()),
-        ("gemini-cli", "gemini", value_of("-p"), String::new()),
-        ("qwen-code", "qwen", value_of("-p"), String::new()),
-        ("bob", "bob", value_of("-p"), String::new()),
-        ("goose", "goose", value_of("--text"), String::new()),
-        // pi reads a leading `@` as a file to attach even after `--`, so the
-        // task is its stdin, which pi trims (the here-string's newline too).
-        ("pi", "pi", vec![], format!("{task}\n")),
+        ("aider", "aider", File("--message-file")),
+        ("bob", "bob", Stdin("")),
+        ("claude-code", "claude", Stdin("")),
+        ("claude-code-rtk", "claude", Stdin("")),
+        ("cline", "cline", Stdin("")),
+        ("codex", "codex", Stdin("")),
+        ("continue-cli", "cn", Stdin("")),
+        ("copilot-cli", "copilot", Stdin("\n")),
+        ("crush", "crush", Stdin("")),
+        ("factory", "droid", File("-f")),
+        ("gemini-cli", "gemini", Stdin("")),
+        ("goose", "goose", File("--instructions")),
+        ("opencode", "opencode", Stdin("")),
+        ("pi", "pi", Stdin("")),
+        ("qwen-code", "qwen", Stdin("")),
+        ("zerostack", "zerostack", Words),
     ];
+    // Not run here: ra-aid has a test of its own; mini-swe-agent, open-interpreter,
+    // openhands and terminus-2 read the file in python; plandex and swe-agent need
+    // their server or workspace; mock and native take no task; and openclaw takes
+    // its task only as an argument, so one over 128 KiB cannot reach it.
+    let elsewhere = [
+        "mini-swe-agent",
+        "mock",
+        "native",
+        "open-interpreter",
+        "openclaw",
+        "openhands",
+        "plandex",
+        "ra-aid",
+        "swe-agent",
+        "terminus-2",
+    ];
+    let unlisted: Vec<String> = fs::read_dir(repo_root().join("containers/agents"))
+        .unwrap()
+        .map(|d| d.unwrap().file_name().to_string_lossy().to_string())
+        .filter(|a| !cases.iter().any(|c| c.0 == a) && !elsewhere.contains(&a.as_str()))
+        .collect();
+    assert!(
+        unlisted.is_empty(),
+        "run each agent here, or say why not: {unlisted:?}"
+    );
     let mut wrong = Vec::new();
-    for (agent, binary, carrier, stdin) in cases {
-        let out = run_with_stub_env(agent, binary, stub, None, Some(("TASK", task)));
+    for (agent, binary, carrier) in cases {
+        let out = run_with_stub_task(agent, binary, stub, None, None, &task);
         let stdout = String::from_utf8_lossy(&out.stdout);
-        let mut args: Vec<&str> = stdout.split('\0').collect();
-        let input = args.pop().unwrap_or_default();
-        // The task is in the carrier, and in no other argument.
-        let holding = args.iter().filter(|a| a.contains(task)).count();
-        let carried = if carrier.is_empty() {
-            holding == 0
-        } else {
-            holding == 1 && args.windows(carrier.len()).any(|w| w == carrier)
+        let mut fields = stdout.splitn(4, '\0');
+        let (file, env_max, count) = (
+            fields.next().unwrap_or_default(),
+            fields
+                .next()
+                .unwrap_or_default()
+                .parse()
+                .unwrap_or(usize::MAX),
+            fields.next().unwrap_or_default().parse().unwrap_or(0),
+        );
+        let rest: Vec<&str> = fields
+            .next()
+            .unwrap_or_default()
+            .splitn(count + 1, '\0')
+            .collect();
+        let (args, input) = rest.split_at(count.min(rest.len()));
+        let input = input.first().copied().unwrap_or_default();
+        let carried = match carrier {
+            Stdin(after) => input == format!("{task}{after}"),
+            File(option) => {
+                input.is_empty()
+                    && (args.windows(2).any(|w| w == [option, file])
+                        || args.contains(&format!("{option}={file}").as_str()))
+            }
+            Words => {
+                let dashes = args.iter().position(|a| *a == "--");
+                dashes.is_some_and(|i| args[i + 1..].join(" ") == task) && input.is_empty()
+            }
         };
-        if !out.status.success() || !carried || input != stdin {
+        let longest = args.iter().map(|a| a.len()).max().unwrap_or(0);
+        if !out.status.success() || !carried || longest > MAX_ARG_STRLEN || env_max > MAX_ARG_STRLEN
+        {
             wrong.push(format!(
-                "{agent}: arguments {args:?}, stdin {input:?}, stderr {:?}",
+                "{agent}: exit {:?}, carried {carried}, longest argument {longest}, longest \
+                 environment string {env_max}, stderr {:?}",
+                out.status.code(),
                 String::from_utf8_lossy(&out.stderr)
+                    .chars()
+                    .take(300)
+                    .collect::<String>()
             ));
         }
     }
     assert!(
         wrong.is_empty(),
-        "a task beginning with \"-\" must reach the CLI as its prompt:\n{}",
+        "a {}-byte task beginning with \"-\" must reach the CLI whole, as its prompt, in no \
+         argument or environment string over {MAX_ARG_STRLEN} bytes:\n{}",
+        task.len(),
         wrong.join("\n")
+    );
+}
+
+/// ra-aid takes its task only as `-m`, so `/run.sh` runs ra-aid's own entry
+/// point with `-m` added in-process: the exec carries no argument over 128 KiB,
+/// and ra-aid still gets the whole task as `-m`.
+#[test]
+fn ra_aid_takes_a_long_task_in_process() {
+    let task = long_task();
+    // The python the script runs: it fails on an argument too long for Linux's
+    // exec, then runs the script's code against a ra-aid whose main prints its
+    // arguments. -P is python 3.11's, and the host's may be older.
+    let stub = format!(
+        r#"for a in "$@"; do [ ${{#a}} -le {MAX_ARG_STRLEN} ] || {{ echo "an argument of ${{#a}} bytes" >&2; exit 126; }}; done
+[ "$1" != -P ] || shift
+mkdir -p "$HOME/py/ra_aid"
+printf '%s\n' 'import sys' 'def main():' '    sys.stdout.write("\0".join(sys.argv[1:]))' > "$HOME/py/ra_aid/__main__.py"
+PYTHONPATH="$HOME/py" exec python3 "$@""#
+    );
+    let out = run_with_stub_task("ra-aid", "python", &stub, None, None, &task);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let args: Vec<&str> = stdout.split('\0').collect();
+    assert!(
+        args.starts_with(&["-m", &task, "--cowboy-mode"]),
+        "ra-aid must get the whole task as -m, before its own options: {:?}",
+        args.iter()
+            .map(|a| a.chars().take(60).collect::<String>())
+            .collect::<Vec<_>>()
+    );
+}
+
+/// No agent reads its task from the environment: the runner hands it over only
+/// as the file `$EVAL_TASK_FILE` (agents/RULES.md 2), since one environment
+/// string over 128 KiB fails every exec that carries it. Every agent but the
+/// two that take no task reads that file.
+#[test]
+fn every_agent_reads_its_task_from_the_file() {
+    let mut wrong = Vec::new();
+    for dir in fs::read_dir(repo_root().join("containers/agents")).unwrap() {
+        let dir = dir.unwrap().path();
+        let agent = dir.file_name().unwrap().to_string_lossy().to_string();
+        let mut sources = String::new();
+        for file in fs::read_dir(&dir).unwrap() {
+            let file = file.unwrap().path();
+            if file.is_file() && file.file_name().is_some_and(|n| n != "README.md") {
+                sources.push_str(&fs::read_to_string(&file).unwrap_or_default());
+            }
+        }
+        // $TASK, ${TASK…}, environ["TASK"], getenv("TASK"): not $TASK_ID.
+        let reads_env = sources.match_indices("TASK").any(|(i, _)| {
+            let before = &sources[..i];
+            let after = sources[i + 4..].chars().next();
+            (before.ends_with('$') || before.ends_with("${") || before.ends_with('"'))
+                && !after.is_some_and(|c| c.is_ascii_alphanumeric() || c == '_')
+        });
+        let reads_file = sources.contains("EVAL_TASK_FILE");
+        let takes_none = ["mock", "native"].contains(&agent.as_str());
+        if reads_env || reads_file == takes_none {
+            wrong.push(format!(
+                "{agent}: reads $TASK {reads_env}, reads $EVAL_TASK_FILE {reads_file}"
+            ));
+        }
+    }
+    assert!(
+        wrong.is_empty(),
+        "every agent must read its task from $EVAL_TASK_FILE, never $TASK:\n{}",
+        wrong.join("\n")
+    );
+}
+
+/// The runner keeps the task in a file of its own, `$EVAL_TASK_FILE`, from
+/// whichever the benchmark set: `$TASK`, or `$EVAL_TASK_FILE` for a task too
+/// long to be one environment string. It unsets `TASK`, so no exec after it
+/// carries one, and appends the no-internet note to the file (agents/RULES.md
+/// 22). Runs `run`'s own lines for this.
+#[test]
+fn the_runner_keeps_the_task_in_a_file() {
+    let run = fs::read_to_string(repo_root().join("containers/core/runner/run")).unwrap();
+    let start = run.find("export AGENT=").expect("run exports AGENT");
+    let start = start + run[start..].find('\n').unwrap();
+    let end = run
+        .find("# Defensive fallback")
+        .expect("run's defensive fallback");
+    let step = &run[start..end];
+    let task_step = |env: &[(&str, &str)]| {
+        let mut cmd = std::process::Command::new("bash");
+        cmd.arg("-c")
+            .arg(format!(
+                "set -euo pipefail\n{step}\nprintf '%s\\0' \"${{TASK-unset}}\" \"$EVAL_TASK_FILE\"; cat \"$EVAL_TASK_FILE\"; rm \"$EVAL_TASK_FILE\""
+            ))
+            .env_clear()
+            .env("PATH", "/usr/bin:/bin");
+        for (k, v) in env {
+            cmd.env(k, v);
+        }
+        let out = cmd.output().expect("run bash");
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let stdout = String::from_utf8(out.stdout).unwrap();
+        let mut fields = stdout.splitn(3, '\0');
+        let task = fields.next().unwrap().to_string();
+        let file = fields.next().unwrap().to_string();
+        (task, file, fields.next().unwrap().to_string())
+    };
+
+    let short = "- a task, \"quoted\", with $HOME and a\r\nCRLF";
+    let (task, _, held) = task_step(&[("TASK", short)]);
+    assert_eq!(task, "unset", "the runner must unset TASK");
+    assert_eq!(held, short, "a task set as TASK must be held as it is");
+
+    let long = long_task();
+    let given = std::env::temp_dir().join(format!("ec-long-task-{}", std::process::id()));
+    fs::write(&given, &long).unwrap();
+    let (_, file, held) = task_step(&[("EVAL_TASK_FILE", given.to_str().unwrap())]);
+    let _ = fs::remove_file(&given);
+    assert_eq!(
+        held, long,
+        "a task handed over as a file must be held whole"
+    );
+    assert_ne!(
+        file,
+        given.to_str().unwrap(),
+        "the runner holds its own copy"
+    );
+
+    let (_, _, held) = task_step(&[("TASK", short), ("EVAL_INTERNET", "false")]);
+    assert!(
+        held.starts_with(short) && held.to_lowercase().contains("no internet"),
+        "the no-internet note must follow the task: {held:?}"
+    );
+
+    // The agent gets the file, and no TASK of its own: not from run-agent, and
+    // not from a benchmark that runs run-agent itself (aider-polyglot's retry).
+    let ra = fs::read_to_string(repo_root().join("containers/core/runner/run-agent")).unwrap();
+    let launch = &ra[ra.find("gosu agent env -i").expect("run-agent's env -i")..];
+    let launch = &launch[..launch.find("/run.sh >").expect("run-agent runs /run.sh")];
+    assert!(
+        launch.contains(r#"EVAL_TASK_FILE="${EVAL_TASK_FILE:-}""#),
+        "run-agent must hand the agent EVAL_TASK_FILE:\n{launch}"
+    );
+    let calls = std::process::Command::new("git")
+        .args(["grep", "-n", "-w", "run-agent", "--", "containers"])
+        .current_dir(repo_root())
+        .output()
+        .expect("git grep");
+    let calls = String::from_utf8_lossy(&calls.stdout);
+    let sets_task: Vec<&str> = calls
+        .lines()
+        .filter(|l| l.split_whitespace().any(|w| w.starts_with("TASK=")))
+        .collect();
+    assert!(
+        launch.split_whitespace().all(|w| !w.starts_with("TASK=")) && sets_task.is_empty(),
+        "nothing may hand run-agent's agent a TASK:\n{launch}\n{}",
+        sets_task.join("\n")
+    );
+}
+
+/// SWE-bench Multimodal hands its task over as a file. prism-2680's issue is
+/// 135,339 bytes, one line an 82,353-character URL; as `$TASK`, the entrypoint's
+/// `exec` into the runner failed (126) on every run, for every agent.
+#[test]
+fn swe_bench_multimodal_hands_over_an_issue_too_long_for_the_environment() {
+    let sb = std::env::temp_dir().join(format!("ec-swe-mm-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&sb);
+    fs::create_dir_all(sb.join("tasks/0")).unwrap();
+    let mut issue = format!(
+        "Line highlight is misplaced.\n\nhttps://prismjs.com/#{}\n",
+        "a".repeat(82_353 - 21)
+    );
+    while issue.len() < 135_339 {
+        issue.push_str("More of the issue, in words.\n");
+    }
+    issue.truncate(135_339);
+    let issue = issue.trim_end().to_string();
+    fs::write(sb.join("tasks/0/problem.txt"), &issue).unwrap();
+    let script = fs::read_to_string(
+        repo_root().join("containers/benchmarks/swe-bench-multimodal/entrypoint.sh"),
+    )
+    .unwrap()
+    .replace("/tasks/", &format!("{}/tasks/", sb.display()));
+    fs::write(sb.join("entrypoint.sh"), script).unwrap();
+    // What the entrypoint execs prints its longest environment string, then the
+    // task file.
+    let next = r#"LC_ALL=C; m=0
+for v in $(compgen -e); do l=${!v}; n=$(( ${#v} + 1 + ${#l} )); [ "$n" -le "$m" ] || m=$n; done
+printf '%s\0' "$m"; cat "$EVAL_TASK_FILE""#;
+    let out = std::process::Command::new("bash")
+        .arg(sb.join("entrypoint.sh"))
+        .args(["bash", "-c", next])
+        .env_clear()
+        .env("PATH", "/usr/bin:/bin")
+        .env("EVAL_TASK_ID", "prismjs__prism-2680")
+        .output()
+        .expect("run the entrypoint");
+    let _ = fs::remove_dir_all(&sb);
+    let stdout = String::from_utf8(out.stdout).unwrap();
+    let (longest, task) = stdout.split_once('\0').unwrap_or(("0", ""));
+    assert!(
+        longest.parse::<usize>().unwrap() <= MAX_ARG_STRLEN,
+        "an environment string of {longest} bytes fails exec on Linux"
+    );
+    assert!(
+        out.status.success(),
+        "the entrypoint must reach the runner (exit {:?}): {}",
+        out.status.code(),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(
+        task.starts_with("Fix this GitHub issue in the repository at /testbed.")
+            && task.ends_with(&format!("\n\n{issue}")),
+        "the task must be the prompt, then the whole issue"
     );
 }
 
@@ -2155,26 +2478,6 @@ fn codex_runs_as_shipped_when_every_catalog_model_fits() {
             .lines()
             .any(|l| l == "model_context_window=600000"),
         "an unreadable catalog must leave the window told"
-    );
-}
-
-/// A task that begins with "-" is codex's prompt: it comes last, after `--`.
-/// Without the `--`, codex's parser reads it as options and exits 2 before any
-/// model call, as on DeepSWE's ink-grid-box-layout (#884).
-#[test]
-fn codex_takes_a_task_that_begins_with_a_dash_as_its_prompt() {
-    let task = "- Update the `display` style property to accept `\"grid\"`.";
-    let out = run_with_stub_env("codex", "codex", CODEX_STUB, None, Some(("TASK", task)));
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    let stdout = String::from_utf8_lossy(&out.stdout);
-    let args: Vec<&str> = stdout.lines().collect();
-    assert!(
-        args.ends_with(&["--", task]),
-        "the task must be codex's last argument, after `--`: {args:?}"
     );
 }
 
@@ -2587,25 +2890,6 @@ fn claude_code_warns_a_claude_model_may_lower_the_effort() {
     );
 }
 
-/// A task beginning with "--" is otherwise parsed as a claude option and the
-/// agent exits 1 without running (#328); the rtk variant had lost the `--`.
-#[test]
-fn claude_code_ends_options_before_the_task() {
-    for a in ["claude-code", "claude-code-rtk"] {
-        let dockerfile = repo_root().join(format!("containers/agents/{a}/Dockerfile"));
-        let exec = fs::read_to_string(dockerfile)
-            .unwrap()
-            .lines()
-            .find(|l| l.starts_with("exec claude "))
-            .map(str::to_owned)
-            .unwrap_or_else(|| panic!("{a}: no `exec claude` line in /run.sh"));
-        assert!(
-            exec.ends_with(" -- \"$TASK\""),
-            "{a} must pass `--` before \"$TASK\":\n{exec}"
-        );
-    }
-}
-
 /// `build eval --no-pull` binds every base to its in-graph target. BuildKit
 /// looks a FROM up by its ref minus a leading "docker.io/" and a trailing
 /// ":latest", so a full `repo:latest` key never matched and the combo carried
@@ -2685,15 +2969,15 @@ fn run_injects_no_internet_note_into_task() {
     let run = fs::read_to_string(repo_root().join("containers/core/runner/run")).expect("read run");
     assert!(
         run.contains(r#"[ "${EVAL_INTERNET:-}" = "false" ]"#),
-        "core/runner/run must branch on EVAL_INTERNET=false to modify TASK (agents/RULES.md 22)"
+        "core/runner/run must branch on EVAL_INTERNET=false to modify the task (agents/RULES.md 22)"
     );
     assert!(
         run.to_lowercase().contains("no internet"),
-        "core/runner/run must append a plain-language no-internet-needed note to TASK when \
+        "core/runner/run must append a plain-language no-internet-needed note to the task when \
          EVAL_INTERNET=false (agents/RULES.md 22)"
     );
     eprintln!(
-        "✓ core/runner/run appends a no-internet-needed note to TASK when EVAL_INTERNET=false (agents/RULES.md 22)"
+        "✓ core/runner/run appends a no-internet-needed note to the task when EVAL_INTERNET=false (agents/RULES.md 22)"
     );
 }
 

@@ -37,7 +37,9 @@ export OPENAI_API_KEY="${OPENAI_API_KEY:-sk-proxy}"
 # --session-id / --agent). --session-id is the cheapest — picks an
 # ad-hoc session derived from the literal string. No real session
 # state is needed for non-interactive agent invocations.
-exec openclaw agent --local --session-id smoke ${EVAL_AGENT_REASONING_EFFORT:+--thinking $EVAL_AGENT_REASONING_EFFORT} --message "$TASK"
+# openclaw takes its task only as --message, so one over 128 KiB, which Linux
+# refuses as an argument, cannot reach it.
+exec openclaw agent --local --session-id smoke ${EVAL_AGENT_REASONING_EFFORT:+--thinking $EVAL_AGENT_REASONING_EFFORT} --message "$(cat "$EVAL_TASK_FILE")"
 E
 
 ENTRYPOINT ["/run.sh"]

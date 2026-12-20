@@ -89,7 +89,9 @@ def main() -> None:
 
     agent_answer = read_file("/output/agent/stdout.log")
     expected = os.environ.get("EXPECTED_ANSWER", "").strip()
-    question = os.environ.get("TASK", "").strip()
+    # The runner hands the task over as a file, never $TASK (agents/RULES.md 2).
+    task_file = os.environ.get("EVAL_TASK_FILE")
+    question = open(task_file, newline="").read().strip() if task_file else ""
 
     if not agent_answer:
         print("judge: no agent output found", file=sys.stderr)

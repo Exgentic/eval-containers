@@ -17,7 +17,7 @@ SWE-agent is the full Agent-Computer-Interface release from the Princeton SWE-be
 
 ## How Eval Containers runs it
 
-The entrypoint activates the venv, sets `OPENAI_API_KEY` / `OPENAI_API_BASE` / `OPENAI_BASE_URL`, ensures `$SWE_AGENT_REPO_PATH` (default `/workspace`) exists as a git repo (running `git init` and an empty initial commit if needed), and then runs `sweagent run --agent.model.name=openai/$EVAL_MODEL --agent.model.per_instance_cost_limit=3 --agent.model.api_base=$OPENAI_BASE_URL --env.deployment.type=local --env.repo.path=$REPO_PATH --problem_statement.text="$TASK"`.
+The entrypoint activates the venv, sets `OPENAI_API_KEY` / `OPENAI_API_BASE` / `OPENAI_BASE_URL`, ensures `$SWE_AGENT_REPO_PATH` (default `/workspace`) exists as a git repo (running `git init` and an empty initial commit if needed), and then runs `sweagent run --agent.model.name=openai/$EVAL_MODEL --agent.model.per_instance_cost_limit=3 --agent.model.api_base=$OPENAI_BASE_URL --env.deployment.type=local --env.repo.path=$REPO_PATH --problem_statement.path="$EVAL_TASK_FILE"`.
 
 ## Version
 

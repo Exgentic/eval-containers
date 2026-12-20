@@ -45,9 +45,9 @@ cat > "$HOME/.qwen/settings.json" <<CONF
 CONF
 export GEMINI_SANDBOX=false
 export QWEN_SANDBOX=false
-# `-p=`: a task beginning with "-" is otherwise parsed as options, not as the
-# prompt, and qwen does not run it. (`--prompt=` would strip quotes around it.)
-exec qwen --yolo -p="$TASK"
+# The task is qwen's stdin, which qwen ends with a blank line: as an argument,
+# one over 128 KiB fails exec, and one beginning with "-" is parsed as options.
+exec qwen --yolo < "$EVAL_TASK_FILE"
 E
 
 ENTRYPOINT ["/run.sh"]

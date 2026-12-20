@@ -25,7 +25,9 @@ export COPILOT_PROVIDER_BASE_URL="${OPENAI_BASE_URL:-http://model:4000/v1}"
 export COPILOT_PROVIDER_API_KEY="${OPENAI_API_KEY:-sk-proxy}"
 export COPILOT_OFFLINE=true
 export COPILOT_MODEL="${MODEL:-default}"
-echo "$TASK" | exec copilot --yolo ${EVAL_AGENT_REASONING_EFFORT:+--reasoning-effort $EVAL_AGENT_REASONING_EFFORT}
+# The task (and the newline `echo` gave it) is copilot's stdin, never an
+# argument: Linux refuses one over 128 KiB.
+{ cat "$EVAL_TASK_FILE"; echo; } | exec copilot --yolo ${EVAL_AGENT_REASONING_EFFORT:+--reasoning-effort $EVAL_AGENT_REASONING_EFFORT}
 E
 
 ENTRYPOINT ["/run.sh"]

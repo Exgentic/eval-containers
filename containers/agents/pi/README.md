@@ -44,9 +44,10 @@ mode does that for such a reply it keeps, but pi drops one it can recover (a cal
 rejected as too long, or a reply cut at a limit pi lowered to fit the window) to
 compact and retry it, and with too little history to compact, or when the
 summary request fails, it retries nothing and exits 0 with no answer. It then runs
-`pi --no-session -e bash-timeout.js -e last-reply.js -p --model eval-containers/$MODEL <<<"$TASK"`.
-The task goes on stdin because pi reads an argument that begins with `-` as an
-option, and one that begins with `@` as a file to attach, even after `--`; pi
+`pi --no-session -e bash-timeout.js -e last-reply.js -p --model eval-containers/$MODEL < "$EVAL_TASK_FILE"`.
+The task goes on stdin because an argument over 128 KiB fails exec, and pi reads
+one that begins with `-` as an option, and one that begins with `@` as a file to
+attach, even after `--`; pi
 trims what it reads there, whitespace around the task included. `-p` is
 non-interactive print mode (tools run unattended, no permission prompts),
 `--no-session` keeps each run self-contained, and `PI_OFFLINE=1` disables pi's

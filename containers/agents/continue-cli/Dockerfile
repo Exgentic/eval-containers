@@ -37,9 +37,9 @@ models:
     apiBase: ${OPENAI_BASE_URL}
     roles: [chat, edit, apply]
 CONF
-# `--`: a task beginning with "-" is otherwise parsed as options, and cn does
-# not run it.
-exec cn -p -- "$TASK"
+# The task is cn's stdin: as an argument, one over 128 KiB fails exec, and one
+# beginning with "-" is parsed as options.
+exec cn -p < "$EVAL_TASK_FILE"
 E
 
 ENTRYPOINT ["/run.sh"]
