@@ -37,7 +37,8 @@ import (
 
 // One recorded call. Headers exclude every credential-bearing one, so rule 9
 // holds by construction rather than by redaction. The request is stored once,
-// verbatim; `Model` is the only thing the edge changed on the way out.
+// verbatim, unless it is longer than the record keeps (`kept`); `Model` is the
+// only thing the edge changed on the way out.
 type call struct {
 	Path      string            `json:"path"`
 	Wire      string            `json:"wire"`
@@ -53,8 +54,8 @@ type call struct {
 	Truncated bool              `json:"truncated,omitempty"`
 	Retries   int               `json:"retries,omitempty"`
 	// The request's and the response's real sizes: what tells a reader how
-	// much a truncated record left out, and all the edge's own 413 keeps of
-	// the request it refused.
+	// much a truncated record left out. The edge's own 413 keeps none of the
+	// request, so it gives the size the agent declared, if it declared one.
 	RequestBytes  int `json:"request_bytes,omitempty"`
 	ResponseBytes int `json:"response_bytes,omitempty"`
 	// What this call cost, when anything knew: the upstream's own figure if it
@@ -507,24 +508,24 @@ func capNotice() string {
 // kept is one body as the record holds it: whole while it fits in maxRecord,
 // else its first three quarters of that and its last quarter. The end is what a
 // cut must not lose: a stream says how it ended there — its stop reason, its
-// usage, `[DONE]` — and a request carries its newest turn there. Written as the
+// usage, `[DONE]` — and a request carries its newest turn there. Added to as the
 // body passes, so a stream is never held whole.
 type kept struct {
 	head, tail bytes.Buffer
 	size       int // the whole body, kept or not
 }
 
-func (k *kept) Write(p []byte) {
+func (k *kept) add(p []byte) {
 	k.size += len(p)
-	last := maxRecord / 4
-	n := min(len(p), max(maxRecord-last-k.head.Len(), 0))
+	tailCap := maxRecord / 4
+	n := min(len(p), max(maxRecord-tailCap-k.head.Len(), 0))
 	k.head.Write(p[:n])
-	if p = p[n:]; len(p) >= last {
+	if p = p[n:]; len(p) >= tailCap {
 		k.tail.Reset()
-		p = p[len(p)-last:]
+		p = p[len(p)-tailCap:]
 	}
 	k.tail.Write(p)
-	k.tail.Next(max(k.tail.Len()-last, 0))
+	k.tail.Next(max(k.tail.Len()-tailCap, 0))
 }
 
 // text is the record's copy, and whether it is less than the body. A cut is
@@ -541,7 +542,7 @@ func (k *kept) text() (string, bool) {
 
 func clip(b []byte) (string, bool) {
 	var k kept
-	k.Write(b)
+	k.add(b)
 	return k.text()
 }
 
@@ -730,7 +731,7 @@ func handle(w http.ResponseWriter, r *http.Request) {
 		n, rerr := resp.Body.Read(buf)
 		if n > 0 {
 			chunk := buf[:n]
-			body.Write(chunk)
+			body.add(chunk)
 			c.Chunks = append(c.Chunks, [2]float64{msSince(start), float64(n)})
 			if _, werr := w.Write(chunk); werr != nil {
 				break
@@ -751,8 +752,9 @@ func handle(w http.ResponseWriter, r *http.Request) {
 	c.TotalMs = msSince(start)
 	// Only when something asked for it: reading usage means parsing the whole
 	// record, which a run that priced nothing and capped nothing need not pay.
-	// The record is enough: a cut keeps a stream's first and last events, where
-	// every wire reports what the call used.
+	// A cut stream still has its first and last events here, which is where
+	// every wire reports what the call used. A whole body past the cap, or a last
+	// event longer than the kept tail, still reads as nothing.
 	if capped() || priced() {
 		c.CostUSD = spend(c.Response, chargedFor(resp.Header))
 	}

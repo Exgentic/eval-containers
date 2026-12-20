@@ -34,7 +34,7 @@ framework with an axis of its own translates into these once, at bring-up:
 | `EDGE_LISTEN` | no | `:4100` | Address the edge listens on |
 | `EDGE_OUT` | no | `/output/model/calls.jsonl` | Where call records are appended (JSON Lines) |
 | `EDGE_MAX_REQUEST_BYTES` | no | 64MiB | Request size the edge will parse to pin the model; larger requests are refused |
-| `EDGE_MAX_RECORD_BYTES` | no | 8MiB | Bytes of each request and response kept in a record. A longer body keeps its first three quarters of that and its last quarter, so a stream's stop reason and usage survive, with a `: edge: N bytes not recorded` line where the middle was cut; the record is marked `truncated` and carries the real `request_bytes` / `response_bytes` |
+| `EDGE_MAX_RECORD_BYTES` | no | 8MiB | Bytes of each request and response kept in a record; see [Records](#records) |
 | `EDGE_MAX_RETRIES` | no | 2 | Transport-failure retries before any byte reaches the caller |
 | `EDGE_MAX_TOKENS` | no | 0 (none) | Tokens the run may spend, input + output, before calls are refused |
 | `EDGE_MAX_COST_USD` | no | 0 (none) | Dollars the run may spend before calls are refused; needs the prices below |
@@ -50,6 +50,17 @@ framework with an axis of its own translates into these once, at bring-up:
 It replaces rather than supplements the wire's default credential header. The
 agent still calls the edge with its SDK's ordinary placeholder credential;
 neither that placeholder nor the upstream credential is recorded.
+
+## Records
+
+Each line of `calls.jsonl` is one call: the request as the agent sent it, the
+response as it came back, its status and chunk timing, and `request_bytes` /
+`response_bytes`, the bodies' real sizes. A body longer than `EDGE_MAX_RECORD_BYTES` keeps the first three
+quarters of that and the last quarter, with a line
+`: edge: N bytes not recorded (EDGE_MAX_RECORD_BYTES)` where the middle was,
+and the record is marked `truncated`. The end is kept because a stream reports
+how it stopped and what it used there, and a request carries its newest turn
+there. The agent always gets the whole body.
 
 ## Caps
 

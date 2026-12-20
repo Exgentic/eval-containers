@@ -531,6 +531,48 @@ func TestConcurrentCallsProduceOneValidRecordEach(t *testing.T) {
 	}
 }
 
+// cutLine is what a record holds where it left n bytes of a body out.
+func cutLine(n int) string {
+	return fmt.Sprintf("\n\n: edge: %d bytes not recorded (EDGE_MAX_RECORD_BYTES)\n\n", n)
+}
+
+// A body up to the cap is recorded whole however it arrives, and one byte more
+// cuts it — a request on its own too.
+func TestOnlyABodyPastTheCapIsCut(t *testing.T) {
+	prev := maxRecord
+	maxRecord = 1024
+	defer func() { maxRecord = prev }()
+	body := func(n int) string { return `{"model":"p","pad":"` + strings.Repeat("x", n-22) + `"}` }
+	for _, size := range []struct{ req, resp int }{
+		{64, maxRecord*3/4 + 1}, // into the part a cut would keep as the tail
+		{64, maxRecord},
+		{64, maxRecord + 1},
+		{maxRecord + 1, 64},
+	} {
+		t.Run(fmt.Sprintf("request %d, response %d", size.req, size.resp), func(t *testing.T) {
+			req, sent := body(size.req), body(size.resp)
+			edge, _, _ := edgeAgainst(t, func(w http.ResponseWriter, _ *http.Request) {
+				for s := sent; s != ""; s = s[min(100, len(s)):] { // in small pieces, as a stream comes
+					_, _ = io.WriteString(w, s[:min(100, len(s))])
+					w.(http.Flusher).Flush()
+				}
+			})
+			resp := post(t, edge.URL+"/openai/v1/chat/completions", req, nil)
+			_, _ = io.Copy(io.Discard, resp.Body)
+			resp.Body.Close()
+
+			c := records(t)[0]
+			if c.Truncated != (size.req > maxRecord || size.resp > maxRecord) {
+				t.Errorf("truncated = %v", c.Truncated)
+			}
+			if (c.Request == req) != (size.req <= maxRecord) || (c.Response == sent) != (size.resp <= maxRecord) {
+				t.Errorf("recorded %d / %d bytes of a %d / %d exchange: a body is whole exactly when it fits",
+					len(c.Request), len(c.Response), size.req, size.resp)
+			}
+		})
+	}
+}
+
 // A body past the cap keeps its start and its end, and says between them how
 // much it dropped: a request carries its newest turn last, and a stream says
 // how it ended — its stop reason, its usage, `[DONE]` — in its last events.
@@ -544,7 +586,9 @@ func TestOversizeBodiesKeepTheirStartAndEnd(t *testing.T) {
 	defer func() { maxRecord = prev }()
 
 	req := `{"model":"p","pad":"` + strings.Repeat("x", 4096) + `","newest":"turn"}`
-	post(t, edge.URL+"/openai/v1/chat/completions", req, nil).Body.Close()
+	resp := post(t, edge.URL+"/openai/v1/chat/completions", req, nil)
+	_, _ = io.Copy(io.Discard, resp.Body)
+	resp.Body.Close()
 
 	c := records(t)[0]
 	if !c.Truncated {
@@ -558,24 +602,19 @@ func TestOversizeBodiesKeepTheirStartAndEnd(t *testing.T) {
 		{"request", c.Request, req},
 		{"response", c.Response, sent},
 	} {
-		mark := fmt.Sprintf("\n\n: edge: %d bytes not recorded (EDGE_MAX_RECORD_BYTES)\n\n", len(b.sent)-maxRecord)
-		head := strings.Index(b.rec, mark)
-		if head <= 0 || head >= maxRecord {
-			t.Errorf("the recorded %s does not say where and how much it dropped: %q", b.what, b.rec)
-			continue
-		}
-		// The cap's worth of the body, its start and its end, and nothing else.
-		if want := b.sent[:head] + mark + b.sent[len(b.sent)-(maxRecord-head):]; b.rec != want {
+		// The cap's worth of the body, three quarters from its start and one
+		// from its end, and the line that says what is missing between them.
+		head := maxRecord - maxRecord/4
+		if want := b.sent[:head] + cutLine(len(b.sent)-maxRecord) + b.sent[len(b.sent)-maxRecord/4:]; b.rec != want {
 			t.Errorf("recorded %s = %q, want %q", b.what, b.rec, want)
 		}
 	}
 }
 
-// The 46ab terminal-bench adaptive-rejection-sampler call: GLM streamed one
-// 128000-token reply as 11.4 MB of SSE, in reasoning deltas of about 260
-// bytes, and said how it ended only in its last three events. Kept to its
-// first 8 MiB, the record read as a stalled call with no tokens, and a token
-// or cost cap counted none of it.
+// A real GLM call: one 128000-token reply streamed as 11.4 MB of SSE, in
+// reasoning deltas of about 260 bytes, that said how it ended only in its last
+// three events. Kept to its first 8 MiB, the record read as a stalled call with
+// no tokens, and a token or cost cap counted none of it.
 func TestALongStreamStillSaysHowItEndedAndWhatItCost(t *testing.T) {
 	prev := maxRecord
 	maxRecord = 64 << 10
@@ -612,6 +651,11 @@ func TestALongStreamStillSaysHowItEndedAndWhatItCost(t *testing.T) {
 	}
 	if !strings.HasPrefix(c.Response, delta) || !strings.HasSuffix(c.Response, end) {
 		t.Errorf("the record lost how the stream began or ended; it ends:\n%s", c.Response[max(len(c.Response)-600, 0):])
+	}
+	// Bounded however many pieces the stream came in.
+	if cut := cutLine(len(whole) - maxRecord); !strings.Contains(c.Response, cut) || len(c.Response) != maxRecord+len(cut) {
+		t.Errorf("recorded %d bytes of a %d-byte stream, want the cap's %d and the line that says what is missing",
+			len(c.Response), len(whole), maxRecord)
 	}
 	spendMu.Lock()
 	got := spent
