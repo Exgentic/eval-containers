@@ -47,8 +47,8 @@ summary request fails, it retries nothing and exits 0 with no answer. It then ru
 `pi --no-session -e bash-timeout.js -e last-reply.js -p --model eval-containers/$MODEL < "$EVAL_TASK_FILE"`.
 The task goes on stdin because an argument over 128 KiB fails exec, and pi reads
 one that begins with `-` as an option, and one that begins with `@` as a file to
-attach, even after `--`; pi
-trims what it reads there, whitespace around the task included. `-p` is
+attach, even after `--`; pi trims what it reads there, whitespace around the
+task included. `-p` is
 non-interactive print mode (tools run unattended, no permission prompts),
 `--no-session` keeps each run self-contained, and `PI_OFFLINE=1` disables pi's
 startup calls to pi.dev (version check, model catalog), which would fail in an

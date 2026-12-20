@@ -61,7 +61,8 @@ CONF
 # scan, which otherwise prompts "Create one? [y/N]" and pollutes stdout when there is
 # no TTY. `--` guards a task that starts with '-'. zerostack takes its prompt
 # only as arguments, joined with spaces, and Linux refuses any one over 128 KiB,
-# so the task goes as its space-separated words.
+# so the task goes as its space-separated words (one of over 128 KiB still
+# cannot reach it).
 # Model name comes from $MODEL: run-agent scrubs the env (`env -i`) and forwards
 # only an allow-list — it maps EVAL_MODEL → MODEL, so the agent never sees
 # EVAL_MODEL itself.

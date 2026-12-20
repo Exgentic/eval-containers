@@ -23,11 +23,12 @@ I
 
 # Writes the task as a mini config file, never an argument or env var: Linux
 # refuses any one over 128 KiB, which a long issue or a few screenshots outgrow.
-# safe_dump, which safe_load reads back exactly (JSON as YAML loses characters
-# like U+2028). Inlines every image file the task names by absolute path as a
-# data URL, in the tag mini's multimodal_regex expands into an image_url part —
-# the way SWE-agent runs SWE-bench Multimodal — and sets that regex. Keyed on
-# the file existing, never on the benchmark (agents/RULES.md rule 4).
+# safe_dump, which safe_load reads back exactly (JSON read as YAML turns an
+# emoji into two lone surrogates). Inlines every image file the task names by
+# absolute path as a data URL, in the tag mini's multimodal_regex expands into
+# an image_url part — the way SWE-agent runs SWE-bench Multimodal — and sets
+# that regex. Keyed on the file existing, never on the benchmark
+# (agents/RULES.md rule 4).
 RUN cat > /opt/agent/attach-images.py <<'P'
 import base64, mimetypes, os, re, sys, yaml
 
