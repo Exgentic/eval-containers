@@ -38,23 +38,31 @@
 # cpu reservation buys real wall-clock back on a 2-4 min (ibex) to
 # many-minute (Chisel) grade.
 #
-# No ephemeral-storage limit here: upstream declares no storage_mb for
-# hwe-bench (terminal-bench's 10Gi came from its task.tomls actually stating it),
-# and the design repo plus simulation build products live in the per-task base
-# image's own layers. Inventing a limit here would be a number with no source —
-# an operator who hits eviction can set one per run with `--set storageOverride=`.
-# The runner still gets the chart default's ephemeral-storage request
-# (values.yaml); cva6-2916 and cva6-2330 wrote under 5Mi each when measured.
+# ephemeral-storage: 24Gi limit, 2Gi request. Upstream declares no storage_mb,
+# and Harbor sets no disk limit without one. Leaving the key out here did not
+# mean "unlimited": the pod took the namespace's LimitRange default (4Gi on
+# exgentic-ns), and 16 tasks across agents were evicted at it ("exceeds the total
+# limit of containers 4Gi", cva6-1482 five times) while the agent built and ran
+# the design's simulator: a fusesoc + Verilator build of ibex's simple_system
+# (ibex-1469), a cva6 Verilator testharness plus a 2.5 GB VCD (cva6-2916). The
+# agent cannot see the limit: `df` shows the node's disk. 24Gi is headroom, not a
+# measured peak, the figure deepswe and swe-bench-multimodal use for the same
+# kind of work. The request stays small (2Gi, as theirs): it only reserves node
+# disk, which the namespace quota does not count. `--set storageOverride=` still
+# changes the limit for one run.
 #
-# Rule 24e: these limits MUST match compose.yaml's `deploy.resources.limits`
-# modulo k8s unit syntax (4 CPU / 16G there, '4' / 16Gi here). An operator can
-# still raise memory for a single run with `--set memoryOverride=`.
+# Rule 24e: the cpu/memory limits MUST match compose.yaml's
+# `deploy.resources.limits` modulo k8s unit syntax (4 CPU / 16G there, '4' / 16Gi
+# here). Compose has no disk limit, so ephemeral-storage is k8s-only. An operator
+# can still raise memory for a single run with `--set memoryOverride=`.
 resources:
   requests:
     cpu: 300m
     memory: 512Mi
+    ephemeral-storage: 2Gi
   limits:
     cpu: '4'
     memory: 16Gi
+    ephemeral-storage: 24Gi
 # 6h, matching compose.yaml's EVAL_TIMEOUT default.
 timeout: '21600'
