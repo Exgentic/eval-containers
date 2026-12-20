@@ -1673,6 +1673,13 @@ func TestUsageOfIgnoresWhatIsNotAToken(t *testing.T) {
 	if u.in != 11 || u.out != 3 {
 		t.Errorf("cut line usage = %+v, want 11 in / 3 out", u)
 	}
+	// Only the last usage object of a cut line is read, since every wire
+	// reports its own last: not one in a tool's input before it, and not every
+	// object nested in such an input, which would cost a parse per level.
+	u = usageOf(`ent":[{"type":"tool_use","input":{"usage":{"usage":{"input_tokens":999}}}}],"usage":{"input_tokens":11,"output_tokens":3}}`)
+	if u.in != 11 || u.out != 3 {
+		t.Errorf("cut line usage = %+v, want 11 in / 3 out", u)
+	}
 }
 
 // capped runs one call on each wire and returns the edge, so the next call is

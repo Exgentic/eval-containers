@@ -365,11 +365,11 @@ func usageOf(body string) usage {
 			walkTokens(v, seen)
 			continue
 		}
-		// A line the record cut (`kept`) is no JSON, but the usage objects in
-		// it still are, and every wire reports its usage last.
-		for _, at := range usageKey.FindAllStringIndex(line, -1) {
+		// A line the record cut (`kept`) is no JSON, but its usage object still
+		// is, and every wire reports its usage last: the last one is the one.
+		if at := usageKey.FindAllStringIndex(line, -1); len(at) > 0 {
 			var u any
-			if json.NewDecoder(strings.NewReader(line[at[1]:])).Decode(&u) == nil {
+			if json.NewDecoder(strings.NewReader(line[at[len(at)-1][1]:])).Decode(&u) == nil {
 				walkTokens(u, seen)
 			}
 		}
