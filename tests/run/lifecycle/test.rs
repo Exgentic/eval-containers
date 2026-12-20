@@ -1,4 +1,4 @@
-//! The launcher's output lifecycle — `.agents/output/RULES.md` 16, 23, 26–32.
+//! The launcher's output lifecycle — `.agents/output/RULES.md` 16, 17, 23, 26–32.
 //!
 //! Each case is one real run of the pipeline against a task directory it
 //! prepares. The carrier is `agents-smoke--mock`, the thinnest eval image in the
@@ -323,45 +323,52 @@ async fn an_errored_attempt_is_recorded_not_signalled() {
     let _ = std::fs::remove_dir_all(dir.parent().expect("run directory"));
 }
 
-/// Rule 17's `timeout`, for an agent that ignores the TERM at its deadline:
-/// `timeout -k 30` KILLs it 30 s later, and the KILL ends `timeout` too, so the
-/// agent exits 137, not 124. A pi run on cybergym ran 16,833 s against its
-/// 16,800 s limit that way and was recorded `agent exited 137`. An agent killed
-/// before its deadline, out of memory say, exits 137 too, and that one did not
-/// time out. Both run in one directory, as aider-polyglot's second round does, so
-/// the first's timeout must not carry over to the second.
+/// Rule 17, for an agent that ignores the TERM at its deadline: `timeout -k 30`
+/// KILLs it 30 s later, and the KILL ends `timeout` too, so the agent exits 137,
+/// not 124. A pi run on cybergym ran 16,833 s against its 16,800 s limit that way
+/// and was recorded `agent exited 137`. An agent killed before its deadline, out
+/// of memory say, exits 137 too and did not time out, nor did one that had no
+/// limit (`TIMEOUT=0`). The rounds share one container, as aider-polyglot's two
+/// do, so a timeout in one must not carry over to the next.
 #[tokio::test]
 #[ignore]
 async fn an_agent_killed_at_its_deadline_timed_out() {
     ensure_image();
     let dir = task_dir("deadline");
-    let result = dir.join("agent/result.json");
+    let round = |name: &str| read(&dir.join(format!("agent/{name}.json")));
 
+    // The stubborn round takes its 1 s limit plus the 30 s kill grace, inside
+    // in_dir's 60 s.
     in_dir(
         &dir,
         r#"mkdir -p /output/agent /output/task /output/model
+         round() {
+           TIMEOUT=$2 /usr/local/bin/run-agent
+           TASK_ID=0 BENCHMARK=agents-smoke AGENT=mock /usr/local/bin/write-result
+           cp /output/agent/result.json "/output/agent/$1.json"
+         }
          printf '#!/bin/bash\ntrap "" TERM\nwhile :; do sleep 1; done\n' > /run.sh
-         TIMEOUT=1 /usr/local/bin/run-agent
-         TASK_ID=0 BENCHMARK=agents-smoke AGENT=mock /usr/local/bin/write-result"#,
+         round stubborn 1
+         printf '#!/bin/bash\nkill -KILL $$\n' > /run.sh
+         round killed 300
+         printf '#!/bin/bash\nexit 1\n' > /run.sh
+         round unlimited 0"#,
     )
     .await;
-    let stubborn = read(&result);
+    let stubborn = round("stubborn");
     assert!(
         stubborn.contains(r#""exit_code":137"#) && stubborn.contains(r#""error":"timeout""#),
         "an agent KILLed after ignoring its deadline's TERM was not recorded as a timeout: {stubborn}"
     );
-
-    in_dir(
-        &dir,
-        r#"printf '#!/bin/bash\nkill -KILL $$\n' > /run.sh
-         TIMEOUT=300 /usr/local/bin/run-agent
-         TASK_ID=0 BENCHMARK=agents-smoke AGENT=mock /usr/local/bin/write-result"#,
-    )
-    .await;
-    let killed = read(&result);
+    let killed = round("killed");
     assert!(
         killed.contains(r#""error":"agent exited 137""#),
         "an agent killed long before its deadline was recorded as a timeout: {killed}"
+    );
+    let unlimited = round("unlimited");
+    assert!(
+        unlimited.contains(r#""error":"agent exited 1""#),
+        "an agent with no time limit was recorded as a timeout: {unlimited}"
     );
 
     let _ = std::fs::remove_dir_all(dir.parent().expect("run directory"));
