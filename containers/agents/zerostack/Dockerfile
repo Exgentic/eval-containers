@@ -61,20 +61,30 @@ CONF
 # scan, which otherwise prompts "Create one? [y/N]" and pollutes stdout when there is
 # no TTY. `--` guards a task that starts with '-'. zerostack takes its prompt
 # only as arguments, joined with spaces, and Linux refuses any one over 128 KiB,
-# so the task goes as its space-separated words (one of over 128 KiB still
-# cannot reach it).
+# so a longer task goes as pieces cut at spaces, each under that (a stretch of
+# over 128 KiB with no space still cannot reach it).
 # Model name comes from $MODEL: run-agent scrubs the env (`env -i`) and forwards
 # only an allow-list — it maps EVAL_MODEL → MODEL, so the agent never sees
 # EVAL_MODEL itself.
-words=()
-while IFS= read -r -d ' ' word || [ -n "$word" ]; do words+=("$word"); done < "$EVAL_TASK_FILE"
+cut_task() {
+  local LC_ALL=C piece rest=$1   # lengths in bytes
+  while [ ${#rest} -gt 131071 ]; do
+    piece=${rest:0:131072}; piece=${piece% *}
+    [ ${#piece} -le 131071 ] || break
+    pieces+=("$piece"); rest=${rest:${#piece}+1}
+  done
+  pieces+=("$rest")
+}
+pieces=()
+task=$(cat "$EVAL_TASK_FILE"; printf x)
+cut_task "${task%x}"
 exec zerostack -p \
   --provider eval \
   --model "${MODEL:?MODEL must be set}" \
   --no-session \
   --dangerously-skip-permissions \
   --no-context-files \
-  -- "${words[@]}"
+  -- "${pieces[@]}"
 E
 
 ENTRYPOINT ["/run.sh"]

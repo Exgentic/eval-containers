@@ -1807,8 +1807,11 @@ fn run_with_stub_task(
     fs::create_dir_all(tmp.join("bin")).unwrap();
     fs::create_dir_all(tmp.join("home")).unwrap();
     // A venv binary (aider's) runs from PATH, so the stub stands in for it, and
-    // swe-agent's /workspace is the sandbox's.
-    let mut script = script.replace("/workspace/", &format!("{}/workspace/", tmp.display()));
+    // swe-agent's /workspace and every script's /tmp are the sandbox's.
+    fs::create_dir_all(tmp.join("tmp")).unwrap();
+    let mut script = script
+        .replace("/workspace/", &format!("{}/workspace/", tmp.display()))
+        .replace("/tmp/", &format!("{}/tmp/", tmp.display()));
     let mut from = 0;
     while let Some(i) = script[from..].find("/opt/").map(|i| from + i) {
         let name = &script[i + 5..];
@@ -1896,7 +1899,7 @@ fn long_task() -> String {
 
 /// Every agent gets its whole task, however long, as its CLI's prompt: on
 /// stdin, in a file the CLI reads, or (zerostack, which takes its prompt only
-/// as arguments) as its words. Never as one argument or environment string:
+/// as arguments) in pieces cut at spaces. Never as one argument or environment string:
 /// Linux refuses one over 128 KiB, and the agent exited 126 before its first
 /// call. A task beginning with "-" stays the prompt, not options (#342).
 #[test]
@@ -1906,8 +1909,10 @@ fn a_task_longer_than_one_argument_reaches_every_agent_whole() {
         Stdin(&'static str),
         /// the file named after this option, as the next argument or after `=`
         File(&'static str),
-        /// its words, after `--`
-        Words,
+        /// pieces of it cut at spaces, after `--`
+        Pieces,
+        /// a config file the agent's own code wrote, after `-c`
+        Config,
         /// read from the file by the agent's own code, so no exec carries it
         Read,
     }
@@ -1934,7 +1939,7 @@ printf '%s\0' "$EVAL_TASK_FILE" "$m" "$#" "$@"; cat"#;
         ("factory", "droid", File("-f")),
         ("gemini-cli", "gemini", Stdin("")),
         ("goose", "goose", File("--instructions")),
-        ("mini-swe-agent", "python mini", Read),
+        ("mini-swe-agent", "python mini", Config),
         ("open-interpreter", "python", Read),
         ("opencode", "opencode", Stdin("")),
         ("openhands", "python", Read),
@@ -1942,7 +1947,7 @@ printf '%s\0' "$EVAL_TASK_FILE" "$m" "$#" "$@"; cat"#;
         ("qwen-code", "qwen", Stdin("")),
         ("swe-agent", "sweagent", File("--problem_statement.path")),
         ("terminus-2", "python", Read),
-        ("zerostack", "zerostack", Words),
+        ("zerostack", "zerostack", Pieces),
     ];
     // Not run here: openclaw and ra-aid run in-process and have tests of their
     // own; plandex needs its server; mock and native take no task.
@@ -1983,9 +1988,15 @@ printf '%s\0' "$EVAL_TASK_FILE" "$m" "$#" "$@"; cat"#;
                     && (args.windows(2).any(|w| w == [option, file])
                         || args.contains(&format!("{option}={file}").as_str()))
             }
-            Words => {
+            Pieces => {
                 let dashes = args.iter().position(|a| *a == "--");
                 dashes.is_some_and(|i| args[i + 1..].join(" ") == task) && input.is_empty()
+            }
+            Config => {
+                let config = args.iter().rposition(|a| *a == "-c");
+                config.is_some_and(|i| args.get(i + 1).is_some_and(|c| c.ends_with("/task.yaml")))
+                    && !file.is_empty()
+                    && input.is_empty()
             }
             Read => !file.is_empty() && input.is_empty(),
         };
@@ -2008,6 +2019,45 @@ printf '%s\0' "$EVAL_TASK_FILE" "$m" "$#" "$@"; cat"#;
          environment string over {LONGEST_ARG} bytes:\n{}",
         task.len(),
         wrong.join("\n")
+    );
+}
+
+/// zerostack takes its prompt only as arguments, joined with spaces, so
+/// `/run.sh` hands it the task as one argument, as long as that fits, and a
+/// longer one in as few pieces cut at spaces as fit: never an argument per
+/// word, which drops a trailing space and spends Linux's total argument space
+/// on a pointer per word.
+#[test]
+fn zerostack_takes_its_task_in_as_few_arguments_as_fit() {
+    let stub = r#"while [ "$1" != -- ]; do shift; done; shift; printf '%s\0' "$@""#;
+    let pieces = |task: &str| {
+        let out = run_with_stub_task("zerostack", "zerostack", stub, None, None, task);
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let stdout = String::from_utf8(out.stdout).unwrap();
+        let pieces: Vec<String> = stdout
+            .strip_suffix('\0')
+            .unwrap_or_default()
+            .split('\0')
+            .map(String::from)
+            .collect();
+        pieces
+    };
+    let short = "- a  task, \"quoted\", ending in a space \n ";
+    assert_eq!(
+        pieces(short),
+        [short],
+        "a task that fits must be one argument"
+    );
+    let long = long_task();
+    let got = pieces(&long);
+    assert!(
+        got.len() == 2 && got.iter().all(|p| p.len() <= LONGEST_ARG) && got.join(" ") == long,
+        "a long task must be as few pieces as fit, joined back with spaces: {:?}",
+        got.iter().map(|p| p.len()).collect::<Vec<_>>()
     );
 }
 
@@ -2092,8 +2142,13 @@ fn swe_agent_keeps_the_task_out_of_its_tool_shell() {
     let df =
         fs::read_to_string(repo_root().join("containers/agents/swe-agent/Dockerfile")).unwrap();
     let start = df
-        .find("python3 - /opt/swe-agent/sweagent/agent/agents.py <<'PATCH'\n")
-        .expect("swe-agent's image must patch how SWE-agent hands its tool shell the task");
+        .find(
+            "/opt/swe-agent-venv/bin/python - /opt/swe-agent/sweagent/agent/agents.py <<'PATCH'\n",
+        )
+        .expect(
+            "swe-agent's install must patch, with SWE-agent's own Python (a benchmark's \
+             base may have none), how SWE-agent hands its tool shell the task",
+        );
     let patch = &df[start..];
     let patch = &patch[patch.find('\n').unwrap() + 1..patch.find("\nPATCH\n").unwrap()];
     let upstream = r#"        self._env.set_env_variables({"PROBLEM_STATEMENT": self._problem_statement.get_problem_statement()})"#;
@@ -2333,10 +2388,19 @@ printf '%s\0' "$m"; cat "$EVAL_TASK_FILE""#,
         .expect("git grep");
     assert!(calls.status.success(), "git grep found no run-agent at all");
     let calls = String::from_utf8_lossy(&calls.stdout);
-    let sets_task: Vec<&str> = calls
-        .lines()
-        .filter(|l| l.split_whitespace().any(|w| w.starts_with("TASK=")))
-        .collect();
+    // Each line is path:line:source; a TASK= at the source's start counts too.
+    let sets = |l: &str| {
+        l.splitn(3, ':')
+            .nth(2)
+            .is_some_and(|src| src.split_whitespace().any(|w| w.starts_with("TASK=")))
+    };
+    assert!(
+        sets(
+            r#"containers/benchmarks/aider-polyglot/Dockerfile:305:TASK="$NEXT" /usr/local/bin/run-agent || true"#
+        ) && !sets(r#"containers/x/Dockerfile:9:EVAL_TASK_FILE="$next" /usr/local/bin/run-agent"#),
+        "the check must catch aider-polyglot's old retry, and only a TASK="
+    );
+    let sets_task: Vec<&str> = calls.lines().filter(|l| sets(l)).collect();
     assert!(
         sets_task.is_empty(),
         "nothing may hand run-agent a TASK of its own:\n{}",
@@ -2385,6 +2449,74 @@ fn browsecomp_judge_reads_the_question_with_or_without_the_runner() {
             "the judge must read the question {how}:\n{printed}"
         );
     }
+}
+
+/// aider-polyglot's second attempt hands run-agent the retry prompt as a file.
+/// When the file cannot be written, the grader skips the second attempt, as
+/// when there is no retry prompt, rather than start the agent without it.
+#[test]
+fn aider_polyglot_retries_only_with_its_prompt() {
+    let df =
+        fs::read_to_string(repo_root().join("containers/benchmarks/aider-polyglot/Dockerfile"))
+            .unwrap();
+    let start = df
+        .find("cat > /grade.sh <<'GRADE'\n")
+        .expect("aider-polyglot's grader")
+        + 26;
+    let grade = &df[start..start + df[start..].find("\nGRADE\n").unwrap()];
+    let sb = std::env::temp_dir().join(format!("ec-aider-retry-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&sb);
+    let root = sb.to_str().unwrap();
+    let grade = grade
+        .replace("/logs/", &format!("{root}/logs/"))
+        .replace("/output/", &format!("{root}/output/"))
+        .replace("/tests/run.sh", &format!("{root}/tests-run.sh"))
+        .replace("/retry-prompt", &format!("{root}/retry-prompt"))
+        .replace("/usr/local/bin/run-agent", &format!("{root}/run-agent"));
+    fs::create_dir_all(sb.join("output/agent")).unwrap();
+    fs::write(sb.join("grade.sh"), grade).unwrap();
+    // The tests fail, so there is a retry; the agent keeps the prompt it got.
+    for (file, body) in [
+        ("tests-run.sh", "exit 1".to_string()),
+        ("retry-prompt", "printf 'the tests failed'".to_string()),
+        (
+            "run-agent",
+            format!("cat \"$EVAL_TASK_FILE\" > {root}/prompt"),
+        ),
+        ("failing/mktemp", "exit 1".to_string()),
+    ] {
+        let file = sb.join(file);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(&file, format!("#!/bin/bash\n{body}\n")).unwrap();
+        std::process::Command::new("chmod")
+            .arg("+x")
+            .arg(&file)
+            .status()
+            .unwrap();
+    }
+    let retry = |path: &str| {
+        let _ = fs::remove_file(sb.join("prompt"));
+        std::process::Command::new("bash")
+            .arg(sb.join("grade.sh"))
+            .env_clear()
+            .env("PATH", path)
+            .env("TMPDIR", &sb)
+            .output()
+            .expect("run the grader");
+        fs::read_to_string(sb.join("prompt")).ok()
+    };
+    let written = retry("/usr/bin:/bin");
+    let unwritten = retry(&format!("{root}/failing:/usr/bin:/bin"));
+    let _ = fs::remove_dir_all(&sb);
+    assert_eq!(
+        written.as_deref(),
+        Some("the tests failed"),
+        "the second attempt must get the retry prompt"
+    );
+    assert_eq!(
+        unwritten, None,
+        "no second attempt may start without its prompt"
+    );
 }
 
 /// SWE-bench Multimodal hands its task over as a file. prism-2680's issue is

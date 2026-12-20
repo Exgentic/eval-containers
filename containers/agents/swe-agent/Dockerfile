@@ -49,7 +49,7 @@ sed -i 's/startup_timeout: float = 1.0/startup_timeout: float = 60.0/' \
 # Linux refuses an environment string over 128 KiB, so after a longer task every
 # command that shell ran failed (126). The variable's one reader, the submit
 # review, looks in SWE-agent's registry first, so the task goes there instead.
-python3 - /opt/swe-agent/sweagent/agent/agents.py <<'PATCH'
+/opt/swe-agent-venv/bin/python - /opt/swe-agent/sweagent/agent/agents.py <<'PATCH'
 import sys
 path = sys.argv[1]
 old = 'self._env.set_env_variables({"PROBLEM_STATEMENT": self._problem_statement.get_problem_statement()})'
