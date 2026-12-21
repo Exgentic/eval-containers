@@ -27,13 +27,16 @@ BFCL scoring category but web search (4906 tasks): irrelevance, live,
 multi-turn, and memory were always in BFCL's own package, so they needed only
 the task map, plus — for memory — running the question's prerequisite
 conversations first. Ids 0–1149 are unchanged. Web search calls SerpAPI and
-fetches pages, so it would need internet and a paid key.
+fetches pages, so it would need internet and a paid key. Review of that change
+found two paths to close: an inference error that BFCL records as the response
+passes an irrelevance task (the runner now fails closed), and BFCL `eval()`s
+multi-turn tool calls, so a model could run code (see no-code-execution).
 
 ## Validity — is the score real?
 
 | Check | Status | Evidence |
 |-------|:------:|----------|
-| building | ✓ | builds locally (docker, arm64 and amd64): CPU-only torch + `bfcl_eval` + `soundfile`; `/tasks/all.jsonl` = 4906 rows from BFCL's own loader with every per-category count asserted, mode 600 root; `all-MiniLM-L6-v2` baked, and on amd64 the `memory_vector` backend loads and embeds with `--network none`. On arm64 `faiss` fails to import (it probes `numpy.distutils` on aarch64 only), so `memory_vector` cannot run in an arm64 image |
+| building | ✓ | builds locally (docker, arm64 and amd64): CPU-only torch + `bfcl_eval` + `soundfile`; `/tasks/all.jsonl` = 4906 rows from BFCL's own loader with every per-category count asserted, mode 600 root; `all-MiniLM-L6-v2` baked at a pinned revision, and on both arches the `memory_vector` backend loads and embeds with `--network none`. On aarch64 `faiss` probes `numpy.distutils` (gone in Python 3.12) and fails to import; `run_bfcl.py` sets `FAISS_OPT_LEVEL=generic` there, which skips the probe |
 | running | ✓ | live compose run, tasks 0–9 (`simple_python`), agent `native`, model `azure/FW-GLM-5.2` via the ete gateway: **10/10** graded `reward=1.0` by BFCL's AST checker, runner exit 0 each. With `underscore_to_dot=False` the five dotted-name tasks (1 `math.factorial`, 2 `math.hypot`, 3 `algebra.quadratic_roots`, 8 `geometry.area_circle`, 9 `geometry.calculate_area_circle`) failed on the name only; `underscore_to_dot=True` recovered them → 5/10 → 10/10. New categories, through the same runner on a laptop against CB LiteLLM (`rits/zai-org/glm-5-3`): one task each of `irrelevance`, `live_simple`, `live_relevance` and all four `multi_turn_*` graded 1.0; `live_irrelevance_0-0-0` graded 0.0 on a real miss (the model called `requests.get` where no function fits). Memory runs its scenario's prerequisite chain first: `memory_kv` question 0 of `customer` = 10 prerequisite conversations then the question. |
 | isolation | ? | not audited per-benchmark |
 | oracle | n/a | grading is intrinsic to the harness run — there is no separate `EXPECTED_ANSWER` a derived oracle can supply; the AST checker is the gold. Determinism is instead evidenced by a live run + the pinned harness/data/checker commit. |
@@ -54,6 +57,7 @@ fetches pages, so it would need internet and a paid key.
 |-------|:------:|----------|
 | egress-blocked | ? | runner on `internal` network only; AST checker is in-process — only outbound is the model call to the gateway |
 | agent-nonroot | ? | |
+| no-code-execution | ✓ | rule 12d: BFCL executes multi-turn/memory tool calls by `eval()` of a string built from the model's tool and argument names (its blocklist misses `__import__('os').system(...)`); `run_bfcl.py` lets through only a call of one of the task's tools with literal arguments. Checked: the exploit strings return an execution error and run nothing, and all 4625 multi-turn ground-truth calls pass |
 | secrets-isolated | ✓ | real key on gateway; runner holds `sk-proxy` placeholder; recorded fixture is gitleaks-clean (no `sk-`/`ya29.`/`vpc-int` host) |
 | resource-limited | ? | compose runner limits: 2 CPU / 4G |
 
@@ -61,7 +65,7 @@ fetches pages, so it would need internet and a paid key.
 
 | Metric | Value |
 |--------|-------|
-| image | ? (CPU-only torch pinned to avoid the CUDA build) |
+| image | 1.94 GB arm64, 2.2 GB amd64 (CPU-only torch pinned to avoid the CUDA build; the baked embedding model is 88 MB) |
 | per-task multiplier | shared-env (×1) |
 
 ## Speed

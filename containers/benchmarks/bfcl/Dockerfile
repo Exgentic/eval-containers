@@ -145,9 +145,14 @@ print(f"Wrote {len(rows)} tasks to /tasks/all.jsonl")
 PYEOF
 
 # memory_vector embeds with all-MiniLM-L6-v2, which sentence-transformers
-# fetches on first use; bake it so a run needs no internet.
+# fetches on first use; bake it, pinned, so a run needs no internet. BFCL asks
+# for no revision, so `refs/main` names the pinned snapshot for the offline
+# lookup.
+ARG EMBEDDING_REVISION=1110a243fdf4706b3f48f1d95db1a4f5529b4d41
 ENV HF_HOME=/opt/hf
-RUN python3 -c "from sentence_transformers import SentenceTransformer; SentenceTransformer('all-MiniLM-L6-v2', device='cpu')"
+RUN python3 -c "from sentence_transformers import SentenceTransformer; SentenceTransformer('all-MiniLM-L6-v2', device='cpu', revision='${EMBEDDING_REVISION}')" \
+ && mkdir -p /opt/hf/hub/models--sentence-transformers--all-MiniLM-L6-v2/refs \
+ && printf %s "${EMBEDDING_REVISION}" > /opt/hf/hub/models--sentence-transformers--all-MiniLM-L6-v2/refs/main
 ENV HF_HUB_OFFLINE=1
 
 RUN chmod 600 /tasks/all.jsonl
@@ -158,6 +163,9 @@ RUN chmod +x /eval-materialize-task
 
 WORKDIR /app
 ENV EVAL_BENCHMARK=bfcl
+# The standalone bundle reads no preset or compose file: the same bound as
+# theirs (a memory task replays its prerequisite chain). A caller's wins.
+ENV EVAL_TIMEOUT=7200
 
 # Single-task runner: resolve EVAL_TASK_ID → (category, bfcl_id), drive BFCL's
 # generation + AST evaluation in-process against the gateway, and write the

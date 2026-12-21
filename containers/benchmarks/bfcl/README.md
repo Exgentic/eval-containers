@@ -72,7 +72,15 @@ scrubbed agent — the runner holds it.
    per-category score file.
 
 The reward is that category's `accuracy` — for a single task, `0.0` or `1.0`
-(the checker's own verdict). Any failure is fail-closed to `0`.
+(the checker's own verdict). Any failure is fail-closed to `0`, including a
+model call that raised: BFCL records it as the response and its relevance
+checker would pass it, so the runner exits non-zero instead and the task reads
+as errored, not passed.
+
+Multi-turn and memory tasks run the model's tool calls against BFCL's simulated
+APIs, which BFCL does by `eval()` of the call. The runner lets through only a
+plain call of one of the task's own tools with literal arguments
+(rule 12d); anything else comes back to the model as an execution error.
 
 ## Files
 
