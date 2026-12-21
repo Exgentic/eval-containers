@@ -55,7 +55,10 @@ def load_steps(path, cwd=""):
     human turns are not replayed, so a text-only turn would end the harness."""
     raw = open(path).read()
     if cwd and len(cwd) > 1:  # the session ran in cwd; here the work dir is WORKDIR
-        raw = raw.replace(json.dumps(cwd)[1:-1], WORKDIR)
+        # not into a sibling such as /Users/me/repo-other or /Users/me/repository
+        raw = re.sub(
+            re.escape(json.dumps(cwd)[1:-1]) + r"(?![\w.\-])", lambda _: WORKDIR, raw
+        )
     msgs = json.loads(raw)
     steps, pending = [], ""
     for m in msgs:

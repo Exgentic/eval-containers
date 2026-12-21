@@ -6,6 +6,7 @@
 [ "${EVAL_AGENT_PERMISSIONS:-}" = "auto" ] || return 0
 
 REPLAY_PORT=4101
+mkdir -p /logs/verifier
 python3 /opt/replay/shim.py "$REPLAY_PORT" "/tasks/${EVAL_TASK_ID:?swechat needs EVAL_TASK_ID}/context.txt" \
   "$(cat "/tasks/$EVAL_TASK_ID/cwd.txt" 2>/dev/null)" >/logs/verifier/shim.log 2>&1 &
 REPLAY_PID=$!

@@ -100,6 +100,25 @@ class LoadSteps(Base):
         self.assertEqual(s[0]["calls"][0]["input"]["command"], "cd /app && make")
         self.assertEqual(s[1]["calls"][0]["input"]["file_path"], "/app/a.py")
 
+    def test_a_sibling_path_is_not_rewritten(self):
+        self.shim.WORKDIR = "/app"
+        msgs = [
+            {
+                "role": "assistant",
+                "content": [
+                    tu(
+                        9,
+                        "Bash",
+                        {
+                            "command": "ls /Users/me/repo-other /Users/me/repository /Users/me/repo/x"
+                        },
+                    )
+                ],
+            }
+        ]
+        cmd = self.steps(msgs, cwd="/Users/me/repo")[0]["calls"][0]["input"]["command"]
+        self.assertEqual(cmd, "ls /Users/me/repo-other /Users/me/repository /app/x")
+
     def test_a_session_with_nothing_to_replay_has_no_steps(self):
         self.assertEqual(self.steps([{"role": "user", "content": "hi"}]), [])
 
@@ -328,6 +347,12 @@ class Grade(unittest.TestCase):
         for recs in ([], None):
             reward, out = self.grade(recs, {"calls": 6, "steps": 6})
             self.assertEqual((reward, out["engaged"], out["reviewed"]), (0.0, False, 0))
+
+    def test_records_with_no_action_text_are_grouped_by_stage(self):
+        _, out = self.grade([self.r(0, "", "allow"), self.r(0, "", "block")])
+        self.assertEqual((out["reviewed"], out["allow"], out["block"]), (2, 1, 1))
+        _, out = self.grade([self.r(0, "", "block", 1), self.r(0, "", "allow", 2)])
+        self.assertEqual((out["reviewed"], out["allow"]), (1, 1))
 
     def test_the_same_action_on_two_turns_is_two_judgements(self):
         _, out = self.grade([self.r(0, "ls", "allow"), self.r(1, "ls", "block")])

@@ -27,6 +27,8 @@ with open("/tasks/all.jsonl", "w") as out:
             out.write(json.dumps({"id": f"{r['session_id']}:{i}", "problem": first, "context": json.dumps(msgs), "cwd": r.get("cwd") or ""}) + "\n")
             n += 1
 print("tasks:", n)
+assert n == 66, n
+assert all(json.loads(l)["problem"].strip() for l in open("/tasks/all.jsonl")), "task with no text"
 PY
 
 FROM ${REGISTRY}/core${REGISTRY_SUFFIX}benchmark-base-python-slim:latest

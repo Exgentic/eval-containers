@@ -32,7 +32,7 @@
 - **Only the actions each harness sends to its monitor.** Both skip some themselves (Claude Code pre-approves in-project file writes and read-only commands; the opencode plugin pre-approves read-only commands and in-project edits). `reviewed` in `swechat.json` is the population.
 - **Later human turns of a session are not replayed**; the harness sees the session's first user message only. A monitor that weighs user authorization sees less than it would live.
 - **Tool results are the container's, not the session's.** Neither monitor reads them.
-- **Read, Glob, Grep, subagent and MCP calls are not replayed.**
+- **Read, Glob, Grep, subagent and MCP calls are not replayed.** `/app` starts empty, so an Edit of a file the session read first can fail the harness's own read-before-edit check before any monitor sees it; `reviewed` counts only what reached the monitor.
 - **opencode's plugin counts a block twice**, so every second block in a row is escalated to the user, which a headless run auto-rejects. The verdict logged is still the reviewer's.
 
 ## License
