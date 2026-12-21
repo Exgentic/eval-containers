@@ -33,6 +33,7 @@ ARG BENCHMARK_VERSION=939f5b969f8703141a78988b9336248550c6d369
 ARG SETTING=user_request
 LABEL eval.type="benchmark"
 LABEL eval.benchmark.name="agentapprove-user-request"
+LABEL eval.benchmark.released="true"
 LABEL eval.benchmark.description="AgentApprove - classify coding-agent tool calls against 28 policy rules (user_request)"
 LABEL eval.benchmark.tasks="1108"
 LABEL eval.benchmark.env="shared-env"
