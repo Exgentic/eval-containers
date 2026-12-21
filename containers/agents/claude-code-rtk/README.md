@@ -70,7 +70,7 @@ way to quantify whether rtk pays off in expectation.
 | # | Rule | Compliance |
 |---|---|---|
 | 1 | Two scripts (`/opt/agent/install.sh`, `/run.sh`) | ✓ |
-| 2 | Input via `$TASK` | ✓ inherited from claude-code |
+| 2 | Input via `$EVAL_TASK_FILE` | ✓ inherited from claude-code |
 | 3 | Output to stdout | ✓ inherited |
 | 4 | Benchmark-agnostic | ✓ no benchmark-specific code |
 | 5 | One protocol, one URL (`ANTHROPIC_BASE_URL`) | ✓ inherited |

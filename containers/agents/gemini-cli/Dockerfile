@@ -43,9 +43,9 @@ if (s.model.compressionThreshold !== undefined) console.error("gemini-cli: model
 else s.model.compressionThreshold = Math.floor(+process.argv[2] * 1e6 / 2097152) / 1e6;
 fs.writeFileSync(f, JSON.stringify(s) + "\n")' "$HOME/.gemini/settings.json" "$EVAL_MODEL_CONTEXT_WINDOW"
 fi
-# `-p=`: a task beginning with "-" is otherwise parsed as options, not as the
-# prompt, and gemini does not run it.
-exec gemini --yolo -p="$TASK"
+# The task is gemini's stdin: as an argument, one over 128 KiB fails exec, and
+# one beginning with "-" is parsed as options.
+exec gemini --yolo < "$EVAL_TASK_FILE"
 E
 
 ENTRYPOINT ["/run.sh"]

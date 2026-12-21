@@ -74,7 +74,7 @@ mkdir -p "$HOME/.config/opencode"
 
 # Native MCP wiring (parity with the openhands runner, and the eval-containers
 # benchmark-agnostic contract — rule 2/4): a benchmark that exposes tools over
-# MCP advertises the endpoint as prose inside $TASK, in a `=== MCP SERVER ===`
+# MCP advertises the endpoint as prose inside the task, in a `=== MCP SERVER ===`
 # block. Parse the url out of that block and wire it as a native opencode
 # `remote` MCP server so the agent calls the 82 tools directly instead of
 # bootstrapping an MCP client over bash. No block (a non-MCP benchmark, or the
@@ -82,7 +82,7 @@ mkdir -p "$HOME/.config/opencode"
 # Match the first whitespace-delimited token after `url:` inside the block —
 # equivalent to run_openhands.py's `re.search(r"url:\s*(\S+)")`, so both agents
 # extract the identical endpoint from the same prose.
-MCP_URL="$(printf '%s\n' "$TASK" | awk '/=== MCP SERVER ===/{f=1} f && /url:/ {sub(/^.*url:[[:space:]]*/,""); print $1; exit}')"
+MCP_URL="$(awk '/=== MCP SERVER ===/{f=1} f && /url:/ {sub(/^.*url:[[:space:]]*/,""); print $1; exit}' "$EVAL_TASK_FILE")"
 MCP_JSON=""
 if [ -n "$MCP_URL" ]; then
   # Escape backslashes then double quotes so the url can never break out of its
@@ -128,12 +128,12 @@ export OPENCODE_DISABLE_AUTOUPDATE=1
 export OPENCODE_DISABLE_MODELS_FETCH=1
 # `--standalone`: the run gets a private server that ends with it, never a shared
 # background service that may already be running.
-# stdin is /dev/null: `run` reads a stdin pipe to EOF, so an open one would hang.
-# `--`: end-of-options. A task whose text begins with "-" is otherwise parsed as a
+# The task is opencode's stdin, which `run` reads to EOF. As an argument, one
+# over 128 KiB fails exec, and one whose text begins with "-" is parsed as a
 # flag, and `opencode run` exits without running, which scores as reward 0
 # (observed on DeepSWE's ink-grid-box-layout, whose instruction.md opens with
 # "- Update the `display` style property...").
-exec opencode run --standalone --model "eval-containers/${MODEL:-default}" -- "$TASK" </dev/null
+exec opencode run --standalone --model "eval-containers/${MODEL:-default}" < "$EVAL_TASK_FILE"
 E
 
 ENTRYPOINT ["/run.sh"]
