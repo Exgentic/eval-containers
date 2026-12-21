@@ -19,7 +19,17 @@ answers with the final text, so an agent that compacts finishes and one that
 only retries never does.
 
 Each request is logged to stderr as one `[mock] {...}` JSON line, which the test
-reads: event is tool, final, text, summary, budget or overflow (and listening at start,
+`stall` holds every request that offers a shell tool and never answers it: no
+status, no byte, the connection held open, so nothing moves through the edge and
+only the framework's idle bound can end the task (the agent waits on its first
+such call, so it is the only one). `slow` answers the first streamed request
+that offers a shell tool with the final text, streamed over SLOW_FOR seconds:
+the first event at once, then a keep-alive every SLOW_GAP seconds (Anthropic's
+`ping` event, an SSE comment on the chat wire), then the rest. The stream
+outlasts the test's idle bound, so a working agent whose reply is long in
+coming must not be stopped.
+
+reads: event is tool, final, text, summary, budget, overflow, stall or slow (and listening at start,
 unknown-path for a route it doesn't serve). `tool` carries the description the request gives the
 shell tool's timeout; `final` the seconds since the tool call and the start of
 the tool's output.
@@ -54,6 +64,10 @@ SUMMARY = "## Objective\nAnswer the user.\n\n## Work State\nA command printed nu
 FILL = "seq 1 200"
 state = {"tool_at": None, "seq": 0, "filled": False, "summarized": False}
 lock = threading.Lock()
+# Slow mode's stream: longer than the test's 60 s idle bound, with each gap
+# short enough for an agent's own read timeout.
+SLOW_FOR = 90
+SLOW_GAP = 15
 
 
 def log(event, **kw):
@@ -242,6 +256,27 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
+    def reply_slowly(self, sse, wire):
+        """Stream `sse` over SLOW_FOR seconds, with no Content-Length: the
+        connection's close ends it."""
+        events = [e + "\n\n" for e in sse.split("\n\n") if e]
+        keep = (
+            'event: ping\ndata: {"type": "ping"}\n\n'
+            if wire == "anthropic"
+            else ": slow\n\n"
+        )
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.end_headers()
+        self.wfile.write(events[0].encode())
+        self.wfile.flush()
+        for _ in range(SLOW_FOR // SLOW_GAP):
+            time.sleep(SLOW_GAP)
+            self.wfile.write(keep.encode())
+            self.wfile.flush()
+        self.wfile.write("".join(events[1:]).encode())
+        self.wfile.flush()
+
     def do_GET(self):
         self.reply(200, {"object": "list", "data": [{"id": "mock", "object": "model"}]})
 
@@ -275,6 +310,15 @@ class Handler(BaseHTTPRequestHandler):
                 "code": "429",
             }
             return self.reply(429, {"error": error})
+        if MODE == "slow" and tool and req.get("stream"):
+            log("slow", seconds=SLOW_FOR)
+            body, sse = build(FINAL, None)
+            return self.reply_slowly(sse, wire)
+        if MODE == "stall" and tool:
+            log("stall")
+            # Hold the call, sending nothing; the thread outlives the test.
+            time.sleep(10**6)
+            return
         with lock:
             summary = MODE == "overflow" and "summarize the conversation" in json.dumps(
                 req.get("messages") or []

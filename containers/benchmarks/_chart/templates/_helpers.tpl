@@ -63,6 +63,16 @@ benchmark's `agent: native` is structural (benchmarks/RULES.md 12b).
 {{- if not (empty .Values.storageOverride) -}}
 {{- $over = mergeOverwrite $over (dict "resources" (dict "limits" (dict "ephemeral-storage" (.Values.storageOverride | toString)))) -}}
 {{- end -}}
+{{- /* A run's idleTimeout wins over a preset's, like timeout. A whole number goes
+       as a string, since a merge skips a 0 and would keep the preset's; a
+       fractional one stays a float, for job.yaml to refuse. */ -}}
+{{- $it := .Values.idleTimeout -}}
+{{- if and (not (kindIs "invalid" $it)) (ne (toString $it) "") -}}
+{{- if or (kindIs "int64" $it) (kindIs "int" $it) (and (kindIs "float64" $it) (eq (float64 (int64 $it)) $it)) -}}
+{{- $it = int64 $it | toString -}}
+{{- end -}}
+{{- $over = mergeOverwrite $over (dict "idleTimeout" $it) -}}
+{{- end -}}
 {{- /* A preset's runnerExtraEnv adds to the caller's, merged by name with the
        caller winning: a list merge replaces, which dropped a run's own upstream
        and key, and a repeated name is rejected by server-side apply. */ -}}

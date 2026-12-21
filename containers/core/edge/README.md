@@ -44,6 +44,7 @@ framework with an axis of its own translates into these once, at bring-up:
 | `EDGE_PRICE_OUT` | for a cost cap | — | Output price, USD per million tokens |
 | `EDGE_COST_HEADER` | no | — | Response header carrying what the upstream charged for the call; its figure wins over the prices above |
 | `EDGE_ON_LIMIT` | no | `refuse` | What crossing a cap does: `refuse` every later call, or `kill` the container |
+| `EDGE_ACTIVITY` | no | — | File whose time the edge moves at each forwarded call and response chunk, the runner's idle clock; made at bring-up dated at the epoch. The runner sets `/run/edge/activity` |
 
 `EDGE_API_KEY_HEADER=CUSTOM_API_KEY`, for example, sends
 `CUSTOM_API_KEY: <EDGE_API_KEY>` on OpenAI-, Anthropic-, and Gemini-shaped calls.
