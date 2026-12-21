@@ -26,8 +26,8 @@ services:
     # runner default of 2G is far too small: grading runs a Verilator build+sim,
     # and the Chisel repos (rocket-chip, XiangShan) first elaborate Scala to
     # Verilog under Mill/JVM. An OOM during the agent phase grades as reward 0,
-    # indistinguishable from a failed fix. Upstream declares no storage_mb, so
-    # there is no ephemeral-storage counterpart (which Compose lacks anyway).
+    # indistinguishable from a failed fix. Disk has no portable Compose limit:
+    # it is only the chart preset's ephemeral-storage.
     deploy:
       resources:
         limits:
