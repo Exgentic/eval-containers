@@ -16,6 +16,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -577,6 +578,27 @@ func TestTheDefaultCapKeepsATwelveMiBStreamWhole(t *testing.T) {
 	}
 }
 
+// Raising only EDGE_MAX_REQUEST_BYTES must not bring back cut requests: the
+// record cap's default follows the request limit. Checked in a child process,
+// since both are read from the environment once, at start.
+func TestTheRecordCapFollowsARaisedRequestLimit(t *testing.T) {
+	if os.Getenv("EDGE_CAP_CHILD") == "1" {
+		fmt.Println("record", maxRecord, "request", maxRequest)
+		if maxRecord < maxRequest {
+			os.Exit(1)
+		}
+		os.Exit(0)
+	}
+	cmd := exec.Command(os.Args[0], "-test.run=^TestTheRecordCapFollowsARaisedRequestLimit$")
+	cmd.Env = append(os.Environ(), "EDGE_CAP_CHILD=1", "EDGE_MAX_REQUEST_BYTES=134217728")
+	cmd.Env = slices.DeleteFunc(cmd.Env, func(e string) bool { return strings.HasPrefix(e, "EDGE_MAX_RECORD_BYTES=") })
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Errorf("with EDGE_MAX_REQUEST_BYTES raised to 128 MiB, a request the edge forwards "+
+			"is still cut at the record cap: %v\n%s", err, out)
+	}
+}
+
 // pi's OSWorld requests carry every screenshot so far, and they passed 8 MiB after
 // about four. A cut request is not JSON, so a replay skipped it and every call
 // after it. The edge already holds a request whole up to EDGE_MAX_REQUEST_BYTES,
@@ -617,6 +639,28 @@ func TestTheCompressedRecordReachesThePreviousLongRecord(t *testing.T) {
 	}
 	if cs := awaitZstdRecords(t, 2); cs[1].Request != first+"the next turn" {
 		t.Errorf("the second record decoded to %d bytes, want %d", len(cs[1].Request), len(first)+13)
+	}
+}
+
+// models/replay reads these records with ruzstd, which refuses a window over
+// its DEFAULT_MAX_WINDOW_SIZE of 100 MiB, so a larger one would replay nothing.
+// No reader in this repo has a lower limit.
+func TestTheCompressedRecordDecodesWithinTheReplayModelsWindowLimit(t *testing.T) {
+	out = filepath.Join(t.TempDir(), "calls.jsonl.zst")
+	t.Cleanup(closeRecord)
+	record(call{Path: "/openai/v1/chat/completions", Status: 200, Request: `{"model":"p"}`})
+
+	raw, err := os.ReadFile(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d, err := zstd.NewReader(nil, zstd.WithDecoderMaxWindow(100<<20))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	if _, err := d.DecodeAll(raw, nil); err != nil {
+		t.Errorf("a decoder limited to a 100 MiB window, as models/replay's is, cannot read the record: %v", err)
 	}
 }
 
