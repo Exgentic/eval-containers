@@ -81,7 +81,10 @@ eval-containers oracle terminal-bench-4.1 --task-id bun-sourcemap-leak --local
   images are 3-4 GB, so the preset sets `deadlineGrace: 10800`. Pin runs to a node that
   already holds the image when you can.
 - **Timeout**: no preset `timeout`; the launcher's (regular exgentic) applies. Upstream
-  sets 28800 s on every v4.1.0 task; measure before raising it.
+  sets 28800 s (`[agent].timeout_sec`) on every v4.1.0 task and `build.sh` bakes it into
+  each image as the `eval.benchmark.timeout` label. A launcher cap far below that (the
+  dashboard default is 300 s + a 30 min buffer) turns slow, still-working agents into
+  `timeout`s; the models measured spend ~1900 s of 2100 s just generating.
 - Offline tasks rely on the platform's internet controls (compose gives every task
   `upstream`, k8s enforces per `EVAL_INTERNET`); not verified here. In compose the verifier
   sits on `internal` plus a `verifier-egress` network, which is made `internal` when

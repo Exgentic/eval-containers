@@ -27,6 +27,20 @@ commit: c0dcd8ca
 | secrets-isolated | ✓ | no credentials in `Dockerfile`/`build.sh`/`Dockerfile.verifier`; model credentials enter via the framework edge/gateway |
 | resource-limited | ✓ | preset `resources.limits` 8 CPU / 16Gi / 50Gi ephemeral = the maximum over the published tasks; compose matches modulo k8s units |
 
+## Known gaps (found by diagnosing 3 dashboard runs of 41 tasks)
+
+- **Non-root agent vs root-authored tasks.** Upstream's agent is root; ours is uid 1002.
+  The overlay now (a) re-uids a task-defined `agent` account (e.g. `rs-archive-clone`,
+  uid 10001) to 1002 so its file modes survive, (b) restores traversal on `chmod -R 444`
+  data dirs (`telecom-entity-resolution`), and (c) opens the uv-managed Python under
+  `/root` (`roy-polymorph-cn`). Not fixed: `cargo-flight-dispatch` expects the agent to
+  write `/output/flight_plan.json`, but `/output` is the pipeline's root-owned volume.
+- **Pod requests vs limits.** Preset requests are 300m / 512Mi against limits of 8 CPU /
+  16Gi. With ~120 pods at once, contention is plausible (30 s cracker timeouts, slow
+  benchmarks, VM boot timeouts, 3 OOMs) but node load was not observable, so unproven.
+- **Dashboard.** A task that hits the launcher cap is counted `timeout` even when the
+  verifier gave reward 1.
+
 ## Size
 
 | Metric | Value |
