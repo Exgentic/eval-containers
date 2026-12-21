@@ -77,9 +77,6 @@ inspect_retry() {  # $1=ref  $2…=inspect args
     # Match the error with the ref taken out, so a name like *-timeout cannot
     # make a plain "not found" read as transient.
     msg=$(<"$err"); msg=${msg//"$ref"/}
-    # A failed login is unreadable, not absent (ghcr reports a missing ref as
-    # "not found"): read as absent, it would skip every image with a warning.
-    if grep -qi 'failed to authorize' <<< "$msg"; then rm -f "$err"; return 2; fi
     grep -qiE 'dial tcp|timeout|timed out|deadline exceeded|connection reset|connection refused|unexpected EOF|TLS handshake|500 |502 |503 |504 |429 |too many requests|toomanyrequests' <<< "$msg" \
       || { rm -f "$err"; return 1; }
     n=$((n + 1))

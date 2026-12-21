@@ -1144,7 +1144,7 @@ jobs:
           merge_one() {
             local ref=$1 want=$2 srcs=() a rc=0
             # fleet-status retries a transient registry error (a 429 is likelier
-            # with 8 workers) as long as fleet-tag.sh does, rather than read it
+            # with 8 workers; STATUS_RETRIES=8 waits ~28 s) rather than read it
             # as an absent tag and drop that arch from :TAG without a word.
             for a in amd64 arm64; do
               rc=0; STATUS_RETRIES=8 bash containers/scripts/fleet-status.sh exists "${ref}:${TAG}-${a}" || rc=$?
