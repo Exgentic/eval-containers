@@ -20,7 +20,7 @@ RUN npm install -g @openai/codex@${AGENT_VERSION} && npm cache clean --force && 
 RUN cat > /opt/agent/install.sh <<'I' && chmod +x /opt/agent/install.sh
 #!/bin/bash
 set -euo pipefail
-for b in node npm npx codex; do [ -e /opt/agent/node/bin/$b ] && ln -sf /opt/agent/node/bin/$b /usr/local/bin/$b || true; done
+/opt/agent/link-node.sh codex
 I
 
 RUN cat > /run.sh <<'E' && chmod +x /run.sh
@@ -45,15 +45,16 @@ RUN cat > /run.sh <<'E' && chmod +x /run.sh
 # past the window.
 W=${EVAL_MODEL_CONTEXT_WINDOW:-}
 if [ ${#W} -gt 9 ]; then echo "codex: EVAL_MODEL_CONTEXT_WINDOW=$W is over 999999999" >&2; exit 2; fi
-if [ -n "$W" ] && codex debug models --bundled 2>/dev/null | node -e '
+if [ -n "$W" ] && codex debug models --bundled 2>/dev/null | /opt/agent/node/bin/node -e '
   const w = +process.argv[1], all = JSON.parse(require("fs").readFileSync(0, "utf8")).models;
   process.exit(all.length && all.every(c => w >= c.context_window) ? 0 : 1);
 ' -- "$W"; then
   unset EVAL_MODEL_CONTEXT_WINDOW
 fi
 export OPENAI_API_KEY="${OPENAI_API_KEY:-sk-proxy}"
-# `--`: a task beginning with "-" is otherwise parsed as options, and codex
-# does not run it.
+# The task is codex's stdin (it reads stdin when given no prompt): as an
+# argument, one over 128 KiB fails exec, and one beginning with "-" is parsed
+# as options.
 exec codex exec \
   --model "${MODEL:-default}" \
   -c model_provider=eval-containers \
@@ -64,7 +65,7 @@ exec codex exec \
   ${EVAL_AGENT_REASONING_EFFORT:+-c model_reasoning_effort=$EVAL_AGENT_REASONING_EFFORT} \
   ${W:+-c model_auto_compact_token_limit=$(( W / 10 * 9 ))} \
   ${EVAL_MODEL_CONTEXT_WINDOW:+-c model_context_window=$EVAL_MODEL_CONTEXT_WINDOW} \
-  --dangerously-bypass-approvals-and-sandbox --skip-git-repo-check -- "$TASK"
+  --dangerously-bypass-approvals-and-sandbox --skip-git-repo-check < "$EVAL_TASK_FILE"
 E
 
 ENTRYPOINT ["/run.sh"]

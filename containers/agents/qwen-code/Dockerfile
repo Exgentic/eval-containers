@@ -15,7 +15,7 @@ RUN npm install -g @qwen-code/qwen-code@${AGENT_VERSION}
 RUN cat > /opt/agent/install.sh <<'I' && chmod +x /opt/agent/install.sh
 #!/bin/bash
 set -euo pipefail
-for b in node npm npx qwen; do [ -e /opt/agent/node/bin/$b ] && ln -sf /opt/agent/node/bin/$b /usr/local/bin/$b || true; done
+/opt/agent/link-node.sh qwen
 I
 
 RUN cat > /run.sh <<'E' && chmod +x /run.sh
@@ -45,9 +45,9 @@ cat > "$HOME/.qwen/settings.json" <<CONF
 CONF
 export GEMINI_SANDBOX=false
 export QWEN_SANDBOX=false
-# `-p=`: a task beginning with "-" is otherwise parsed as options, not as the
-# prompt, and qwen does not run it. (`--prompt=` would strip quotes around it.)
-exec qwen --yolo -p="$TASK"
+# The task is qwen's stdin, which qwen ends with a blank line: as an argument,
+# one over 128 KiB fails exec, and one beginning with "-" is parsed as options.
+exec qwen --yolo < "$EVAL_TASK_FILE"
 E
 
 ENTRYPOINT ["/run.sh"]

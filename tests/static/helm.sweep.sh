@@ -471,5 +471,21 @@ helm template egress-probe "$CHART" -f "$GW" --set benchmark=$offline --set ephe
   --set internet=true 2>&1 | grep -q '^kind: NetworkPolicy$' ||
   { echo "FAIL egress: --set internet=true dropped an offline benchmark's egress NetworkPolicy"; fail=$((fail + 1)); }
 
+# 12. idleTimeout (#901). A values file gives a number as a float, and made an
+# int, 0.5 became "0", the idle bound off. A whole float renders as its integer,
+# never "1e+06"; a fractional one must refuse to render.
+idlev() { printf 'idleTimeout: %s\n' "$1" >"$OUT/.idle.yaml"
+  helm template idle-probe "$CHART" -f "$GW" --set benchmark=humaneval --set ephemeral=true -f "$OUT/.idle.yaml" 2>&1; }
+for pair in 0:0 900:900 900.0:900 1000000:1000000; do
+  idlev "${pair%%:*}" | grep -qF "{ name: EVAL_IDLE_TIMEOUT,           value: \"${pair#*:}\" }" || {
+    echo "FAIL idleTimeout: ${pair%%:*} did not render as \"${pair#*:}\""; fail=$((fail + 1)); }
+done
+for v in 0.5 1.5; do
+  case "$(idlev "$v")" in
+    *"idleTimeout must be a whole number of seconds"*) ;;
+    *) echo "FAIL idleTimeout: $v rendered instead of being refused"; fail=$((fail + 1)) ;;
+  esac
+done
+
 echo "helm sweep: ${#names[@]} benchmarks rendered (parallel -P$JOBS) + validated (kubeconform -n$JOBS + conftest), $fail failed"
 [ "$fail" -eq 0 ]

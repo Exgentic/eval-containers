@@ -5,7 +5,10 @@
 #   /logs/verifier/reward.txt   written by /grade.sh
 #   /output/agent/.started-at   written by /usr/local/bin/run
 #   /output/agent/.exit-code    written by /usr/local/bin/run-agent
+#   /run/runner/idle            run-agent's mark that the idle bound stopped the agent
+#   /output/task/.verifier-timeout  run-verifier's mark that grading hit its limit
 #   /output/agent/.context-window  the window the agent was told, by run-agent
+#   /output/agent/.timed-out    run-agent's mark that the agent outlived its deadline
 #
 # Writes:
 #   /output/task/result.json    task_id, benchmark, reward, passed
@@ -36,12 +39,20 @@ printf '{"task_id":"%s","benchmark":"%s","reward":%s,"passed":%s}\n' \
 # An attempt the framework ended — its own timeout, a crash, or an agent that
 # never ran — is errored (.agents/output/RULES.md 17): recorded here, retried on
 # the next run of this directory, never counted as a score.
+# The bound that fired first decides: an agent the idle bound stopped is idle
+# whatever it exited with (benchmarks rule 14e), and grading cut short by its
+# bound errors only an attempt whose agent is not errored already (14k).
 case "$EXIT_CODE" in
   0)    ERROR=null ;;
   null) ERROR='"agent did not run"' ;;
   124)  ERROR='"timeout"' ;;
-  *)    ERROR="\"agent exited $EXIT_CODE\"" ;;
+  *)    ERROR="\"agent exited $EXIT_CODE\""
+        # Still running at its deadline, then KILLed when it ignored the TERM:
+        # 137, and a timeout all the same (run-agent's mark).
+        [ -f /output/agent/.timed-out ] && ERROR='"timeout"' ;;
 esac
+[ -f /run/runner/idle ] && ERROR='"idle"'
+[ "$ERROR" = null ] && [ -f /output/task/.verifier-timeout ] && ERROR='"verifier timeout"'
 
 # A grader whose verifier never ran (missing container, no answer, its own timeout)
 # says so in /logs/verifier/error — one line. That is a framework failure, not a
