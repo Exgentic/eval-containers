@@ -75,12 +75,14 @@ The reward is that category's `accuracy` — for a single task, `0.0` or `1.0`
 (the checker's own verdict). Any failure is fail-closed to `0`, including a
 model call that raised: BFCL records it as the response and its relevance
 checker would pass it, so the runner exits non-zero instead and the task reads
-as errored, not passed.
+as errored, not passed. That includes a 400, which may be the gateway refusing
+a parameter as well as the model's context overflowing.
 
 Multi-turn and memory tasks run the model's tool calls against BFCL's simulated
 APIs, which BFCL does by `eval()` of the call. The runner lets through only a
-plain call of one of the task's own tools with literal arguments
-(rule 12d); anything else comes back to the model as an execution error.
+plain call of a method of those APIs with literal arguments (rule 12d);
+anything else comes back to the model as an execution error. As upstream, any
+method of the task's APIs runs, a `miss_func` tool not yet offered included.
 
 ## Files
 

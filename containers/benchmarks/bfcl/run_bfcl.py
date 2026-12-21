@@ -22,8 +22,8 @@ Reward = that category's `accuracy` (for a single task, 0.0 or 1.0 — the
 checker's own verdict; benchmarks/RULES.md rule 18 permits a float in
 [0.0, 1.0]). `passed` is `reward == 1.0`.
 
-Fail-closed: any error leaves reward = 0, including a model call BFCL caught
-and recorded as the response (its relevance checker would pass it).
+Fail-closed: any error leaves reward = 0, and a model call BFCL caught and
+recorded as the response (its relevance checker would pass it) fails the run.
 """
 
 import os
@@ -88,8 +88,9 @@ def refusal(call: str, tools) -> str | None:
     BFCL executes a multi-turn or memory tool call by `eval()` of a string built
     from the model's tool name and argument names, so a model naming a tool
     `__import__('os').system` would run code in this privileged harness
-    (benchmarks/RULES.md rule 12d). Only a plain call of a tool the task offers
-    may reach it.
+    (benchmarks/RULES.md rule 12d). Only a plain call of a method of the task's
+    simulated APIs may reach it — any of them, as upstream, so a held-out
+    miss_func tool still runs if the model names it early.
     """
     try:
         node = ast.parse(call, mode="eval").body
@@ -152,13 +153,29 @@ def register_model(registry_key: str, api_model: str) -> None:
         OpenAICompletionsHandler,
     )
 
+    class GatewayHandler(OpenAICompletionsHandler):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            # Multi-turn and memory tools run on globals BFCL names after this
+            # and eval()s by name; BFCL derives it from the API model name, so
+            # an `@`, `+` or space there broke every call. The key is safe.
+            self.model_name_underline_replaced = re.sub(r"\W", "_", self.registry_name)
+
+        def _parse_query_response_FC(self, api_response):
+            # vLLM answers in text with `tool_calls: []`; BFCL takes the text
+            # only when tool_calls is null, so a memory answer was dropped.
+            message = api_response.choices[0].message
+            if message.tool_calls == []:
+                message.tool_calls = None
+            return super()._parse_query_response_FC(api_response)
+
     mc.MODEL_CONFIG_MAPPING[registry_key] = mc.ModelConfig(
         model_name=api_model,
         display_name=f"{api_model} (gateway, FC)",
         url="http://gateway",
         org="eval-containers",
         license="proprietary",
-        model_handler=OpenAICompletionsHandler,
+        model_handler=GatewayHandler,
         input_price=None,
         output_price=None,
         is_fc_model=True,
@@ -272,7 +289,9 @@ def main() -> int:
         return 1
     error = inference_error()
     if error:
-        print(f"[runner] model call failed: {error}; reward stays 0", file=sys.stderr)
+        # Not a score: a 400 may be the gateway refusing a parameter as well as
+        # the model's context overflowing, and this cannot tell them apart.
+        print(f"[runner] model call failed: {error}", file=sys.stderr)
         return 1
 
     try:

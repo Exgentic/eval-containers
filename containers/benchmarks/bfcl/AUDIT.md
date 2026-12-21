@@ -57,7 +57,7 @@ multi-turn tool calls, so a model could run code (see no-code-execution).
 |-------|:------:|----------|
 | egress-blocked | ? | runner on `internal` network only; AST checker is in-process — only outbound is the model call to the gateway |
 | agent-nonroot | ? | |
-| no-code-execution | ✓ | rule 12d: BFCL executes multi-turn/memory tool calls by `eval()` of a string built from the model's tool and argument names (its blocklist misses `__import__('os').system(...)`); `run_bfcl.py` lets through only a call of one of the task's tools with literal arguments. Checked: the exploit strings return an execution error and run nothing, and all 4625 multi-turn ground-truth calls pass |
+| no-code-execution | ✓ | rule 12d: BFCL executes multi-turn/memory tool calls by `eval()` of a string built from the model's tool and argument names (its blocklist misses `__import__('os').system(...)`); `run_bfcl.py` lets through only a call of a method of the task's simulated APIs with literal arguments. Checked: the exploit strings return an execution error and run nothing, and all 4625 multi-turn ground-truth calls pass |
 | secrets-isolated | ✓ | real key on gateway; runner holds `sk-proxy` placeholder; recorded fixture is gitleaks-clean (no `sk-`/`ya29.`/`vpc-int` host) |
 | resource-limited | ? | compose runner limits: 2 CPU / 4G |
 
