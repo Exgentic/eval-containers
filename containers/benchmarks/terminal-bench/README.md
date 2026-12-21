@@ -75,6 +75,14 @@ long output), an expected value quoted in a README, all of headless-terminal
 the answer already. It also misses a solution or test the agent fetches and runs
 without showing the model (`curl …/solve.sh | bash`).
 
+Three tasks' tests read a git repository the agent worked in
+(git-leak-recovery, merge-diff-arc-agi-task, sanitize-git-repo). Git refuses,
+as root, a repository the agent owns, and trusting it would run the agent's own
+repository config as root, so the grader, and the oracle's gold, run git on it
+as the agent (#842). As upstream's do, these tests trust what git reports, so
+the repository's own state (a textconv or clean filter, an assume-unchanged
+bit, a replace ref) can hide a change from them.
+
 ## Per-task build (built from source)
 
 No per-task upstream images exist, and each task ships its own
