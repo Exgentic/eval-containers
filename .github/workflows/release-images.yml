@@ -1124,8 +1124,9 @@ jobs:
           # arch whose build failed this run cannot join under the new hash.
           declare -A HASH
           while IFS=$'\t' read -r name h _; do HASH["$name"]="$h"; done < hashes.tsv
-          # Each ref with its expected hash, resolved here where HASH lives; an
-          # empty hash is a failure the worker reports.
+          # Each ref with its expected hash, resolved here where HASH lives (an
+          # associative array cannot be exported to the workers); an empty hash
+          # fails that ref once its arches are found, as before.
           while read -r ref; do
             [ -n "$ref" ] || continue
             want="${HASH[${ref#"${REGISTRY}"/}]:-}"
@@ -1142,12 +1143,11 @@ jobs:
           # downstream (run 50794286697).
           merge_one() {
             local ref=$1 want=$2 srcs=() a rc=0
-            [ "$want" != - ] || { echo "::error::no input-hash for ${ref#"${REGISTRY}"/} in hashes.tsv" >&2; echo "failed ${ref}"; return; }
-            # fleet-status retries a transient registry error and tells it from
-            # an absent tag: with 8 workers a 429 is likelier, and read as
-            # "absent" it would drop that arch from :TAG without a word.
+            # fleet-status retries a transient registry error (a 429 is likelier
+            # with 8 workers) as long as fleet-tag.sh does, rather than read it
+            # as an absent tag and drop that arch from :TAG without a word.
             for a in amd64 arm64; do
-              rc=0; bash containers/scripts/fleet-status.sh exists "${ref}:${TAG}-${a}" 2>/dev/null || rc=$?
+              rc=0; STATUS_RETRIES=8 bash containers/scripts/fleet-status.sh exists "${ref}:${TAG}-${a}" || rc=$?
               case "$rc" in
                 0) srcs+=("${ref}:${TAG}-${a}") ;;
                 1) ;;
@@ -1161,6 +1161,7 @@ jobs:
               echo "::warning::no ${TAG}-amd64/-arm64 found for ${ref} — :${TAG} left as-is" >&2
               echo "skipped ${ref}"; return
             fi
+            [ "$want" != - ] || { echo "::error::no input-hash for ${ref#"${REGISTRY}"/} in hashes.tsv" >&2; echo "failed ${ref}"; return; }
             # Hash tag first, :TAG alias second (delivery rules 18–20). Exit 3: no
             # arch built this run's inputs (its build failed), so :TAG keeps what it
             # had and a combo on it fails on the absent hash tag. When only one arch
@@ -1174,14 +1175,13 @@ jobs:
             esac
           }
           export -f merge_one
-          export REGISTRY TAG
           # shellcheck disable=SC2016  # $1/$2 belong to the xargs-spawned bash, not this shell
           xargs -r -d '\n' -P 8 -n 2 bash -c 'merge_one "$1" "$2"' _ < /tmp/work.txt > merge.log
           merged=$(grep -c '^merged ' merge.log || true)
           skipped=$(grep -c '^skipped ' merge.log || true)
           fails=$(grep -c '^failed ' merge.log || true)
           echo "merged=$merged skipped=$skipped fails=$fails"
-          # Rule 17 (a zero exit is not evidence): every ref must have been attempted.
+          # Every ref must have been attempted, so an early stop cannot pass on zero failures.
           total=$(grep -c . /tmp/refs.txt || true)
           [ "$((merged + skipped + fails))" -eq "$total" ] \
             || { echo "::error::expected $total merge attempts, saw $((merged + skipped + fails))"; exit 1; }
