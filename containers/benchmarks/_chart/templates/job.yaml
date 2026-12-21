@@ -242,6 +242,13 @@ spec:
                    float and would render "1.048576e+06", which run-agent refuses. */}}
             - { name: EVAL_MODEL_CONTEXT_WINDOW, value: {{ . | int64 | quote }} }
             {{- end }}
+            {{- /* Not `with`: `--set modelWebSearch=false` arrives as a bool false and
+                   `=0` as a number, which `with` would drop, keeping the search the
+                   launch turned off. Only empty or null is unset; run-agent refuses
+                   anything but true or false (agents rule 31). */}}
+            {{- if not (or (kindIs "invalid" $v.modelWebSearch) (eq (toString $v.modelWebSearch) "")) }}
+            - { name: EVAL_MODEL_WEB_SEARCH, value: {{ $v.modelWebSearch | toString | quote }} }
+            {{- end }}
             {{- with $v.agentEnv }}
             {{- toYaml . | nindent 12 }}
             - name: EVAL_AGENT_ENV

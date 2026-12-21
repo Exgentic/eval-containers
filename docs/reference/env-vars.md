@@ -64,6 +64,7 @@ shared artifact that ignores `EVAL_MODEL`. Both are pull-not-build; see
 | `EVAL_API_KEY_HEADER` | Header carrying the upstream credential on direct-provider or Bifrost Job runs; Bifrost requires `EVAL_MODEL_API=openai`; see [edge configuration](../../containers/core/edge/README.md#configuration) | wire-native authentication header |
 | `EVAL_AGENT_REASONING_EFFORT` | Reasoning effort the agent applies (`low`/`medium`/`high`; some also accept `xhigh`/`max`) | agent default |
 | `EVAL_MODEL_CONTEXT_WINDOW` | The model's context window in tokens; a supporting agent fits its requests within it, others warn and keep their own | agent's own |
+| `EVAL_MODEL_WEB_SEARCH` | `false` when the model's endpoint runs no web search of its own (a vLLM-served model takes no server tools), so claude-code and claude-code-rtk do not offer `WebSearch` and other agents warn; anything but `true` or `false` is refused | agent's own |
 | `EVAL_REGISTRY` | Registry to pull from | `ghcr.io/exgentic` |
 
 Supported agents: **codex, claude-code, claude-code-rtk, aider, cline,

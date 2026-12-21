@@ -47,6 +47,18 @@ if [ -n "${EVAL_MODEL_CONTEXT_WINDOW:-}" ]; then
   fi
 fi
 
+# EVAL_MODEL_WEB_SEARCH=false says the model's endpoint runs no web search of its
+# own, so an agent whose search is a tool that endpoint runs does not offer it
+# (agents/RULES.md 30). Anything but true or false fails the run before it starts
+# (31): read as unset, every search would fail again, in silence.
+case "${EVAL_MODEL_WEB_SEARCH:-}" in
+  "" | true | false) ;;
+  *)
+    echo "run-agent: EVAL_MODEL_WEB_SEARCH must be true or false, not '$EVAL_MODEL_WEB_SEARCH'" >&2
+    exit 2
+    ;;
+esac
+
 # Warn (not fail) if EVAL_INTERNET=false but the agent's entrypoint doesn't
 # reference it (agents/RULES.md 20). Unlike EVAL_AGENT_REASONING_EFFORT above,
 # this is NOT the isolation boundary: benchmarks rule 9 already blocks raw
@@ -68,6 +80,13 @@ native=false; [ -f /opt/agent/native ] && native=true
 
 if [ "$native" = false ] && [ "${EVAL_INTERNET:-}" = "false" ] && ! grep -q EVAL_INTERNET /run.sh; then
   echo "run-agent: EVAL_INTERNET=false but agent '${EVAL_AGENT:-?}' does not support denying its web tools — continuing (network isolation still applies, rule 9)" >&2
+fi
+
+# An agent that doesn't read EVAL_MODEL_WEB_SEARCH yet runs with its own tools, and
+# is warned about, not refused (agents/RULES.md 32), so a launch that sets false
+# across several agents still runs every one.
+if [ "${EVAL_MODEL_WEB_SEARCH:-}" = "false" ] && ! grep -q EVAL_MODEL_WEB_SEARCH /run.sh; then
+  echo "run-agent: EVAL_MODEL_WEB_SEARCH=false but agent '${EVAL_AGENT:-?}' does not read it — continuing with its own tools" >&2
 fi
 
 # EVAL_AGENT_PERMISSIONS=auto runs the harness with its own monitor on in place of the
@@ -159,6 +178,7 @@ else
     EVAL_AGENT_REASONING_EFFORT="${EVAL_AGENT_REASONING_EFFORT:-}" \
     EVAL_INTERNET="${EVAL_INTERNET:-}" \
     EVAL_MODEL_CONTEXT_WINDOW="${EVAL_MODEL_CONTEXT_WINDOW:-}" \
+    EVAL_MODEL_WEB_SEARCH="${EVAL_MODEL_WEB_SEARCH:-}" \
     EVAL_AGENT_PERMISSIONS="${EVAL_AGENT_PERMISSIONS:-}" \
     OPENAI_BASE_URL="${OPENAI_BASE_URL:-}" OPENAI_API_KEY=sk-proxy \
     ANTHROPIC_BASE_URL="${ANTHROPIC_BASE_URL:-}" ANTHROPIC_API_KEY=sk-proxy \

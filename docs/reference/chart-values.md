@@ -34,6 +34,7 @@ in the chart. Per-run axes arrive via `--set` (or the CLI). See
 | `maxTokens` | `""` | `--max-tokens` |
 | `reasoningEffort` | `""` | `--agent-reasoning-effort` |
 | `modelContextWindow` | `""` | `--model-context-window` |
+| `modelWebSearch` | `""` | `--model-web-search` |
 | `agentEnv` | `[]` | env vars the agent process receives, as `[{name, value}]` (`runnerExtraEnv` stops at the runner container) |
 
 ## Knobs a benchmark may override

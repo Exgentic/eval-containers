@@ -91,6 +91,22 @@ else
        fail=$((fail + 1)) ;;
   esac
 fi
+# `--set modelWebSearch=false` is a bool to helm and `=0` a number, and a template
+# that dropped either would leave the agent offering the search the launch turned
+# off, where run-agent should have refused the 0 (agents rules 30-31). Unset
+# (every render in 1.) sets nothing, so each agent keeps its own.
+for w in false 0; do
+  ws=$(helm template probe "$CHART" --set "benchmark=$probe" --set ephemeral=true \
+    --set "modelWebSearch=$w" 2>&1)
+  case "$ws" in
+    *"name: EVAL_MODEL_WEB_SEARCH, value: \"$w\""*) ;;
+    *) echo "FAIL --set modelWebSearch=$w rendered no EVAL_MODEL_WEB_SEARCH=\"$w\""; fail=$((fail + 1)) ;;
+  esac
+done
+if set_by_default=$(grep -l EVAL_MODEL_WEB_SEARCH "$OUT"/*.yaml); then
+  echo "FAIL a render with no modelWebSearch sets EVAL_MODEL_WEB_SEARCH:"; sed 's/^/  /' <<<"$set_by_default"
+  fail=$((fail + 1))
+fi
 
 # 3. one schema validation over all renders (kubeconform's native -n parallelism).
 if ! kc=$(kubeconform -strict -n "$JOBS" "$OUT"/*.yaml 2>&1); then

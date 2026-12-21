@@ -56,6 +56,9 @@ services:
       EVAL_AGENT_REASONING_EFFORT: ${EVAL_AGENT_REASONING_EFFORT:-}
       # Optional; the model's context window in tokens (empty → agent's own).
       EVAL_MODEL_CONTEXT_WINDOW: ${EVAL_MODEL_CONTEXT_WINDOW:-}
+      # Optional; false when the model's endpoint runs no web search of its own
+      # (unset → each agent's own). No value, as EVAL_IDLE_TIMEOUT above.
+      EVAL_MODEL_WEB_SEARCH:
       BENCHMARK: ${EVAL_BENCHMARK:-aime}
       AGENT: ${EVAL_AGENT:-claude-code}
       # Client-facing handle the agent actually sees (run-agent passes MODEL,

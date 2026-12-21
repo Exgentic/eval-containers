@@ -37,6 +37,9 @@ reasoningEffort: ""
 # The model's context window in tokens; empty → each agent assumes its own. A
 # supporting agent sizes its output cap and compaction to fit it (agents rule 26).
 modelContextWindow: ""
+# false when the model's endpoint runs no web search of its own; empty → each
+# agent's own. A supporting agent then does not offer one (agents rule 30).
+modelWebSearch: ""
 # Env vars for the agent process itself ([{name, value}], e.g.
 # CLAUDE_CODE_MAX_OUTPUT_TOKENS). runnerExtraEnv reaches the runner container
 # only — run-agent's `env -i` drops it — so these are also named in

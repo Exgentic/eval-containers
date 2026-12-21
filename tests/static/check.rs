@@ -1215,6 +1215,8 @@ fn claude_bash(script: &str, env: &[(&str, &str)]) -> std::process::Output {
         "CLAUDE_AUTOCOMPACT_PCT_OVERRIDE",
         "CLAUDE_CODE_MAX_CONTEXT_TOKENS",
         "CLAUDE_CODE_DISABLE_1M_CONTEXT",
+        "EVAL_INTERNET",
+        "EVAL_MODEL_WEB_SEARCH",
     ] {
         cmd.env_remove(v);
     }
@@ -3201,6 +3203,139 @@ fn internet_policy_wired_through_to_agents() {
     }
 
     eprintln!("✓ EVAL_INTERNET: agent-side deny-on-false + run-agent grep-based warn-not-fail");
+}
+
+/// `EVAL_MODEL_WEB_SEARCH` (agents/RULES.md 30-32, #824): `false` says the model's
+/// endpoint runs no web search of its own, so claude-code and claude-code-rtk do
+/// not offer WebSearch, whose search is a server tool that endpoint answers with
+/// a 400. run-agent forwards it, refuses anything but true or false, and warns
+/// about an agent that does not read it; compose,
+/// the chart and the CLI each set it only when asked, so a run that does not
+/// still resumes (output rule 23).
+#[test]
+fn model_web_search_wired_through_to_agents() {
+    let root = repo_root();
+    let read =
+        |p: &str| fs::read_to_string(root.join(p)).unwrap_or_else(|e| panic!("read {p}: {e}"));
+    let block = |text: &str, start: &str, end: &str| {
+        let s = text
+            .find(start)
+            .unwrap_or_else(|| panic!("no `{start}` block"));
+        let e = s + text[s..].find(end).expect("block ends") + end.len();
+        text[s..e].to_string()
+    };
+
+    let run_agent = read("containers/core/runner/run-agent");
+    assert!(
+        run_agent.contains(r#"EVAL_MODEL_WEB_SEARCH="${EVAL_MODEL_WEB_SEARCH:-}""#),
+        "run-agent's `env -i` allow-list must pass EVAL_MODEL_WEB_SEARCH or the agent can't read it"
+    );
+    let check = block(
+        &run_agent,
+        "case \"${EVAL_MODEL_WEB_SEARCH:-}\" in",
+        "esac\n",
+    );
+    for (value, ok) in [
+        ("", true),
+        ("true", true),
+        ("false", true),
+        ("0", false),
+        ("no", false),
+        ("False", false),
+        ("false ", false),
+    ] {
+        let out = claude_bash(&check, &[("EVAL_MODEL_WEB_SEARCH", value)]);
+        assert_eq!(
+            out.status.success(),
+            ok,
+            "run-agent EVAL_MODEL_WEB_SEARCH={value:?}: exit {:?} (rule 31)",
+            out.status.code()
+        );
+    }
+    // An agent that does not read it is warned about and still runs (rule 32).
+    let warn = block(
+        &run_agent,
+        "if [ \"${EVAL_MODEL_WEB_SEARCH:-}\" = \"false\" ]",
+        "\nfi\n",
+    );
+    let sb = std::env::temp_dir().join(format!("ec-web-search-warn-{}", std::process::id()));
+    fs::create_dir_all(&sb).unwrap();
+    let run_sh = sb.join("run.sh");
+    for (reads, value, warned) in [
+        (false, "false", true),
+        (true, "false", false),
+        (false, "true", false),
+        (false, "", false),
+    ] {
+        fs::write(&run_sh, if reads { "EVAL_MODEL_WEB_SEARCH" } else { "" }).unwrap();
+        let script = warn.replace("/run.sh", run_sh.to_str().unwrap());
+        let out = claude_bash(&script, &[("EVAL_MODEL_WEB_SEARCH", value)]);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(out.status.success(), "reads={reads} {value:?}: {stderr}");
+        assert_eq!(
+            stderr.contains("does not read it"),
+            warned,
+            "reads={reads} {value:?}: {stderr}"
+        );
+    }
+    fs::remove_dir_all(&sb).unwrap();
+
+    let deny = |a: &str| {
+        let df = read(&format!("containers/agents/{a}/Dockerfile"));
+        assert!(
+            df.contains("${DENY_WEB}"),
+            "{a} must pass DENY_WEB to claude"
+        );
+        block(&df, "DENY_WEB=\"\"\n", "\nfi\n")
+    };
+    let cc = deny("claude-code");
+    assert_eq!(
+        cc,
+        deny("claude-code-rtk"),
+        "the two DENY_WEB blocks drifted apart"
+    );
+    for (env, want) in [
+        (vec![], ""),
+        (vec![("EVAL_MODEL_WEB_SEARCH", "true")], ""),
+        (
+            vec![("EVAL_MODEL_WEB_SEARCH", "false")],
+            "--disallowed-tools WebSearch",
+        ),
+        (
+            vec![("EVAL_INTERNET", "false")],
+            "--disallowed-tools WebSearch,WebFetch",
+        ),
+        (
+            vec![
+                ("EVAL_INTERNET", "false"),
+                ("EVAL_MODEL_WEB_SEARCH", "false"),
+            ],
+            "--disallowed-tools WebSearch,WebFetch",
+        ),
+    ] {
+        let out = claude_bash(&format!("{cc}echo \"$DENY_WEB\""), &env);
+        assert!(
+            out.status.success(),
+            "{env:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), want, "{env:?}");
+    }
+
+    assert!(
+        read("containers/compose/runner.yaml").contains("      EVAL_MODEL_WEB_SEARCH:\n"),
+        "compose runner.yaml must forward EVAL_MODEL_WEB_SEARCH only when the shell sets it"
+    );
+    assert!(
+        read("containers/benchmarks/_chart/values.yaml").contains("modelWebSearch: \"\""),
+        "_chart/values.yaml must ship `modelWebSearch: \"\"` — empty default, agent's own"
+    );
+    assert!(
+        read("containers/benchmarks/_chart/templates/job.yaml").contains(
+            "{{- if not (or (kindIs \"invalid\" $v.modelWebSearch) (eq (toString $v.modelWebSearch) \"\")) }}\n            - { name: EVAL_MODEL_WEB_SEARCH, value: {{ $v.modelWebSearch | toString | quote }} }"
+        ),
+        "job.yaml must render EVAL_MODEL_WEB_SEARCH from .modelWebSearch whenever it is set, a bool false and a malformed 0 included"
+    );
 }
 
 /// claude-code keeps Claude Code's own per-model max_tokens (#726): the image

@@ -182,10 +182,15 @@ elif [ "$REAL_KNOWN" = 0 ]; then
   export CLAUDE_CODE_DISABLE_1M_CONTEXT="${CLAUDE_CODE_DISABLE_1M_CONTEXT:-1}"
   export CLAUDE_CODE_MAX_OUTPUT_TOKENS="${CLAUDE_CODE_MAX_OUTPUT_TOKENS:-32000}"
 fi
-# Web tools are gated on the benchmark's declared internet policy — see
+# Web tools are gated on the benchmark's declared internet policy, and WebSearch
+# also on the model endpoint running it (EVAL_MODEL_WEB_SEARCH) — see
 # containers/agents/claude-code/Dockerfile for the full rationale.
 DENY_WEB=""
-if [ "${EVAL_INTERNET:-}" = "false" ]; then DENY_WEB="--disallowed-tools WebSearch,WebFetch"; fi
+if [ "${EVAL_INTERNET:-}" = "false" ]; then
+  DENY_WEB="--disallowed-tools WebSearch,WebFetch"
+elif [ "${EVAL_MODEL_WEB_SEARCH:-}" = "false" ]; then
+  DENY_WEB="--disallowed-tools WebSearch"
+fi
 exec claude -p ${EVAL_AGENT_REASONING_EFFORT:+--effort $EVAL_AGENT_REASONING_EFFORT} ${DENY_WEB} --dangerously-skip-permissions < "$EVAL_TASK_FILE"
 E
 

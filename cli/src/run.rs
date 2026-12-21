@@ -103,6 +103,12 @@ pub struct RunArgs {
     #[arg(long, value_parser = clap::value_parser!(u64).range(1..))]
     model_context_window: Option<u64>,
 
+    /// `false` when the model's endpoint runs no web search of its own, so an
+    /// agent whose search that endpoint runs does not offer it (maps to
+    /// $EVAL_MODEL_WEB_SEARCH). Unset: each agent's own.
+    #[arg(long)]
+    model_web_search: Option<bool>,
+
     /// Task ID within the benchmark (maps to $EVAL_TASK_ID)
     #[arg(long)]
     task_id: Option<String>,
@@ -317,6 +323,9 @@ pub fn execute(registry: &str, args: RunArgs) -> Result<(), String> {
     }
     if let Some(v) = args.model_context_window {
         envs.push(("EVAL_MODEL_CONTEXT_WINDOW", v.to_string()));
+    }
+    if let Some(v) = args.model_web_search {
+        envs.push(("EVAL_MODEL_WEB_SEARCH", v.to_string()));
     }
     if let Some(ref v) = args.task_id {
         envs.push(("EVAL_TASK_ID", v.clone()));
@@ -741,8 +750,9 @@ fn output_sets(args: &RunArgs, benchmark: &str, agent: &str) -> Result<Vec<Strin
     ])
 }
 
-/// What the agent is told: its reasoning effort and the model's context window,
-/// each only when given (empty → the agent's own default).
+/// What the agent is told: its reasoning effort, the model's context window and
+/// whether the model's endpoint runs a web search, each only when given (empty →
+/// the agent's own default).
 fn agent_sets(args: &RunArgs) -> Vec<String> {
     let mut sets = Vec::new();
     if let Some(e) = &args.agent_reasoning_effort {
@@ -750,6 +760,9 @@ fn agent_sets(args: &RunArgs) -> Vec<String> {
     }
     if let Some(c) = args.model_context_window {
         sets.push(format!("modelContextWindow={c}"));
+    }
+    if let Some(w) = args.model_web_search {
+        sets.push(format!("modelWebSearch={w}"));
     }
     sets
 }
@@ -1084,6 +1097,31 @@ mod tests {
             assert!(
                 parse(&["--model-context-window", bad]).is_err(),
                 "--model-context-window {bad:?} was accepted"
+            );
+        }
+    }
+
+    // Only when given, and only true or false, the values run-agent accepts
+    // (agents/RULES.md 31).
+    #[test]
+    fn job_mode_passes_the_model_web_search_only_when_given() {
+        use clap::Parser;
+        let parse = |extra: &[&str]| {
+            let mut argv = vec!["run", "aime", "--mode", "job", "--agent", "claude-code"];
+            argv.extend_from_slice(extra);
+            Cli::try_parse_from(argv).map(|c| c.run)
+        };
+        assert!(super::agent_sets(&parse(&[]).unwrap()).is_empty());
+        for v in ["false", "true"] {
+            assert_eq!(
+                super::agent_sets(&parse(&["--model-web-search", v]).unwrap()),
+                [format!("modelWebSearch={v}")]
+            );
+        }
+        for bad in ["0", "no", "False", ""] {
+            assert!(
+                parse(&["--model-web-search", bad]).is_err(),
+                "--model-web-search {bad:?} was accepted"
             );
         }
     }

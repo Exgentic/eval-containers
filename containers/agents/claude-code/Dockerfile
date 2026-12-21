@@ -197,8 +197,18 @@ fi
 # isolation can't reach — denying it client-side is currently the only lever
 # there, and only a temporary mitigation (blocking it at the gateway is the
 # real fix, tracked separately).
+# That search is the model endpoint's: WebSearch hands it Anthropic's server tool
+# web_search_20250305, which an endpoint that takes only custom tools (a vLLM-
+# served model) refuses with a 400, so every search fails and the model is told
+# only after it chose one. Neither the model's name nor the endpoint, which the
+# agent never sees, says which kind it is, so the launch does: on
+# EVAL_MODEL_WEB_SEARCH=false WebSearch is not offered (agents rule 30, #824).
 DENY_WEB=""
-if [ "${EVAL_INTERNET:-}" = "false" ]; then DENY_WEB="--disallowed-tools WebSearch,WebFetch"; fi
+if [ "${EVAL_INTERNET:-}" = "false" ]; then
+  DENY_WEB="--disallowed-tools WebSearch,WebFetch"
+elif [ "${EVAL_MODEL_WEB_SEARCH:-}" = "false" ]; then
+  DENY_WEB="--disallowed-tools WebSearch"
+fi
 # The task is claude's stdin: as an argument, one over 128 KiB fails exec, and
 # one beginning with "--" is parsed as an option.
 # EVAL_AGENT_PERMISSIONS=auto runs Claude Code's own auto mode instead of bypassing
