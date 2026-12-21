@@ -17,7 +17,7 @@ OpenHands (formerly OpenDevin) is an autonomous software engineer that plans, ed
 
 ## How Eval Containers runs it
 
-The entrypoint sets `LLM_BASE_URL=$OPENAI_BASE_URL`, `LLM_API_KEY=$OPENAI_API_KEY`, `LLM_MODEL=$EVAL_MODEL`, then runs `openhands --headless --always-approve --override-with-envs -t "$TASK"`. `--headless` gives non-interactive execution, `--always-approve` auto-approves commands, `--override-with-envs` forces the LLM env vars over any bundled config. Answer goes to stdout.
+The entrypoint sets `LLM_BASE_URL=$OPENAI_BASE_URL`, `LLM_API_KEY=$OPENAI_API_KEY`, `LLM_MODEL=$EVAL_MODEL`, then runs `openhands --headless --always-approve --override-with-envs` with the task read from `$EVAL_TASK_FILE`. `--headless` gives non-interactive execution, `--always-approve` auto-approves commands, `--override-with-envs` forces the LLM env vars over any bundled config. Answer goes to stdout.
 
 When the launch sets `EVAL_MODEL_CONTEXT_WINDOW` ([agents rules 25–26](../../../.agents/agents/RULES.md)), `run_openhands.py` gives it to the LLM as `max_input_tokens` (the SDK refuses a window under 16,384) and to the condenser as its token budget, so the condenser also summarizes past the window, not only past its event limit or after a context-length error. It sends no reply cap. Unset, nothing changes.
 

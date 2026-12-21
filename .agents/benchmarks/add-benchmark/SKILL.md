@@ -136,7 +136,8 @@ answer, and any attached files from `EVAL_TASK_ID` alone
    in `core/entrypoint`'s `dock-entrypoint.sh` and, for exact-match scoring,
    `core/test-exact-match`. Your thin `/entrypoint.sh` only assembles `TASK`
    and `EXPECTED_ANSWER` from `/tasks/$TASK_ID/`, then `exec`s the shared
-   entrypoint. *Why:* execution MUST follow the three-phase flow agent → test →
+   entrypoint. A task that can be longer than 128 KiB goes in a file named by
+   `EVAL_TASK_FILE` instead of `TASK` (`.agents/benchmarks/RULES.md` 7a). *Why:* execution MUST follow the three-phase flow agent → test →
    result via the shared entrypoint, and benchmarks MUST NOT bypass it or
    reimplement shared logic (`.agents/benchmarks/RULES.md:12`,
    `.agents/benchmarks/RULES.md:22`). Do NOT bake agent-specific tools
@@ -151,8 +152,8 @@ answer, and any attached files from `EVAL_TASK_ID` alone
    `.agents/benchmarks/RULES.md:9` (no agent internet by default). Use the
    simplest isolation that works — file permissions over extra containers
    (`.agents/benchmarks/RULES.md:6`), and standard Docker features only
-   (`.agents/benchmarks/RULES.md:11`). Only `TASK`, `EVAL_TASK_ID`,
-   `OPENAI_BASE_URL`, and `ANTHROPIC_BASE_URL` SHOULD reach the agent; benchmark
+   (`.agents/benchmarks/RULES.md:11`). Only the task (as the file `EVAL_TASK_FILE`), `OPENAI_BASE_URL`, and
+   `ANTHROPIC_BASE_URL` SHOULD reach the agent; benchmark
    internals MUST NOT leak (`.agents/benchmarks/RULES.md:7`). Agent execution
    MUST be bounded by `EVAL_TIMEOUT`, which the shared entrypoint enforces — the
    benchmark does not implement its own timeout (`.agents/benchmarks/RULES.md:14`).

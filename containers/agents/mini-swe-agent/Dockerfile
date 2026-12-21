@@ -21,17 +21,19 @@ set -euo pipefail
 /opt/agent/setup-uv-venv.sh /opt/mini-venv mini-swe-agent==${AGENT_VERSION} litellm==1.104.1
 I
 
-# Inlines every image file $TASK names by absolute path as a data URL, in the
-# tag mini's multimodal_regex expands into an image_url part — the way SWE-agent
-# runs SWE-bench Multimodal. Keyed on the file existing, never on the benchmark
-# (agents/RULES.md rule 4). Writes the task and the regex as a mini config file
-# (JSON is YAML), never an argument or env var: a few screenshots outgrow
-# Linux's 128 KiB per-string limit. Writes nothing when the task names no image,
-# so a text-only task stays a plain string.
+# Writes the task as a mini config file, never an argument or env var: Linux
+# refuses any one over 128 KiB, which a long issue or a few screenshots outgrow.
+# safe_dump, which safe_load reads back exactly (JSON read as YAML turns an
+# emoji into two lone surrogates). Inlines every image file the task names by
+# absolute path as a data URL, in the tag mini's multimodal_regex expands into
+# an image_url part — the way SWE-agent runs SWE-bench Multimodal — and sets
+# that regex. Keyed on the file existing, never on the benchmark
+# (agents/RULES.md rule 4).
 RUN cat > /opt/agent/attach-images.py <<'P'
-import base64, json, mimetypes, os, re, sys
+import base64, mimetypes, os, re, sys, yaml
 
-task = os.environ["TASK"]
+# newline="": the task's own line endings, \r\n included, reach the model.
+task = open(os.environ["EVAL_TASK_FILE"], newline="").read()
 found = False
 
 def attach(m):
@@ -46,10 +48,12 @@ def attach(m):
             f"data:{mime};base64,{data}</MSWEA_MULTIMODAL_CONTENT>")
 
 out = re.sub(r"/[^\s)\]\"'<>]+\.(?:png|jpe?g|gif|webp)\b", attach, task, flags=re.I)
+config = {"run": {"task": out}}
 if found:
     regex = r"(?s)<MSWEA_MULTIMODAL_CONTENT><CONTENT_TYPE>(.+?)</CONTENT_TYPE>(.+?)</MSWEA_MULTIMODAL_CONTENT>"
-    with open(sys.argv[1], "w") as f:
-        json.dump({"run": {"task": out}, "model": {"multimodal_regex": regex}}, f)
+    config["model"] = {"multimodal_regex": regex}
+with open(sys.argv[1], "w") as f:
+    yaml.safe_dump(config, f)
 P
 
 RUN cat > /run.sh <<'E' && chmod +x /run.sh
@@ -70,9 +74,10 @@ export OPENAI_BASE_URL="${OPENAI_BASE_URL:-http://model:4000}"
 export MSWEA_CONFIGURED=1
 export MSWEA_COST_TRACKING=ignore_errors
 export MSWEA_GLOBAL_CONFIG_DIR=/tmp/mini-swe-agent
-# A task that names image files gets them as images, not paths: mini sends an
-# image only inside its multimodal tag, and only with multimodal_regex set (off
-# by default). That config file carries the task, so --task is left off.
+# The task is a config file (attach-images.py), so --task is left off. A task
+# that names image files gets them as images, not paths: mini sends an image
+# only inside its multimodal tag, and only with multimodal_regex set (off by
+# default).
 # environment.timeout=180: mini SIGKILLs a command after 30s by default, which
 # kills ordinary builds and test runs part-way (go build of helm or kgateway
 # takes longer), leaves their temp files behind, and pushes the model into
@@ -82,15 +87,12 @@ export MSWEA_GLOBAL_CONFIG_DIR=/tmp/mini-swe-agent
 # model.model_kwargs, which mini passes to litellm.completion as is (unset ->
 # nothing sent, the model's default).
 mkdir -p "$MSWEA_GLOBAL_CONFIG_DIR"
-images="$MSWEA_GLOBAL_CONFIG_DIR/task-with-images.yaml"
-rm -f "$images"
-/opt/mini-venv/bin/python /opt/agent/attach-images.py "$images"
-task=(--task "$TASK")
-[ ! -f "$images" ] || task=(-c "$images")
+task="$MSWEA_GLOBAL_CONFIG_DIR/task.yaml"
+/opt/mini-venv/bin/python /opt/agent/attach-images.py "$task"
 exec /opt/mini-venv/bin/mini --model "openai/${MODEL:-default}" --yolo --exit-immediately \
   --cost-limit 0 -c mini.yaml -c environment.timeout=180 \
   ${EVAL_AGENT_REASONING_EFFORT:+-c model.model_kwargs.reasoning_effort=$EVAL_AGENT_REASONING_EFFORT} \
-  "${task[@]}"
+  -c "$task"
 E
 
 ENTRYPOINT ["/run.sh"]
