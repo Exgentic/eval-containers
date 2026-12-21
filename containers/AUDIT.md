@@ -95,7 +95,7 @@ benchmark changed after that commit, so the row is stale.
 | swe-gym | ? | ? | ? | ? | ? | ? | ? | ✗ | — |
 | swe-lancer | ✓ | ? | ? | ✓ | ? | ? | ? | ✗ | 2026-06-10 |
 | tau-bench | ? | ? | ? | ? | ? | ? | ? | ✗ | — |
-| terminal-bench | ✓ | ? | ? | ✓ | ? | ? | ? | ✗ | 2026-06-10 |
+| terminal-bench | ✓ | ? | ✗ | ✓ | ? | ? | ✗ | ✗ | 2026-06-10 ⚠ |
 | theoremqa | ✓ | ? | ? | ✓ | ? | ? | ? | ✗ | 2026-06-10 |
 | triviaqa | ✓ | ? | ? | ✓ | ? | ? | ? | ✗ | 2026-06-10 |
 | truthfulqa | ✓ | ? | ? | ✓ | ? | ? | ? | ✗ | 2026-06-10 |
