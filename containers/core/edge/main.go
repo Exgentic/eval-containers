@@ -114,10 +114,13 @@ var (
 	}
 
 	// Bound how much of one exchange is written to the record; the response is
-	// streamed, so this caps the file, not the footprint. 16 MiB, not 8: GLM
-	// reasoning streams reach about 11.4 MB, and a request that carries a few more
-	// screenshots stays whole and so can be replayed.
-	maxRecord = envInt("EDGE_MAX_RECORD_BYTES", 16<<20)
+	// streamed, so this caps the file, not the footprint. The default is the
+	// request limit below, so every request the edge forwards is recorded whole
+	// (rule 7) and a replay can resend it: a cut request is not JSON. At 8 MiB,
+	// pi's OSWorld requests were cut after about four screenshots, and GLM
+	// reasoning streams of up to 11.4 MB lost their usage. A .zst record stays
+	// small because its encoder reaches the previous record (see record()).
+	maxRecord = envInt("EDGE_MAX_RECORD_BYTES", 64<<20)
 	// Bound the request instead of trusting it: pinning the model means parsing
 	// the body, so it is held whole. Past this the call is refused rather than
 	// forwarded unpinned, which would break model authority (rule 2).
@@ -548,8 +551,19 @@ func record(c call) {
 		if strings.HasSuffix(out, ".zst") {
 			// No checksum: it can only be written at the frame's real end, which
 			// this process never reaches.
+			//
+			// The window has to reach back past a whole record, since the previous
+			// record is what this one repeats. At klauspost's default 8 MiB, a record
+			// past 8 MiB compressed alone: an OSWorld task's 364 MB of records took
+			// 158 MB, and takes 8 MB at 128 MiB. 128 MiB spans two records at the
+			// request limit, and it is the largest window a zstd decoder accepts
+			// without being told to (libzstd's default limit, `zstd --long=27`).
+			// Lower memory: on a 600 MB session the edge peaked at 446 MB rather than
+			// 713 MB, for about 0.15 s more per call. The window fills as the record
+			// grows, so a short task pays nothing for it.
 			enc, err := zstd.NewWriter(f,
-				zstd.WithEncoderLevel(zstd.SpeedBetterCompression), zstd.WithEncoderCRC(false))
+				zstd.WithEncoderLevel(zstd.SpeedBetterCompression), zstd.WithEncoderCRC(false),
+				zstd.WithWindowSize(128<<20), zstd.WithLowerEncoderMem(true))
 			if err != nil {
 				// Falling through here would write plain JSON under a .zst
 				// name — a record nothing downstream can read, and no error to

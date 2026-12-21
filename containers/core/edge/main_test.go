@@ -2,7 +2,9 @@ package main
 
 import (
 	"bytes"
+	"crypto/rand"
 	"crypto/x509"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -573,6 +575,59 @@ func TestTheDefaultCapKeepsATwelveMiBStreamWhole(t *testing.T) {
 		t.Errorf("a 12 MiB stream was cut at the default cap (%d bytes, truncated=%v): "+
 			"its usage and [DONE] are lost", maxRecord, c.Truncated)
 	}
+}
+
+// pi's OSWorld requests carry every screenshot so far, and they passed 8 MiB after
+// about four. A cut request is not JSON, so a replay skipped it and every call
+// after it. The edge already holds a request whole up to EDGE_MAX_REQUEST_BYTES,
+// so the default cap records whole every request the edge forwards.
+func TestTheDefaultCapRecordsAForwardedRequestWhole(t *testing.T) {
+	edge, _, _ := edgeAgainst(t, func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, `{"choices":[]}`)
+	})
+	screenshots := base64.StdEncoding.EncodeToString(incompressible(t, 15<<20))
+	body := `{"model":"p","messages":[{"role":"user","content":[{"type":"image_url","image_url":{"url":"data:image/png;base64,` +
+		screenshots + `"}}]}]}`
+	resp := post(t, edge.URL+"/openai/v1/chat/completions", body, nil)
+	_, _ = io.Copy(io.Discard, resp.Body)
+	resp.Body.Close()
+	if c := records(t)[0]; c.Truncated || c.Request != body {
+		t.Errorf("a %d MiB request was recorded as %d bytes (truncated=%v): a replay cannot resend it",
+			len(body)>>20, len(c.Request), c.Truncated)
+	}
+}
+
+// Each request repeats the one before, and that repetition is what the .zst
+// encoder removes, but only if its window reaches back past a whole record. At
+// klauspost's default 8 MiB window, two 10 MiB records compressed alone.
+func TestTheCompressedRecordReachesThePreviousLongRecord(t *testing.T) {
+	out = filepath.Join(t.TempDir(), "calls.jsonl.zst")
+	t.Cleanup(closeRecord)
+	first := base64.StdEncoding.EncodeToString(incompressible(t, 15<<19)) // 10 MiB of base64
+	record(call{Path: "/openai/v1/chat/completions", Status: 200, Request: first})
+	record(call{Path: "/openai/v1/chat/completions", Status: 200, Request: first + "the next turn"})
+
+	raw, err := os.ReadFile(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(raw) > len(first) {
+		t.Errorf("two records of %d bytes, the second repeating the first, compressed to %d bytes: "+
+			"the encoder's window does not reach the previous record", len(first), len(raw))
+	}
+	if cs := awaitZstdRecords(t, 2); cs[1].Request != first+"the next turn" {
+		t.Errorf("the second record decoded to %d bytes, want %d", len(cs[1].Request), len(first)+13)
+	}
+}
+
+// incompressible returns n random bytes, the way a PNG's payload looks to zstd.
+func incompressible(t *testing.T, n int) []byte {
+	t.Helper()
+	b := make([]byte, n)
+	if _, err := rand.Read(b); err != nil {
+		t.Fatal(err)
+	}
+	return b
 }
 
 // ── Replay ──────────────────────────────────────────────────────────
