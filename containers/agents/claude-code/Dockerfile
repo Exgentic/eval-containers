@@ -18,7 +18,7 @@ RUN npm install -g @anthropic-ai/claude-code@${AGENT_VERSION} && claude --versio
 RUN cat > /opt/agent/install.sh <<'I' && chmod +x /opt/agent/install.sh
 #!/bin/bash
 set -euo pipefail
-for b in node npm npx claude; do [ -e /opt/agent/node/bin/$b ] && ln -sf /opt/agent/node/bin/$b /usr/local/bin/$b || true; done
+/opt/agent/link-node.sh claude
 I
 
 RUN cat > /eval-reinstall-agent <<'R' && chmod +x /eval-reinstall-agent

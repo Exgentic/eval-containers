@@ -17,7 +17,7 @@ RUN curl -fsSL "https://s3.us-south.cloud-object-storage.appdomain.cloud/bob-she
 RUN cat > /opt/agent/install.sh <<'I' && chmod +x /opt/agent/install.sh
 #!/bin/bash
 set -euo pipefail
-for b in node npm npx bob; do [ -e /opt/agent/node/bin/$b ] && ln -sf /opt/agent/node/bin/$b /usr/local/bin/$b || true; done
+/opt/agent/link-node.sh bob
 I
 
 RUN cat > /run.sh <<'E' && chmod +x /run.sh

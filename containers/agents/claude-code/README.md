@@ -9,7 +9,7 @@ Anthropic Claude Code: Anthropic's official command-line coding agent.
 | Upstream | [anthropics/claude-code](https://github.com/anthropics/claude-code) |
 | Version | `2.1.334` |
 | Install mechanism | npm (`@anthropic-ai/claude-code`) |
-| Language runtime | Node.js 22 |
+| Language runtime | native binary (installed with npm on Node.js 22) |
 
 ## What it does
 

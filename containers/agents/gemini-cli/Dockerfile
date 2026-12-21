@@ -15,7 +15,7 @@ RUN npm install -g @google/gemini-cli@${AGENT_VERSION}
 RUN cat > /opt/agent/install.sh <<'I' && chmod +x /opt/agent/install.sh
 #!/bin/bash
 set -euo pipefail
-for b in node npm npx gemini; do [ -e /opt/agent/node/bin/$b ] && ln -sf /opt/agent/node/bin/$b /usr/local/bin/$b || true; done
+/opt/agent/link-node.sh gemini
 I
 
 RUN cat > /run.sh <<'E' && chmod +x /run.sh
@@ -33,7 +33,7 @@ export GEMINI_SANDBOX=false
 # threshold already set is kept, and a file that isn't plain JSON is left alone.
 if [ -n "${EVAL_MODEL_CONTEXT_WINDOW:-}" ]; then
   mkdir -p "$HOME/.gemini"
-  node -e 'const fs=require("fs"), f=process.argv[1];
+  /opt/agent/node/bin/node -e 'const fs=require("fs"), f=process.argv[1];
 let s = {};
 try { s = JSON.parse(fs.readFileSync(f, "utf8")); } catch (e) {
   if (e.code !== "ENOENT") { console.error(`gemini-cli: ${f} is not plain JSON, left alone`); process.exit(0); }
