@@ -8,7 +8,7 @@ LABEL eval.type="agent"
 LABEL eval.agent.name="terminus-2"
 LABEL eval.agent.description="Harbor Terminus-2 reference agent"
 LABEL eval.agent.runtime="python"
-LABEL eval.agent.url="https://github.com/harbor-ai/harbor"
+LABEL eval.agent.url="https://github.com/harbor-framework/harbor"
 LABEL eval.agent.version="${AGENT_VERSION}"
 ENV EVAL_AGENT=terminus-2
 # harbor>=0.2.0 requires Python >=3.12; several benchmark bases ship 3.10
