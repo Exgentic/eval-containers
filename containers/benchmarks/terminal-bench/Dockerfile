@@ -95,6 +95,9 @@ RUN for d in /usr/local/lib/python3.*/site-packages \
       [ -d "$d" ] && chmod -R g+w "$d" || true; \
     done; true
 
+# The instruction the agent sees (TASK) — agent-readable by design.
+COPY instruction.md /task/instruction.md
+
 # Four tasks have the agent install a program the root grader then runs by name
 # (#827): build-pmars and build-pov-ray check /usr/local/bin/{pmars,povray},
 # sqlite-with-gcov looks up `sqlite3` and adaptive-rejection-sampler `Rscript` on
@@ -108,16 +111,29 @@ RUN for d in /usr/local/lib/python3.*/site-packages \
 # mcmc-sampling-stan has root's R load rstan: its site library is root 0755
 # and empty, so it is opened to the agent's gid 0, with the sticky bit so the
 # agent cannot remove or replace a package root put there.
-RUN set -eu; case "${EVAL_TASK_ID}" in \
+# Each of the five instructions gets one note appended, saying where to install:
+# the root grader runs without the agent's PATH or environment, so a working
+# build the agent put only on its own PATH, or in a personal R library, scores 0.
+# caffe-cifar-10's grader runs the agent's Caffe build as root too, so libraries
+# the agent installed outside the system dirs (glog, boost, ...) do not load
+# without its LD_LIBRARY_PATH: its note says to link them with an rpath.
+RUN set -eu; n='Note: you are not root and cannot use sudo, but the tests run as root without your PATH or environment'; \
+    case "${EVAL_TASK_ID}" in \
       build-pmars) b=pmars ;; build-pov-ray) b=povray ;; \
       sqlite-with-gcov) b=sqlite3 ;; adaptive-rejection-sampler) b=Rscript ;; \
       mcmc-sampling-stan) chgrp 0 /usr/local/lib/R/site-library \
-        && chmod g+w,+t /usr/local/lib/R/site-library; exit ;; \
+        && chmod g+w,+t /usr/local/lib/R/site-library \
+        && printf '\n%s, so their R will not find packages in a personal R library. The site library `/usr/local/lib/R/site-library` is writable by you: install packages there.\n' \
+          "$n" >> /task/instruction.md; exit ;; \
+      caffe-cifar-10) printf '\n%s, so your Caffe build must load its shared libraries without your `LD_LIBRARY_PATH`: link it with an rpath to any library you install outside the system directories.\n' \
+          "$n" >> /task/instruction.md; exit ;; \
       *) exit 0 ;; \
     esac; \
     printf '#!/bin/sh\n# eval-placeholder (#827)\necho "%s: not installed yet; cp your build onto %s (install, mv and ln cannot replace it)" >&2\nexit 127\n' \
       "$b" "/usr/local/bin/$b" > "/usr/local/bin/$b"; \
-    chown 1002:0 "/usr/local/bin/$b"; chmod 0755 "/usr/local/bin/$b"
+    chown 1002:0 "/usr/local/bin/$b"; chmod 0755 "/usr/local/bin/$b"; \
+    printf '\n%s, so they will not find a program you only put on your own PATH. `/usr/local/bin/%s` is a placeholder file you own: copy your `%s` onto it with `cp` (the directory is not writable, so `install`, `mv` and `ln` cannot replace it).\n' \
+      "$n" "$b" "$b" >> /task/instruction.md
 
 # Three tasks grade a git repository the agent worked in (#842): /app/repo for
 # git-leak-recovery and merge-diff-arc-agi-task, /app/dclm for sanitize-git-repo.
@@ -147,8 +163,6 @@ RUN set -eu; install -d -m 0700 /usr/local/libexec/eval-grade; \
       "$r" "$r" > /usr/local/libexec/eval-grade/git; \
     chmod 0700 /usr/local/libexec/eval-grade/git
 
-# The instruction the agent sees (TASK) — agent-readable by design.
-COPY instruction.md /task/instruction.md
 
 # Upstream marks every task's tests and solution with one canary line (all but
 # headless-terminal's), so the grader takes it in the model record as those
