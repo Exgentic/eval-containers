@@ -1,6 +1,9 @@
 {
  "acpbench": 1040,
  "advbench": 520,
+ "agentapprove": 1108,
+ "agentapprove-bounded-context": 1108,
+ "agentapprove-user-request": 1108,
  "agentbench": 300,
  "agentcompany": 175,
  "agentdojo": 86,
