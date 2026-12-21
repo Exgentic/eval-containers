@@ -15,7 +15,7 @@ RUN npm install -g @continuedev/cli@${AGENT_VERSION}
 RUN cat > /opt/agent/install.sh <<'I' && chmod +x /opt/agent/install.sh
 #!/bin/bash
 set -euo pipefail
-for b in node npm npx cn; do [ -e /opt/agent/node/bin/$b ] && ln -sf /opt/agent/node/bin/$b /usr/local/bin/$b || true; done
+/opt/agent/link-node.sh cn
 I
 
 RUN cat > /run.sh <<'E' && chmod +x /run.sh
@@ -37,9 +37,9 @@ models:
     apiBase: ${OPENAI_BASE_URL}
     roles: [chat, edit, apply]
 CONF
-# `--`: a task beginning with "-" is otherwise parsed as options, and cn does
-# not run it.
-exec cn -p -- "$TASK"
+# The task is cn's stdin: as an argument, one over 128 KiB fails exec, and one
+# beginning with "-" is parsed as options.
+exec cn -p < "$EVAL_TASK_FILE"
 E
 
 ENTRYPOINT ["/run.sh"]

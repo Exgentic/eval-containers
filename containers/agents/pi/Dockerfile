@@ -15,7 +15,7 @@ RUN npm install -g @earendil-works/pi-coding-agent@${AGENT_VERSION} && npm cache
 RUN cat > /opt/agent/install.sh <<'I' && chmod +x /opt/agent/install.sh && echo "${AGENT_VERSION}" > /opt/agent/VERSION
 #!/bin/bash
 set -euo pipefail
-for b in node npm npx pi; do [ -e /opt/agent/node/bin/$b ] && ln -sf /opt/agent/node/bin/$b /usr/local/bin/$b || true; done
+/opt/agent/link-node.sh pi
 I
 
 RUN cat > /run.sh <<'E' && chmod +x /run.sh
@@ -109,9 +109,8 @@ export default function (pi) {
 X
 # The task is pi's stdin: pi reads an argument beginning with "-" as an option
 # and one beginning with "@" as a file to attach, the latter even after `--`.
-# pi trims stdin, so neither the here-string's newline nor whitespace around the
-# task reaches the model.
-exec pi --no-session -e "$PI_CODING_AGENT_DIR/bash-timeout.js" -e "$PI_CODING_AGENT_DIR/last-reply.js" -p --model "eval-containers/${MODEL}" <<<"$TASK"
+# pi trims stdin, so no whitespace around the task reaches the model.
+exec pi --no-session -e "$PI_CODING_AGENT_DIR/bash-timeout.js" -e "$PI_CODING_AGENT_DIR/last-reply.js" -p --model "eval-containers/${MODEL}" < "$EVAL_TASK_FILE"
 E
 
 ENTRYPOINT ["/run.sh"]

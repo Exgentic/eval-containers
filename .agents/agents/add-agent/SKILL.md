@@ -53,11 +53,13 @@ below tell you how to use it and why each piece exists.
    avoid reinstall cost. Note `EVAL_AGENT_TAG` selects the image tag to pull —
    that is Docker's job, not the entrypoint's.
 
-5. **Read the task from `$TASK` and print the answer to stdout.** The entrypoint
-   MUST read the task from the `TASK` env var and MUST NOT assume any other
-   context about the benchmark; it MUST print the answer to stdout and MUST NOT
-   write results to files or specific paths. *Why:* `.agents/agents/RULES.md:2`
-   (input is `$TASK`), `.agents/agents/RULES.md:3` (output is stdout),
+5. **Read the task from `$EVAL_TASK_FILE` and print the answer to stdout.** The
+   entrypoint MUST read the task from the file `$EVAL_TASK_FILE` and hand it to
+   the CLI on stdin or as a file the CLI reads, never as one argument (Linux
+   refuses one over 128 KiB), and MUST NOT assume any other context about the
+   benchmark; it MUST print the answer to stdout and MUST NOT write results to
+   files or specific paths. *Why:* `.agents/agents/RULES.md:2` (input is the
+   task file), `.agents/agents/RULES.md:3` (output is stdout),
    `.agents/agents/RULES.md:4` (benchmark-agnostic — the same image MUST work
    with any compatible benchmark). Logging steps to stderr is optional but
    helpful (captured to `/output/agent/stderr.log`).
@@ -114,7 +116,7 @@ below tell you how to use it and why each piece exists.
 ## Rules served
 
 - `.agents/agents/RULES.md:1-18` — the agent
-  contract this skill produces (two scripts, `$TASK` in / stdout out,
+  contract this skill produces (two scripts, `$EVAL_TASK_FILE` in / stdout out,
   benchmark-agnostic, single-protocol gateway access, no embedded credentials,
   unprivileged + no self-sandbox, the two version knobs, labels, and the
   build/replay/smoke tests).

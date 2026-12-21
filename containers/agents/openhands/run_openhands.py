@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run OpenHands on $TASK, print final answer to stdout.
+"""Run OpenHands on the task in $EVAL_TASK_FILE, print final answer to stdout.
 
 The `openhands-sdk` package is the entry point. It requires Python >=3.12,
 but several benchmark bases ship 3.10/3.11 (aider-polyglot's ubuntu:22.04
@@ -8,7 +8,7 @@ venv at /opt/openhands-venv via uv-managed Python during install.sh, and
 driving the SDK from this script under that venv's interpreter.
 
 Tool provisioning follows the eval-containers convention: a benchmark that
-exposes its tools over MCP advertises the endpoint as prose inside `$TASK`
+exposes its tools over MCP advertises the endpoint as prose inside the task
 (the `=== MCP SERVER ===` block). When that block is present we wire the
 SDK's `mcp_config` to it and give the agent NO local tools — every tool
 (filesystem, bash, PDF, email, slack, calendar, jira, shopify, …) comes
@@ -24,7 +24,7 @@ import tempfile
 
 # These are fixed constants, not env knobs: the agent runs under run-agent's
 # `env -i` allow-list (containers/core/runner/run-agent), which forwards only the
-# framework contract vars (TASK, MODEL, TIMEOUT, EVAL_AGENT_REASONING_EFFORT,
+# framework contract vars (EVAL_TASK_FILE, MODEL, TIMEOUT, EVAL_AGENT_REASONING_EFFORT,
 # EVAL_MODEL_CONTEXT_WINDOW, the gateway URLs). Any other os.environ read here
 # can never see a runtime value, so these mirror upstream HANDBOOK's runner
 # directly rather than pretending to be tunable. Wall-clock is bounded
@@ -84,7 +84,7 @@ def _env(*keys: str, default: str) -> str:
 
 
 def _parse_task(task: str):
-    """Split $TASK into (system_prompt, mcp_url, instruction).
+    """Split the task into (system_prompt, mcp_url, instruction).
 
     The eval-containers prose convention (see the benchmark's setup_task.py):
 
@@ -127,9 +127,10 @@ def _parse_task(task: str):
 
 
 def main() -> None:
-    task = os.environ.get("TASK", "")
+    # newline="": the task's own line endings, \r\n included, reach the model.
+    task = open(os.environ["EVAL_TASK_FILE"], newline="").read()
     if not task:
-        print("Error: TASK environment variable is empty", file=sys.stderr)
+        print("Error: the task is empty", file=sys.stderr)
         sys.exit(1)
 
     os.environ.setdefault("OPENHANDS_SUPPRESS_BANNER", "1")

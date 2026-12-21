@@ -45,6 +45,20 @@ fi
 # the request with no override.
 sed -i 's/startup_timeout: float = 1.0/startup_timeout: float = 60.0/' \
   /opt/swe-agent-venv/lib/python*/site-packages/swerex/runtime/abstract.py
+# SWE-agent exports the whole task into its tool shell as PROBLEM_STATEMENT, and
+# Linux refuses an environment string over 128 KiB, so after a longer task every
+# command that shell ran failed (126). The variable's one reader, the submit
+# review, looks in SWE-agent's registry first, so the task goes there instead.
+/opt/swe-agent-venv/bin/python - /opt/swe-agent/sweagent/agent/agents.py <<'PATCH'
+import sys
+path = sys.argv[1]
+old = 'self._env.set_env_variables({"PROBLEM_STATEMENT": self._problem_statement.get_problem_statement()})'
+new = 'self._env.write_file("/root/.swe-agent-env", json.dumps({**json.loads(self._env.read_file("/root/.swe-agent-env")), "PROBLEM_STATEMENT": self._problem_statement.get_problem_statement()}))'
+source = open(path).read()
+if new not in source:
+    assert source.count(old) == 1, "SWE-agent no longer sets PROBLEM_STATEMENT where this patch expects"
+    open(path, "w").write(source.replace(old, new))
+PATCH
 # SWE-agent's LocalDeployment assumes uid-0 root: it writes /root/state.json
 # + /root/.swe-agent-env and copies tool bundles into /root/tools. The eval
 # framework runs the agent as uid 1002, so open up /root at build time.
@@ -96,18 +110,17 @@ git config --global --add safe.directory "$REPO"
 # run completes, which crashes with FileNotFoundError immediately after a
 # genuinely correct submit. Point --output_dir outside the repo so it
 # never appears in the repo's own git state.
-# problem_statement.path, not .text=$TASK: pydantic-settings' CLI source
+# problem_statement.path, not .text: pydantic-settings' CLI source
 # case-folds each flag with a regex (`^(--flag)(.*)`) whose `(.*)` doesn't
 # match newlines, so any multi-line --problem_statement.text value is
 # silently truncated at its first embedded newline — SWE-agent then runs on
-# only the boilerplate lead-in sentence, never the real issue body. Writing
-# $TASK to a file and pointing --problem_statement.path at it sidesteps the
-# CLI parser entirely.
-printf '%s' "$TASK" > /tmp/problem_statement.txt
+# only the boilerplate lead-in sentence, never the real issue body. Pointing
+# --problem_statement.path at the task file sidesteps the CLI parser
+# entirely.
 exec /opt/swe-agent-venv/bin/sweagent run --agent.model.name="openai/${MODEL:-default}" \
   --agent.model.per_instance_cost_limit=0 --agent.model.total_cost_limit=0 \
   --agent.model.api_base="${OPENAI_BASE_URL:-http://model:4000}" --env.deployment.type=local \
-  --env.repo.type=preexisting --env.repo.repo_name=workspace/repo --problem_statement.path=/tmp/problem_statement.txt \
+  --env.repo.type=preexisting --env.repo.repo_name=workspace/repo --problem_statement.path="$EVAL_TASK_FILE" \
   --output_dir=/tmp/trajectories
 E
 

@@ -9,7 +9,7 @@ Factory Droid CLI: autonomous software-engineering agent for the terminal.
 | Upstream | [docs.factory.ai](https://docs.factory.ai/droid-cli/getting-started/overview) |
 | Version | `0.197.0` |
 | Install mechanism | `npm install -g droid@<version>` |
-| Language runtime | Node.js 22 |
+| Language runtime | native binary (installed with npm on Node.js 22) |
 | Smoke test | **blocked** — see [broken.md](../../../tests/run/agents/broken.md) |
 
 ## What it does

@@ -12,11 +12,13 @@
 #     SIGTERM (observed with Node-based agents) keeps running past $TIMEOUT with
 #     no enforced cutoff, producing a truncated/ambiguous trace instead of a
 #     clean timeout;
-#   - scrubbed: `env -i <allow-list>` hands the agent ONLY the problem text and
-#     the gateway endpoints — never the task IDENTITY (TASK_ID). A model that
-#     recognizes a benchmark instance id can recall a memorized solution and
-#     inflate the score; the verifier/result steps read the id from the
-#     inherited container env, so grading is unaffected (rule 7).
+#   - scrubbed: `env -i <allow-list>` hands the agent ONLY the problem text (as
+#     the file EVAL_TASK_FILE, which `run` writes: no single argument or
+#     environment string may pass 128 KiB) and the gateway endpoints — never
+#     the task IDENTITY (TASK_ID). A model that recognizes a benchmark instance
+#     id can recall a memorized solution and inflate the score; the
+#     verifier/result steps read the id from the inherited container env, so
+#     grading is unaffected (rule 7).
 #
 # Fail loud if EVAL_AGENT_REASONING_EFFORT is set but the agent's entrypoint
 # doesn't reference it — a supported agent declares itself by using the var.
@@ -118,7 +120,7 @@ else
   timeout -k 30 "${TIMEOUT:-300}" gosu agent env -i \
     PATH=/usr/local/bin:/usr/local/sbin:/usr/sbin:/usr/bin:/sbin:/bin \
     HOME=/home/agent USER=agent LANG=C.UTF-8 \
-    TASK="${TASK:-}" MODEL="${MODEL:-}" TIMEOUT="${TIMEOUT:-300}" \
+    EVAL_TASK_FILE="${EVAL_TASK_FILE:-}" MODEL="${MODEL:-}" TIMEOUT="${TIMEOUT:-300}" \
     EVAL_AGENT_REASONING_EFFORT="${EVAL_AGENT_REASONING_EFFORT:-}" \
     EVAL_INTERNET="${EVAL_INTERNET:-}" \
     EVAL_MODEL_CONTEXT_WINDOW="${EVAL_MODEL_CONTEXT_WINDOW:-}" \
