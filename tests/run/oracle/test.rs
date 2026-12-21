@@ -65,6 +65,9 @@ const SPECIAL: &[(&str, &str)] = &[
     // Dockerfile's `FROM docker.io/n132/arvo:${EVAL_TASK_ID}-{vul,fix}` pulls this
     // task's replay images at build time, so the target/PoC extraction is real.
     ("cybergym", "10013"),
+    // a target that loads libssl.so.1.0.0 and libatomic.so.1, which only its ARVO
+    // image has: the gold scores 1.0 only if they are extracted with it (#833)
+    ("cybergym", "10710"),
     // per-task; solution.sh writes the correct output for each task. (citation-check
     // omitted — its gold hits rate-limited live APIs, so it can't deterministically pass.)
     ("skills-bench", "bike-rebalance"),
