@@ -6,6 +6,7 @@
 #   /output/agent/.started-at   written by /usr/local/bin/run
 #   /output/agent/.exit-code    written by /usr/local/bin/run-agent
 #   /output/agent/.context-window  the window the agent was told, by run-agent
+#   /output/agent/.timed-out    run-agent's mark that the agent outlived its deadline
 #
 # Writes:
 #   /output/task/result.json    task_id, benchmark, reward, passed
@@ -40,7 +41,10 @@ case "$EXIT_CODE" in
   0)    ERROR=null ;;
   null) ERROR='"agent did not run"' ;;
   124)  ERROR='"timeout"' ;;
-  *)    ERROR="\"agent exited $EXIT_CODE\"" ;;
+  *)    ERROR="\"agent exited $EXIT_CODE\""
+        # Still running at its deadline, then KILLed when it ignored the TERM:
+        # 137, and a timeout all the same (run-agent's mark).
+        [ -f /output/agent/.timed-out ] && ERROR='"timeout"' ;;
 esac
 
 # A grader whose verifier never ran (missing container, no answer, its own timeout)

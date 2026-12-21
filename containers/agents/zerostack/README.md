@@ -20,9 +20,9 @@ Zerostack is a single-binary terminal coding agent (≈26 MB binary, ≈16 MB RA
 
 The entrypoint writes a custom provider to `$ZS_CONFIG_DIR/config.json` (`provider_type: openai`, `api_style: completions`) whose `base_url` is `$OPENAI_BASE_URL`, sets `OPENAI_API_KEY`, disables the default-on Exa MCP (the gateway is the only allowed egress), then runs:
 
-    zerostack -p --provider eval --model "$MODEL" --no-session --dangerously-skip-permissions --no-context-files -- "$TASK"
+    zerostack -p --provider eval --model "$MODEL" --no-session --dangerously-skip-permissions --no-context-files -- <the task's words>
 
-`-p` prints the final answer to stdout and exits (no TUI); `--no-session` keeps the run ephemeral; `--dangerously-skip-permissions` lets the agent act unguarded because the container — not the agent — is the sandbox ([RULES.md](../RULES.md) rule 10); `--no-context-files` skips the `AGENTS.md`/`ARCHITECTURE.md` scan, which otherwise prompts `Create one? [y/N]` and pollutes stdout when there is no TTY. rig appends `/chat/completions` to the `/v1` base, so `OPENAI_BASE_URL` is passed through unmodified (rule 5).
+zerostack takes its prompt only as arguments, joined with spaces, and Linux refuses an argument over 128 KiB, so the task (`$EVAL_TASK_FILE`) goes as one argument when it fits and as pieces cut at spaces when it does not. A task with more than 128 KiB between two spaces cannot reach it. `-p` prints the final answer to stdout and exits (no TUI); `--no-session` keeps the run ephemeral; `--dangerously-skip-permissions` lets the agent act unguarded because the container — not the agent — is the sandbox ([RULES.md](../RULES.md) rule 10); `--no-context-files` skips the `AGENTS.md`/`ARCHITECTURE.md` scan, which otherwise prompts `Create one? [y/N]` and pollutes stdout when there is no TTY. rig appends `/chat/completions` to the `/v1` base, so `OPENAI_BASE_URL` is passed through unmodified (rule 5).
 
 ## Note on streaming (replay fixtures)
 

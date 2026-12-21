@@ -34,8 +34,14 @@ export OPENAI_API_KEY="${OPENAI_API_KEY:-sk-proxy}"
 export OPENAI_API_BASE="${OPENAI_BASE_URL:-http://model:4000/v1}"
 export EXPERT_OPENAI_API_KEY="${OPENAI_API_KEY}"
 export EXPERT_OPENAI_API_BASE="${OPENAI_API_BASE}"
-exec /opt/ra-aid-venv/bin/ra-aid --cowboy-mode --provider openai-compatible --model "${MODEL:-default}" \
-  --expert-provider openai-compatible --expert-model "${MODEL:-default}" -m "$TASK"
+# ra-aid takes its task only as -m, and Linux refuses an argument over 128 KiB,
+# so ra-aid's own entry point runs here with -m added in-process. -P keeps the
+# working directory, the benchmark's repo, off its import path.
+exec /opt/ra-aid-venv/bin/python -P -c 'import os, sys
+sys.argv[1:1] = ["-m", open(os.environ["EVAL_TASK_FILE"], newline="").read()]
+from ra_aid.__main__ import main
+sys.exit(main())' --cowboy-mode --provider openai-compatible --model "${MODEL:-default}" \
+  --expert-provider openai-compatible --expert-model "${MODEL:-default}"
 E
 
 ENTRYPOINT ["/run.sh"]
