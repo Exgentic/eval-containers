@@ -114,8 +114,10 @@ var (
 	}
 
 	// Bound how much of one exchange is written to the record; the response is
-	// streamed, so this caps the file, not the footprint.
-	maxRecord = envInt("EDGE_MAX_RECORD_BYTES", 8<<20)
+	// streamed, so this caps the file, not the footprint. 16 MiB, not 8: GLM
+	// reasoning streams reach about 11.4 MB, and a request that carries a few more
+	// screenshots stays whole and so can be replayed.
+	maxRecord = envInt("EDGE_MAX_RECORD_BYTES", 16<<20)
 	// Bound the request instead of trusting it: pinning the model means parsing
 	// the body, so it is held whole. Past this the call is refused rather than
 	// forwarded unpinned, which would break model authority (rule 2).

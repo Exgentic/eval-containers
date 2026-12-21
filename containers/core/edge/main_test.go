@@ -551,6 +551,30 @@ func TestOversizeBodiesAreClippedAndFlagged(t *testing.T) {
 	}
 }
 
+// A GLM reasoning reply streamed about 11.4 MB (about 260 B of SSE per delta),
+// and under an 8 MiB cap its record lost the closing usage and [DONE]. The
+// default cap keeps a stream that long whole.
+func TestTheDefaultCapKeepsATwelveMiBStreamWhole(t *testing.T) {
+	delta := "data: {\"choices\":[{\"delta\":{\"reasoning_content\":\"" + strings.Repeat("r", 200) + "\"}}]}\n\n"
+	usage := "data: {\"choices\":[],\"usage\":{\"completion_tokens\":128000}}\n\ndata: [DONE]\n\n"
+	edge, _, _ := edgeAgainst(t, func(w http.ResponseWriter, _ *http.Request) {
+		for n := 0; n < 12<<20; n += len(delta) {
+			_, _ = io.WriteString(w, delta)
+		}
+		_, _ = io.WriteString(w, usage)
+	})
+
+	resp := post(t, edge.URL+"/openai/v1/chat/completions", `{"model":"p","stream":true}`, nil)
+	_, _ = io.Copy(io.Discard, resp.Body)
+	resp.Body.Close()
+
+	c := records(t)[0]
+	if c.Truncated || !strings.HasSuffix(c.Response, usage) {
+		t.Errorf("a 12 MiB stream was cut at the default cap (%d bytes, truncated=%v): "+
+			"its usage and [DONE] are lost", maxRecord, c.Truncated)
+	}
+}
+
 // ── Replay ──────────────────────────────────────────────────────────
 
 // An agent that hangs up mid-stream must not leave the edge reading upstream

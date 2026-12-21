@@ -34,7 +34,7 @@ framework with an axis of its own translates into these once, at bring-up:
 | `EDGE_LISTEN` | no | `:4100` | Address the edge listens on |
 | `EDGE_OUT` | no | `/output/model/calls.jsonl` | Where call records are appended (JSON Lines) |
 | `EDGE_MAX_REQUEST_BYTES` | no | 64MiB | Request size the edge will parse to pin the model; larger requests are refused |
-| `EDGE_MAX_RECORD_BYTES` | no | 8MiB | Per-exchange bytes kept in a record before truncating |
+| `EDGE_MAX_RECORD_BYTES` | no | 16MiB | Per-exchange bytes kept in a record before truncating |
 | `EDGE_MAX_RETRIES` | no | 2 | Transport-failure retries before any byte reaches the caller |
 | `EDGE_MAX_TOKENS` | no | 0 (none) | Tokens the run may spend, input + output, before calls are refused |
 | `EDGE_MAX_COST_USD` | no | 0 (none) | Dollars the run may spend before calls are refused; needs the prices below |
