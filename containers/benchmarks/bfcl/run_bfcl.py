@@ -148,7 +148,9 @@ def main() -> int:
     temperature = float(os.environ.get("BFCL_TEMPERATURE", "0.001"))
     # A registry key is a filesystem-safe handle BFCL uses for result/score
     # dir names; the API model string (possibly with "/") is sent on the wire.
-    registry_key = re.sub(r"[^0-9A-Za-z._-]", "_", api_model)
+    # No "_": BFCL's evaluator reads every "_" in the dir name back as "/", so
+    # a key holding one is looked up as a model nobody registered.
+    registry_key = re.sub(r"[^0-9A-Za-z.-]", "-", api_model)
 
     category, bfcl_id = resolve_task(task_id)
     print(
@@ -164,12 +166,19 @@ def main() -> int:
     from bfcl_eval._llm_response_generation import main as generation_main
     from bfcl_eval.constants.eval_config import TEST_IDS_TO_GENERATE_PATH
     from bfcl_eval.eval_checker.eval_runner import main as evaluation_main
+    from bfcl_eval.utils import is_memory, load_dataset_entry
 
     register_model(registry_key, api_model)
 
-    # Select exactly this one task for --run-ids generation.
+    # Select exactly this one task for --run-ids generation. A memory question
+    # reads what its scenario's prerequisite conversations wrote, so those run
+    # first, in this same run; BFCL schedules them by `depends_on`.
+    ids = [bfcl_id]
+    if is_memory(category):
+        entry = next(e for e in load_dataset_entry(category) if e["id"] == bfcl_id)
+        ids = entry["depends_on"] + ids
     with open(TEST_IDS_TO_GENERATE_PATH, "w") as f:
-        json.dump({category: [bfcl_id]}, f)
+        json.dump({category: ids}, f)
 
     gen_args = SimpleNamespace(
         model=[registry_key],

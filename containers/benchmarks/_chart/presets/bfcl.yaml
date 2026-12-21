@@ -1,7 +1,8 @@
 # Native harness (benchmarks/RULES.md 12b): the agent axis is the benchmark's.
 agent: native
-# Generation + AST evaluation in-process — more wall-clock than the default.
-timeout: '900'
+# Generation + evaluation in-process. A memory task replays its scenario's
+# prerequisite conversations first (~45 min with GLM-5.3), so the bound is long.
+timeout: '7200'
 resources:
   requests:
     cpu: 300m

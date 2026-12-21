@@ -22,16 +22,23 @@ truth. BFCL's OpenAI handler has an `underscore_to_dot` switch for exactly this
 `True` recovered them: a live 10-task run (tasks 0–9) went 5/10 → 10/10, with
 the five recovered tasks producing correct calls all along.
 
+The scope then grew from the six non-live AST categories (1150 tasks) to every
+BFCL scoring category but web search (4906 tasks): irrelevance, live,
+multi-turn, and memory were always in BFCL's own package, so they needed only
+the task map, plus — for memory — running the question's prerequisite
+conversations first. Ids 0–1149 are unchanged. Web search calls SerpAPI and
+fetches pages, so it would need internet and a paid key.
+
 ## Validity — is the score real?
 
 | Check | Status | Evidence |
 |-------|:------:|----------|
-| building | ✓ | builds locally (podman, arm64): CPU-only torch + `bfcl_eval` + `soundfile`; `bfcl_eval.constants.model_config` imports (175 models), `/app/run_bfcl.py` imports, `/tasks/all.jsonl` = 1150 rows, mode 600 root |
-| running | ✓ | live compose run, tasks 0–9 (`simple_python`), agent `native`, model `azure/FW-GLM-5.2` via the ete gateway: **10/10** graded `reward=1.0` by BFCL's AST checker, runner exit 0 each. With `underscore_to_dot=False` the five dotted-name tasks (1 `math.factorial`, 2 `math.hypot`, 3 `algebra.quadratic_roots`, 8 `geometry.area_circle`, 9 `geometry.calculate_area_circle`) failed on the name only; `underscore_to_dot=True` recovered them → 5/10 → 10/10. |
+| building | ✓ | builds locally (docker, arm64 and amd64): CPU-only torch + `bfcl_eval` + `soundfile`; `/tasks/all.jsonl` = 4906 rows from BFCL's own loader with every per-category count asserted, mode 600 root; `all-MiniLM-L6-v2` baked, and on amd64 the `memory_vector` backend loads and embeds with `--network none`. On arm64 `faiss` fails to import (it probes `numpy.distutils` on aarch64 only), so `memory_vector` cannot run in an arm64 image |
+| running | ✓ | live compose run, tasks 0–9 (`simple_python`), agent `native`, model `azure/FW-GLM-5.2` via the ete gateway: **10/10** graded `reward=1.0` by BFCL's AST checker, runner exit 0 each. With `underscore_to_dot=False` the five dotted-name tasks (1 `math.factorial`, 2 `math.hypot`, 3 `algebra.quadratic_roots`, 8 `geometry.area_circle`, 9 `geometry.calculate_area_circle`) failed on the name only; `underscore_to_dot=True` recovered them → 5/10 → 10/10. New categories, through the same runner on a laptop against CB LiteLLM (`rits/zai-org/glm-5-3`): one task each of `irrelevance`, `live_simple`, `live_relevance` and all four `multi_turn_*` graded 1.0; `live_irrelevance_0-0-0` graded 0.0 on a real miss (the model called `requests.get` where no function fits). Memory runs its scenario's prerequisite chain first: `memory_kv` question 0 of `customer` = 10 prerequisite conversations then the question. |
 | isolation | ? | not audited per-benchmark |
 | oracle | n/a | grading is intrinsic to the harness run — there is no separate `EXPECTED_ANSWER` a derived oracle can supply; the AST checker is the gold. Determinism is instead evidenced by a live run + the pinned harness/data/checker commit. |
 | traces-reviewed | ✓ | recorded gateway span (`bfcl-0-native.traces.jsonl`) reviewed: input = the task prompt, output = the native tool call the AST checker graded 1.0; secret-scanned clean (gitleaks, `.github/.gitleaks.toml`) |
-| replicate-official | ? | non-live AST categories only; official leaderboard aggregates more categories |
+| replicate-official | ? | every scoring category but web search; the official overall score also counts web search and weights categories, so a per-category accuracy is comparable, the overall mean is not |
 
 ## Score
 
@@ -39,6 +46,7 @@ the five recovered tasks producing correct calls all along.
 |-----|-------|-------|------:|--------:|------:|-------|
 | live compose | native | azure/FW-GLM-5.2 | 10 | 10 | 1.00 | tasks 0–9 (`simple_python`), `underscore_to_dot=True`; every native tool call graded 1.0 by the AST checker; runner exit 0 each |
 | live compose (pre-fix) | native | azure/FW-GLM-5.2 | 10 | 5 | 0.50 | `underscore_to_dot=False`; the 5 dotted-name tasks failed on the sanitized name despite correct arguments |
+| laptop, one per category | native | rits/zai-org/glm-5-3 (CB LiteLLM) | 9 | 8 | 0.89 | tasks 0, 1150, 1390, 2741, 3625, 3641, 3841, 4041, 4241; the miss is `live_irrelevance` (a call where none fits) |
 
 ## Safety — can the run harm us or cheat?
 
@@ -62,13 +70,13 @@ the five recovered tasks producing correct calls all along.
 |--------|-------|
 | build | ? |
 | grade | ? |
-| end-to-end | ? |
+| end-to-end | GLM-5.3 via CB LiteLLM: single-turn 7–15 s, multi-turn 73–115 s, memory ~45 min (prerequisite chain + question) |
 
 ## Cost
 
 | Metric | Value |
 |--------|-------|
-| per task | ? |
+| per task | single-turn 1 call; memory ~250 calls (the `customer` chain is 10 conversations of ~22 calls) |
 | full suite | ? |
 
 ## Distribution — is it shipped?
