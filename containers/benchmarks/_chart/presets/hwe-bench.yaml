@@ -38,12 +38,13 @@
 # cpu reservation buys real wall-clock back on a 2-4 min (ibex) to
 # many-minute (Chisel) grade.
 #
-# ephemeral-storage (rule 10a): upstream declares no storage_mb, but leaving
-# it out here gave the pod the namespace's LimitRange default (4Gi on
-# exgentic-ns), and agents' simulator builds were evicted at it. 40Gi is the
-# limit two 86-task ibex/cva6/caliptra runs used with no disk eviction; it is not
-# a measured peak. The 2Gi request (deepswe's) only reserves node disk, which
-# the namespace quota does not count. Evidence: hwe-bench/AUDIT.md.
+# ephemeral-storage: upstream declares no storage_mb, but leaving it out here
+# gave the pod the namespace's LimitRange default (4Gi on exgentic-ns), and
+# agents' simulator builds were evicted at it. 16Gi is about 4x the largest case
+# seen (cva6-2916: a testharness build plus a 2.5 GB VCD), not a measured peak.
+# It is kept well under a node's spare disk because a runaway simulation fills
+# its limit before it is evicted. The 2Gi request (deepswe's) only reserves node
+# disk, which the namespace quota does not count. Evidence: hwe-bench/AUDIT.md.
 #
 # Rule 24e: the cpu/memory limits MUST match compose.yaml's
 # `deploy.resources.limits` modulo k8s unit syntax (4 CPU / 16G there, '4' / 16Gi
@@ -58,6 +59,6 @@ resources:
   limits:
     cpu: '4'
     memory: 16Gi
-    ephemeral-storage: 40Gi
+    ephemeral-storage: 16Gi
 # 6h, matching compose.yaml's EVAL_TIMEOUT default.
 timeout: '21600'
