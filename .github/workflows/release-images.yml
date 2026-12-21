@@ -1124,37 +1124,67 @@ jobs:
           # arch whose build failed this run cannot join under the new hash.
           declare -A HASH
           while IFS=$'\t' read -r name h _; do HASH["$name"]="$h"; done < hashes.tsv
-          fails=0; merged=0; skipped=0
+          # Each ref with its expected hash, resolved here where HASH lives; an
+          # empty hash is a failure the worker reports.
           while read -r ref; do
             [ -n "$ref" ] || continue
-            srcs=()
-            for a in amd64 arm64; do
-              docker buildx imagetools inspect "${ref}:${TAG}-${a}" >/dev/null 2>&1 && srcs+=("${ref}:${TAG}-${a}")
-            done
-            # Neither arch pushed → :TAG keeps what it had. Say so; the silent
-            # count is how the mangled dotted-model refs hid.
-            if [ "${#srcs[@]}" -eq 0 ]; then
-              echo "::warning::no ${TAG}-amd64/-arm64 found for ${ref} — :${TAG} left as-is"
-              skipped=$((skipped+1)); continue
-            fi
-            # Hash tag first, :TAG alias second (delivery rules 18–20). Exit 3: no
-            # arch built this run's inputs (its build failed), so :TAG keeps what it
-            # had and a combo on it fails on the absent hash tag. When only one arch
-            # built, :TAG follows it (fleet-tag.sh's header has the why).
             want="${HASH[${ref#"${REGISTRY}"/}]:-}"
             # evals/<b>-<task>--verifier is built from the same inputs as benchmarks/<b>-<task>
             if [ -z "$want" ] && [[ "$ref" == "${REGISTRY}/evals/"*"--verifier" ]]; then
               vk="${ref#"${REGISTRY}"/evals/}"; want="${HASH[benchmarks/${vk%--verifier}]:-}"
             fi
-            [ -n "$want" ] || { echo "::error::no input-hash for ${ref#"${REGISTRY}"/} in hashes.tsv"; fails=$((fails+1)); continue; }
-            rc=0; EXPECT_HASH="$want" bash containers/scripts/fleet-tag.sh "$ref" "$TAG" "${srcs[@]}" || rc=$?
+            printf '%s\n%s\n' "$ref" "${want:--}"
+          done < /tmp/refs.txt > /tmp/work.txt
+          # One status line per ref on stdout (merged/skipped/failed); warnings,
+          # errors and fleet-tag's own report go to the job log on stderr. Refs
+          # merge 8 at a time: one at a time, a full-fleet rebuild (1127 refs,
+          # ~16 s each) outran the job's timeout and skipped everything
+          # downstream (run 50794286697).
+          merge_one() {
+            local ref=$1 want=$2 srcs=() a rc=0
+            [ "$want" != - ] || { echo "::error::no input-hash for ${ref#"${REGISTRY}"/} in hashes.tsv" >&2; echo "failed ${ref}"; return; }
+            # fleet-status retries a transient registry error and tells it from
+            # an absent tag: with 8 workers a 429 is likelier, and read as
+            # "absent" it would drop that arch from :TAG without a word.
+            for a in amd64 arm64; do
+              rc=0; bash containers/scripts/fleet-status.sh exists "${ref}:${TAG}-${a}" 2>/dev/null || rc=$?
+              case "$rc" in
+                0) srcs+=("${ref}:${TAG}-${a}") ;;
+                1) ;;
+                *) echo "::error::cannot read ${ref}:${TAG}-${a} from the registry" >&2; echo "failed ${ref}"; return ;;
+              esac
+            done
+            rc=0
+            # Neither arch pushed → :TAG keeps what it had. Say so; the silent
+            # count is how the mangled dotted-model refs hid.
+            if [ "${#srcs[@]}" -eq 0 ]; then
+              echo "::warning::no ${TAG}-amd64/-arm64 found for ${ref} — :${TAG} left as-is" >&2
+              echo "skipped ${ref}"; return
+            fi
+            # Hash tag first, :TAG alias second (delivery rules 18–20). Exit 3: no
+            # arch built this run's inputs (its build failed), so :TAG keeps what it
+            # had and a combo on it fails on the absent hash tag. When only one arch
+            # built, :TAG follows it (fleet-tag.sh's header has the why).
+            EXPECT_HASH="$want" bash containers/scripts/fleet-tag.sh "$ref" "$TAG" "${srcs[@]}" >&2 || rc=$?
             case "$rc" in
-              0) merged=$((merged+1)) ;;
-              3) echo "::warning::no per-arch tag of ${ref} records its expected input-hash — :${TAG} left as-is"; skipped=$((skipped+1)) ;;
-              *) echo "::error::merge failed: ${ref}:${TAG}"; fails=$((fails+1)) ;;
+              0) echo "merged ${ref}" ;;
+              3) echo "::warning::no per-arch tag of ${ref} records its expected input-hash — :${TAG} left as-is" >&2
+                 echo "skipped ${ref}" ;;
+              *) echo "::error::merge failed: ${ref}:${TAG}" >&2; echo "failed ${ref}" ;;
             esac
-          done < /tmp/refs.txt
+          }
+          export -f merge_one
+          export REGISTRY TAG
+          # shellcheck disable=SC2016  # $1/$2 belong to the xargs-spawned bash, not this shell
+          xargs -r -d '\n' -P 8 -n 2 bash -c 'merge_one "$1" "$2"' _ < /tmp/work.txt > merge.log
+          merged=$(grep -c '^merged ' merge.log || true)
+          skipped=$(grep -c '^skipped ' merge.log || true)
+          fails=$(grep -c '^failed ' merge.log || true)
           echo "merged=$merged skipped=$skipped fails=$fails"
+          # Rule 17 (a zero exit is not evidence): every ref must have been attempted.
+          total=$(grep -c . /tmp/refs.txt || true)
+          [ "$((merged + skipped + fails))" -eq "$total" ] \
+            || { echo "::error::expected $total merge attempts, saw $((merged + skipped + fails))"; exit 1; }
           [ "$fails" -eq 0 ] || { echo "::error::$fails manifest merge(s) failed"; exit 1; }
 
   # ── compose artifacts — one self-contained oci://…/eval-<b> per benchmark ──
