@@ -80,11 +80,14 @@ eval-containers oracle terminal-bench-4.1 --task-id bun-sourcemap-leak --local
 - **Deadline**: the chart pod's `activeDeadlineSeconds` includes image pull time and these
   images are 3-4 GB, so the preset sets `deadlineGrace: 10800`. Pin runs to a node that
   already holds the image when you can.
-- **Timeout**: no preset `timeout`; the launcher's (regular exgentic) applies. Upstream
-  sets 28800 s (`[agent].timeout_sec`) on every v4.1.0 task and `build.sh` bakes it into
-  each image as the `eval.benchmark.timeout` label. A launcher cap far below that (the
-  dashboard default is 300 s + a 30 min buffer) turns slow, still-working agents into
-  `timeout`s; the models measured spend ~1900 s of 2100 s just generating.
+- **Timeout**: the preset sets `timeout: '28800'`, upstream's `[agent].timeout_sec` on every
+  v4.1.0 task (`build.sh` also bakes it as the `eval.benchmark.timeout` label for the kind
+  runner). Without it the launcher used its generic 300 s: in a 41-task dashboard run 18-23
+  tasks hit that cap while still generating. It is a ceiling, not a spend.
+- **`/output`**: a bare `/output` path in a task's instruction (only `cargo-flight-dispatch`)
+  is the pipeline's run-record directory here, not writable by the agent. `build.sh` appends
+  an environment note to that instruction pointing the agent at `/tmp` for its own tests;
+  the verifier runs the submission itself and writes its own `/output`.
 - Offline tasks rely on the platform's internet controls (compose gives every task
   `upstream`, k8s enforces per `EVAL_INTERNET`); not verified here. In compose the verifier
   sits on `internal` plus a `verifier-egress` network, which is made `internal` when

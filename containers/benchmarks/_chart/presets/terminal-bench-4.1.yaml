@@ -9,10 +9,18 @@
 #   storage_mb  10240 (41) · up to 51200 (takens-embedding-lean) -> 50Gi limit
 #
 # ephemeral-storage bounds the writable layer (the verifier container's too, since it
-# defaults to these resources). Request stays low (as presets/deepswe.yaml does).
+# defaults to these resources). Requests are 1 CPU / 2Gi, below upstream's typical task
+# (2 CPU / 4Gi) on purpose: the namespace quota counts requests (60 CPU, 256Gi), so
+# 2 CPU would cap a run at 30 pods and 300m let ~200 pods share nodes at ~27:1 CPU
+# overcommit, where a 41-task run showed starved timing-sensitive checks (30 s
+# crackers, VM boot, speed benchmarks). 1 CPU keeps ~55 pods in quota at 8:1.
 # Rule 24e: cpu/memory MUST match compose.yaml's deploy.resources.limits.
-# No `timeout`: the regular exgentic timeout applies (the launcher sets it). Upstream's
-# is 28800s (8 h) on every v4.1.0 task; whether that much is needed is to be measured.
+# timeout is upstream's [agent].timeout_sec, 28800s (8 h) on every v4.1.0 task. Without
+# it the launcher fell back to its generic 300s (+30 min buffer): in a 41-task run 18-23
+# tasks hit that cap while the models were still generating (~1900 of the 2100s), and
+# the runner records a task ended at its cap as a timeout even when the grade was 1.
+# It is a ceiling, not a spend: an agent that stops or idles ends the task earlier.
+timeout: '28800'
 #
 # The pod deadline (timeout + deadlineGrace) counts from pod start, so it also has to
 # cover pulling the task's images and grading, not only the agent's budget. Sized from
@@ -29,8 +37,8 @@ verifier:
   enabled: true
 resources:
   requests:
-    cpu: 300m
-    memory: 512Mi
+    cpu: '1'
+    memory: 2Gi
     ephemeral-storage: 2Gi
   limits:
     cpu: '8'

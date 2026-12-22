@@ -27,19 +27,19 @@ commit: c0dcd8ca
 | secrets-isolated | ✓ | no credentials in `Dockerfile`/`build.sh`/`Dockerfile.verifier`; model credentials enter via the framework edge/gateway |
 | resource-limited | ✓ | preset `resources.limits` 8 CPU / 16Gi / 50Gi ephemeral = the maximum over the published tasks; compose matches modulo k8s units |
 
-## Known gaps (found by diagnosing 3 dashboard runs of 41 tasks)
+## Environment fidelity (found by diagnosing three 41-task dashboard runs)
 
-- **Non-root agent vs root-authored tasks.** Upstream's agent is root; ours is uid 1002.
-  The overlay now (a) re-uids a task-defined `agent` account (e.g. `rs-archive-clone`,
-  uid 10001) to 1002 so its file modes survive, (b) restores traversal on `chmod -R 444`
-  data dirs (`telecom-entity-resolution`), and (c) opens the uv-managed Python under
-  `/root` (`roy-polymorph-cn`). Not fixed: `cargo-flight-dispatch` expects the agent to
-  write `/output/flight_plan.json`, but `/output` is the pipeline's root-owned volume.
-- **Pod requests vs limits.** Preset requests are 300m / 512Mi against limits of 8 CPU /
-  16Gi. With ~120 pods at once, contention is plausible (30 s cracker timeouts, slow
-  benchmarks, VM boot timeouts, 3 OOMs) but node load was not observable, so unproven.
-- **Dashboard.** A task that hits the launcher cap is counted `timeout` even when the
-  verifier gave reward 1.
+| Check | Status | Evidence |
+|-------|:------:|----------|
+| agent timeout matches upstream | ✓ | preset `timeout: '28800'` = every task's `[agent].timeout_sec`; previously the launcher's 300 s capped 18-23 of 41 tasks |
+| non-root agent vs root-authored tasks | ✓ | overlay re-uids a task-defined `agent` (`rs-archive-clone`, uid 10001) to 1002, restores traversal on `chmod -R 444` dirs (`telecom-entity-resolution`), opens the `/root` uv Python (`roy-polymorph-cn`); checked in a synthetic container (agent runs as gid 0, so group bits matter) |
+| documented output path writable | ✓ | `cargo-flight-dispatch` names `/output/flight_plan.json`; `/output` is the run-record dir, so `build.sh` adds an instruction note to use `/tmp` (the verifier writes its own copy) |
+| pod requests near real need | ✓ | requests 1 CPU / 2Gi (was 300m / 512Mi vs 8 CPU / 16Gi limits); inside the namespace quota (60 CPU, 256Gi) for ~55 pods; contention evidence was circumstantial, node load was not observable |
+
+A task the runner ends at its cap is recorded as `timeout` even when the verifier gave reward
+1 (output rule 17: a framework-ended attempt is errored and retried, never a clean score).
+That is the rule working as written; with the upstream timeout the cap no longer fires on
+agents that are still working.
 
 ## Size
 
