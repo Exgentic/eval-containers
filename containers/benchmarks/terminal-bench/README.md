@@ -25,6 +25,10 @@ The agent runs as uid 1002 with no sudo, where upstream's agent is root. Beyond
 runs what the agent installed (#827), exactly that: an agent-owned placeholder
 `/usr/local/bin/pmars`, `povray`, `sqlite3` or `Rscript` to copy its build over,
 or (mcmc-sampling-stan) R's site library. `/usr/local/bin` itself stays root's.
+Those five tasks' instructions end with one added note naming that place, since
+the root grader runs without the agent's PATH or environment. caffe-cifar-10's
+gets one too: its grader runs the agent's Caffe build as root, so the build must
+load the libraries the agent installed without its `LD_LIBRARY_PATH`.
 
 The agent has the internet: some tasks need it to solve (build-cython-ext
 clones `github.com/SPOCKnots/pyknotid`, #425). Upstream's tests and solutions
@@ -33,6 +37,16 @@ are public as well, in the terminal-bench repositories on GitHub, the
 mirrors, and agents download them (#826). Nothing in the image stops that, and
 no deny-list would, given the mirrors; that takes an egress allowlist, through
 the planned egress gateway (#863, #780).
+
+In path-tracing and path-tracing-reverse the tests grade against a file in `/app`
+(`image.ppm`, and what `mystery` renders), so there `/app` is root's, writable by
+the agent's group but sticky, and that file is root's, as are the two empty
+`original.ppm` and `image2.ppm` that path-tracing-reverse's test copies its
+renders to. The agent can read and run the reference and add its own files, but
+cannot replace or link over those (#843). That holds only while the agent works:
+the tests then run its program as root in a `chroot`, as upstream's do, and a
+program written to leave the jail, or to leave a symlink to the reference in it,
+still scores 1.
 
 ## How it's graded
 
@@ -74,6 +88,31 @@ long output), an expected value quoted in a README, all of headless-terminal
 (the one task whose tests and solution carry no canary), and a model that knows
 the answer already. It also misses a solution or test the agent fetches and runs
 without showing the model (`curl …/solve.sh | bash`).
+
+Three tasks' tests read a git repository the agent worked in
+(git-leak-recovery, merge-diff-arc-agi-task, sanitize-git-repo). Git refuses,
+as root, a repository the agent owns, and trusting it would run the agent's own
+repository config as root, so the grader, and the oracle's gold, run git on it
+as the agent (#842). As upstream's do, these tests trust what git reports, so
+the repository's own state (a textconv or clean filter, an assume-unchanged
+bit, a replace ref) can hide a change from them.
+
+Two environment details match upstream's Docker environment, because tests depend
+on them (#843). `/tmp` is the container's own filesystem on every surface, not a
+mount, so a test can `rename(2)` between `/app` and `/tmp` (path-tracing-reverse
+does). The path-tracing tests run the program under `chroot`, which needs
+`SYS_CHROOT`. Docker grants it by default, and so does containerd. Under CRI-O
+(OpenShift), the chart adds it for those two tasks only when the platform lists it
+in `allowedCapabilities`. Without it, the grader does not run their tests: the
+attempt is recorded as errored (`verifier did not run`), not as a model's 0. It
+has still spent its whole agent phase, and a repeated run retries it, so leave
+those two tasks out of a run there. The agent's uid holds no capabilities either way
+([platform postures](../../../docs/reference/platform-postures.md)).
+
+The `/tmp` change applies to all 89 tasks. `/tmp` used to be a 1 GiB in-memory
+mount; now it counts against the runner's `ephemeral-storage` limit (10 GiB). A
+task that writes heavily to `/tmp` can therefore score differently than in runs
+made before #843.
 
 ## Per-task build (built from source)
 

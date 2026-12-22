@@ -27,6 +27,13 @@ LABEL eval.benchmark.inspect_impl="https://github.com/UKGovernmentBEIS/inspect_e
 # (benchmarks/RULES.md 30b), root-only: the agent needs neither (rule 5).
 COPY --chmod=0600 LICENSE ATTRIBUTION.md /licenses/
 
+# python3 with its standard library and nothing else, as in the Harbor AIME
+# environment above: agents check their arithmetic with it, and without it most
+# tasks spent turns on "python3: command not found" (#825). Here only, so the
+# slim base stays python-free for the other shell-graded benchmarks.
+RUN apt-get update && apt-get install -y --no-install-recommends python3 \
+ && rm -rf /var/lib/apt/lists/*
+
 COPY --from=data /tasks /tasks
 WORKDIR /app
 ENV EVAL_BENCHMARK=aime

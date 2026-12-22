@@ -92,8 +92,9 @@ services:
           memory: 2G
   # `runner` is what benchmarks extend: runner-base plus its in-memory tmpfs
   # mounts, a 1G /tmp (the chart's default `tmpVolume: memory`) and /logs. A
-  # benchmark whose chart preset sets `tmpVolume: disk` extends `runner-base`
-  # and declares only /logs, so its /tmp stays on the container's disk (#821).
+  # benchmark whose chart preset sets `tmpVolume: disk` or `none` extends
+  # `runner-base` and declares only /logs, so its /tmp stays on the container's
+  # disk (#821, #843).
   # Split this way, not with `tmpfs: !override`: the pre-commit YAML checks load
   # compose files with a safe loader, which rejects Compose's custom tags.
   runner:
