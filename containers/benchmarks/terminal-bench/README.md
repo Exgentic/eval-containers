@@ -25,6 +25,10 @@ The agent runs as uid 1002 with no sudo, where upstream's agent is root. Beyond
 runs what the agent installed (#827), exactly that: an agent-owned placeholder
 `/usr/local/bin/pmars`, `povray`, `sqlite3` or `Rscript` to copy its build over,
 or (mcmc-sampling-stan) R's site library. `/usr/local/bin` itself stays root's.
+Those five tasks' instructions end with one added note naming that place, since
+the root grader runs without the agent's PATH or environment. caffe-cifar-10's
+gets one too: its grader runs the agent's Caffe build as root, so the build must
+load the libraries the agent installed without its `LD_LIBRARY_PATH`.
 
 The agent has the internet: some tasks need it to solve (build-cython-ext
 clones `github.com/SPOCKnots/pyknotid`, #425). Upstream's tests and solutions
