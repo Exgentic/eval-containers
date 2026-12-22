@@ -777,20 +777,24 @@ fn license_issues(
             }
         }
     }
-    // Only the final stage is the image; a COPY in a builder stage never reaches it.
+    if !copies_licenses(dockerfile) {
+        issues.push("the final stage does not COPY LICENSE ATTRIBUTION.md /licenses/".to_string());
+    }
+    issues
+}
+
+/// Whether a Dockerfile's final stage copies both files to /licenses/; a COPY in
+/// a builder stage never reaches the image.
+fn copies_licenses(dockerfile: &str) -> bool {
     let final_stage = dockerfile
         .rsplit_once("\nFROM ")
         .map_or(dockerfile, |(_, s)| s);
-    let copied = final_stage.lines().any(|l| {
+    final_stage.lines().any(|l| {
         l.starts_with("COPY ")
             && l.contains(" LICENSE ")
             && l.contains(" ATTRIBUTION.md ")
             && l.trim_end().ends_with(" /licenses/")
-    });
-    if !copied {
-        issues.push("the final stage does not COPY LICENSE ATTRIBUTION.md /licenses/".to_string());
-    }
-    issues
+    })
 }
 
 #[test]
@@ -823,6 +827,12 @@ fn published_images_carry_license_and_attribution() {
             read("ATTRIBUTION.md").as_deref(),
         );
         issues.extend(found.into_iter().map(|i| format!("{rel}: {i}")));
+        // A verifier published as an image of its own carries the task's tests.
+        if read("Dockerfile.verifier").is_some_and(|v| !copies_licenses(&v)) {
+            issues.push(format!(
+                "{rel}: Dockerfile.verifier does not COPY LICENSE ATTRIBUTION.md /licenses/"
+            ));
+        }
     }
     assert!(
         issues.is_empty(),
