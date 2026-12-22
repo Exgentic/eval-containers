@@ -72,12 +72,6 @@ docker build --provenance=false --sbom=false -t "${VERIMG}" "${TASKDIR}/tests"
 # image carries only the artifact list, service-less collect commands, timeouts.
 CTX="${WORK}/ctx"; mkdir -p "${CTX}/meta"
 cp "${TASKDIR}/instruction.md" "${CTX}/instruction.md"
-# A bare /output path is the pipeline's run-record directory here (root-owned, emptied
-# at start), not a scratch dir the agent can write. Say so rather than let the agent
-# fail on the documented command; the verifier writes its own /output in its container.
-if grep -qE '(^|[^A-Za-z0-9_./-])/output([^A-Za-z0-9_-]|$)' "${CTX}/instruction.md"; then
-  printf '\n\n---\nEnvironment note: `/output` is not writable in this environment (it is reserved for run records). Wherever the task above names a path under `/output/`, write to the same file name under `/tmp/` instead (e.g. `/tmp/flight_plan.json`) when you test. The grader runs your code itself and writes its own `/output`, so nothing needs to be left there.\n' >> "${CTX}/instruction.md"
-fi
 VCTX="${WORK}/vctx"; mkdir -p "${VCTX}"
 cp "${HERE}/verifier/serve.sh" "${VCTX}/serve.sh"
 cp "${HERE}/Dockerfile.verifier" "${VCTX}/Dockerfile"

@@ -84,10 +84,12 @@ eval-containers oracle terminal-bench-4.1 --task-id bun-sourcemap-leak --local
   v4.1.0 task (`build.sh` also bakes it as the `eval.benchmark.timeout` label for the kind
   runner). Without it the launcher used its generic 300 s: in a 41-task dashboard run 18-23
   tasks hit that cap while still generating. It is a ceiling, not a spend.
-- **`/output`**: a bare `/output` path in a task's instruction (only `cargo-flight-dispatch`)
-  is the pipeline's run-record directory here, not writable by the agent. `build.sh` appends
-  an environment note to that instruction pointing the agent at `/tmp` for its own tests;
-  the verifier runs the submission itself and writes its own `/output`.
+- **`/output`**: `cargo-flight-dispatch`'s instruction tells the agent to write
+  `/output/flight_plan.json`. Here `/output` is the pipeline's run-record directory
+  (root-owned), so the agent cannot run that command as written. The instruction is left
+  exactly as upstream (changing it would break reproducibility), so the agent may fail on
+  this task for that reason; the verifier runs the submission itself and writes its own
+  `/output`.
 - Offline tasks rely on the platform's internet controls (compose gives every task
   `upstream`, k8s enforces per `EVAL_INTERNET`); not verified here. In compose the verifier
   sits on `internal` plus a `verifier-egress` network, which is made `internal` when

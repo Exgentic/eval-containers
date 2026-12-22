@@ -33,7 +33,7 @@ commit: c0dcd8ca
 |-------|:------:|----------|
 | agent timeout matches upstream | ✓ | preset `timeout: '28800'` = every task's `[agent].timeout_sec`; previously the launcher's 300 s capped 18-23 of 41 tasks |
 | non-root agent vs root-authored tasks | ✓ | overlay re-uids a task-defined `agent` (`rs-archive-clone`, uid 10001) to 1002, restores traversal on `chmod -R 444` dirs (`telecom-entity-resolution`), opens the `/root` uv Python (`roy-polymorph-cn`); checked in a synthetic container (agent runs as gid 0, so group bits matter) |
-| documented output path writable | ✓ | `cargo-flight-dispatch` names `/output/flight_plan.json`; `/output` is the run-record dir, so `build.sh` adds an instruction note to use `/tmp` (the verifier writes its own copy) |
+| documented output path writable | ✗ | `cargo-flight-dispatch` names `/output/flight_plan.json`, but `/output` is the run-record dir and not agent-writable. Known, accepted: the instruction stays byte-identical to upstream for reproducibility, so the agent may fail this task on that. Grading itself is unaffected (the verifier writes its own `/output`) |
 | pod requests near real need | ✓ | requests 1 CPU / 2Gi (was 300m / 512Mi vs 8 CPU / 16Gi limits); inside the namespace quota (60 CPU, 256Gi) for ~55 pods; contention evidence was circumstantial, node load was not observable |
 
 A task the runner ends at its cap is recorded as `timeout` even when the verifier gave reward
