@@ -849,6 +849,50 @@ func TestZstdRecordIsReadableWhileStillBeingWritten(t *testing.T) {
 	}
 }
 
+// `cat` hands a reader in the container the records as JSON lines, so it needs
+// no zstd of its own: a terminal-bench grader checks them for the answers, and
+// takes `"truncated":true` as a record it cannot call clean (#826).
+func TestCatWritesTheRecordsOfALiveRecordAsJSONLines(t *testing.T) {
+	recorderInTempDir(t)
+	for i := range 3 {
+		record(call{Path: "/v1/messages", Wire: "anthropic", Status: 200 + i, Truncated: i == 2})
+	}
+
+	// The record is still open, as a grader finds it.
+	var got bytes.Buffer
+	if err := catRecord(out, &got); err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSuffix(got.String(), "\n"), "\n")
+	if len(lines) != 3 {
+		t.Fatalf("cat wrote %d lines, want 3:\n%s", len(lines), got.String())
+	}
+	for i, ln := range lines {
+		var c call
+		if err := json.Unmarshal([]byte(ln), &c); err != nil || c.Status != 200+i {
+			t.Fatalf("line %d is not record %d: %q (%v)", i, i, ln, err)
+		}
+		if strings.Contains(ln, `"truncated":true`) != (i == 2) {
+			t.Fatalf("line %d marks truncation wrongly: %q", i, ln)
+		}
+	}
+}
+
+func TestCatCopiesAPlainRecordAndFailsOnAMissingOne(t *testing.T) {
+	dir := t.TempDir()
+	plain := filepath.Join(dir, "calls.jsonl")
+	if err := os.WriteFile(plain, []byte("{\"status\":200}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var got bytes.Buffer
+	if err := catRecord(plain, &got); err != nil || got.String() != "{\"status\":200}\n" {
+		t.Fatalf("cat of a plain record: %q, %v", got.String(), err)
+	}
+	if err := catRecord(filepath.Join(dir, "none.jsonl.zst"), io.Discard); err == nil {
+		t.Fatal("cat of a missing record succeeded; a grader would read it as clean")
+	}
+}
+
 // /output is s3fs, which uploads a dirty file on fsync or close and never while
 // it sits open and quiet — so flushing the encoder left a running task's record
 // inside its container (measured: 8.7MB local, no object at all). These fail

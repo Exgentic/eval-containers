@@ -73,3 +73,6 @@ Serves `/anthropic`, `/openai`, `/genai` (namespaced per
 [`gateways/RULES.md`](../../../.agents/gateways/RULES.md) rule 5) plus
 `/health`; any other path forwards on the `openai` wire. `edge health` exits
 0 when `/health` answers on `EDGE_LISTEN`, for a shell-free readiness probe.
+`edge cat FILE` writes the records in `FILE` to stdout as JSON lines, decoding
+a `.zst` one, so a reader with no zstd of its own, such as a grader in the eval
+image, can read a record while the edge is still writing it.
