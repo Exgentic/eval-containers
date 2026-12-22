@@ -4695,6 +4695,116 @@ fn combos_build_from_their_parents_hash_tags() {
     // tag) is exercised for real in tests/static/fleet_tag.rs.
 }
 
+/// GHCR refuses a repository path over 160 characters (a bare "bad request" on
+/// the manifest push), so `enumerate` drops every combo whose
+/// `<org>/evals/<benchmark>[-<task>]--<agent>` path is longer. A new task or
+/// lineup agent that pushes another combo over the limit must be seen at review,
+/// not discovered as a silent skip: the in-repo per-task lists (tasks.txt /
+/// publish.txt; the upstream-listed benchmarks are read online) are checked
+/// against the lineup, and the combos over the limit must be exactly these.
+#[test]
+fn combos_over_ghcrs_name_limit_are_dropped_and_known() {
+    const LIMIT: usize = 160;
+    let path = |org: &str, b: &str, task: &str, a: &str| {
+        if task.is_empty() {
+            format!("{org}/evals/{b}--{a}")
+        } else {
+            format!("{org}/evals/{b}-{}--{a}", task.to_lowercase())
+        }
+    };
+    // The measure itself: 160 fits, 161 does not.
+    assert_eq!(path("o", &"b".repeat(149), "", "a").len(), LIMIT);
+    assert!(path("o", &"b".repeat(150), "", "a").len() > LIMIT);
+
+    let wf = fs::read_to_string(repo_root().join(".github/workflows/release-images.yml"))
+        .expect("read .github/workflows/release-images.yml");
+    let enumerate = wf
+        .split("\n  enumerate:\n")
+        .nth(1)
+        .and_then(|s| s.split("\n  combos:").next())
+        .expect("no `enumerate` job in release-images.yml");
+    assert!(
+        enumerate.contains("select(length > 160)") && enumerate.contains("| length) <= 160)]"),
+        "`enumerate` must drop (and warn on) every combo whose name is over GHCR's 160 characters"
+    );
+
+    let org = wf
+        .lines()
+        .find_map(|l| l.trim().strip_prefix("REGISTRY: ghcr.io/"))
+        .expect("no REGISTRY in release-images.yml");
+    let lineup: Vec<&str> = wf
+        .lines()
+        .find_map(|l| l.trim().strip_prefix("COMBO_AGENTS=\""))
+        .and_then(|r| r.strip_suffix('"'))
+        .expect("no COMBO_AGENTS lineup in release-images.yml")
+        .split_whitespace()
+        .collect();
+    let public = fs::read_to_string(repo_root().join("containers/PUBLIC_BENCHMARKS"))
+        .expect("read containers/PUBLIC_BENCHMARKS");
+    let public: Vec<&str> = public
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && !l.starts_with('#'))
+        .collect();
+
+    // The `for B in <b>:<kind> ...; do` loops, each reading the next tasks.txt or publish.txt.
+    let lines: Vec<&str> = enumerate.lines().collect();
+    let mut over = std::collections::BTreeSet::new();
+    let mut loops = 0;
+    for (i, l) in lines.iter().enumerate() {
+        let Some(list) = l
+            .trim()
+            .strip_prefix("for B in ")
+            .and_then(|r| r.strip_suffix("; do"))
+        else {
+            continue;
+        };
+        let Some(file) = lines[i + 1..(i + 4).min(lines.len())].iter().find_map(|n| {
+            ["tasks.txt", "publish.txt"]
+                .into_iter()
+                .find(|f| n.contains(f))
+        }) else {
+            continue;
+        };
+        loops += 1;
+        for b in list
+            .split_whitespace()
+            .filter_map(|bk| bk.split(':').next())
+        {
+            if !public.contains(&b) {
+                continue;
+            }
+            let ids =
+                fs::read_to_string(repo_root().join(format!("containers/benchmarks/{b}/{file}")))
+                    .unwrap_or_default();
+            for t in ids.lines().filter(|t| !t.is_empty() && !t.starts_with('#')) {
+                for a in &lineup {
+                    let p = path(org, b, t, a);
+                    if p.len() > LIMIT {
+                        over.insert(p);
+                    }
+                }
+            }
+        }
+    }
+    assert!(
+        loops >= 2,
+        "found no per-task task-list loops in `enumerate`"
+    );
+    let known: std::collections::BTreeSet<String> = [
+        "instance_qutebrowser__qutebrowser-01d1d1494411380d97cac14614a829d3a69cecaf-v2ef375ac784985212b1805e1d0431dc8f1b3c171",
+        "instance_qutebrowser__qutebrowser-e57b6e0eeeb656eb2c84d6547d5a0a7333ecee85-v2ef375ac784985212b1805e1d0431dc8f1b3c171",
+    ]
+    .iter()
+    .map(|t| path(org, "swe-bench-pro", t, "mini-swe-agent"))
+    .collect();
+    assert_eq!(
+        over, known,
+        "the combos over GHCR's {LIMIT}-character limit changed. A new one is never \
+         built: shorten its task or agent name, or add it here to accept the skip"
+    );
+}
+
 /// Every label probe in `release-images.yml` MUST key off a LABEL line, never a
 /// bare substring. Classification decides what gets built: the combo enumerator
 /// pairs a native-harness benchmark with `native` *instead of* the agent lineup

@@ -101,6 +101,9 @@ with open(vdockerfile, "a") as f:
 # (batched-eval-parity and lake-temp-glm set it false); record it as a label on the
 # verifier image so a surface that can isolate the verifier knows.
 open(f"{out}/../internet", "w").write("false" if t.get("environment", {}).get("allow_internet") is False else "true")
+# the task's own agent timeout, baked as eval.benchmark.timeout so a launcher that
+# takes the image's default does not apply its generic one (every v4.1.0 task: 28800 s)
+open(f"{out}/../agent_timeout", "w").write(str(int(t.get("agent", {}).get("timeout_sec", 28800))))
 venv = v.get("environment") or {}
 with open(vdockerfile, "a") as f:
     f.write('LABEL eval.verifier.internet="%s"\n' % ("false" if venv.get("allow_internet") is False else "true"))
@@ -111,6 +114,7 @@ docker run --rm --entrypoint cat "${VERIMG}" /etc/ssl/certs/ca-certificates.crt 
   || python3 -I -c 'import ssl;print(open(ssl.get_default_verify_paths().cafile).read())' > "${CTX}/meta/ca-bundle.crt" 2>/dev/null \
   || : > "${CTX}/meta/ca-bundle.crt"
 INTERNET="$(cat "${CTX}/internet")"; rm -f "${CTX}/internet"
+AGENT_TIMEOUT="$(cat "${CTX}/agent_timeout")"; rm -f "${CTX}/agent_timeout"
 echo "[terminal-bench-4.1] agent internet = ${INTERNET}"
 # shellcheck disable=SC2086
 retry dbuild_ver --provenance=false --sbom=false -t "${VERIFIER_IMAGE}" \
@@ -129,5 +133,6 @@ retry dbuild_overlay --provenance=false --sbom=false -t "${IMAGE}" \
   --build-arg "EVAL_TASK_ID=${TASK}" \
   --build-arg "TBENCH_REF=${REF}" \
   --build-arg "EVAL_INTERNET=${INTERNET}" \
+  --build-arg "EVAL_AGENT_TIMEOUT=${AGENT_TIMEOUT}" \
   -f "${HERE}/Dockerfile" "${CTX}"
 echo "[terminal-bench-4.1] verifier container image: ${VERIFIER_IMAGE}"

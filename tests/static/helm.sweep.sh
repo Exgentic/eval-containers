@@ -374,8 +374,30 @@ tmpvol --set benchmark=humaneval | grep -qF '{ name: tmp,    emptyDir: { medium:
 tmpvol --set benchmark=deepswe --set task=abs-module-cache-flags | grep -qF '{ name: tmp,    emptyDir: {} }' || {
   echo "FAIL tmpVolume: deepswe's preset (tmpVolume: disk) did not render a disk-backed /tmp"; fail=$((fail + 1)); }
 case "$(tmpvol --set benchmark=humaneval --set tmpVolume=Disk)" in
-  *"tmpVolume must be memory or disk"*) ;;
+  *"tmpVolume must be memory, disk or none"*) ;;
   *) echo "FAIL tmpVolume: an unknown value rendered instead of being refused"; fail=$((fail + 1)) ;;
+esac
+# terminal-bench (`tmpVolume: none`, #843) mounts nothing at /tmp: a volume there
+# is a second mount, and path-tracing-reverse's rename(2) from /app into /tmp
+# fails across it with EXDEV.
+case "$(tmpvol --set benchmark=terminal-bench --set task=path-tracing-reverse)" in
+  *"name: tmp"*) echo "FAIL tmpVolume: terminal-bench's preset (tmpVolume: none) still mounts a /tmp volume"; fail=$((fail + 1)) ;;
+esac
+
+# 9b. A preset adds capabilities to the runner for the tasks it names, and only
+# those the platform allows (#843): terminal-bench's path-tracing tests chroot,
+# which needs SYS_CHROOT. By default nothing is allowed, since a pod asking for a
+# capability its platform refuses is never created and its Job never ends.
+allow=(--set 'allowedCapabilities={SYS_CHROOT}')
+for t in path-tracing path-tracing-reverse; do
+  tmpvol --set benchmark=terminal-bench --set task="$t" "${allow[@]}" | grep -qF 'add: ["SYS_CHROOT"]' || {
+    echo "FAIL taskCapabilities: terminal-bench $t does not add an allowed SYS_CHROOT"; fail=$((fail + 1)); }
+done
+case "$(tmpvol --set benchmark=terminal-bench --set task=path-tracing)$(tmpvol --set benchmark=terminal-bench --set task=path-tracing --set 'allowedCapabilities={NET_RAW}')" in
+  *capabilities*) echo "FAIL taskCapabilities: a capability the platform does not allow was added"; fail=$((fail + 1)) ;;
+esac
+case "$(tmpvol --set benchmark=terminal-bench --set task=build-cython-ext "${allow[@]}")$(tmpvol --set benchmark=humaneval "${allow[@]}")" in
+  *capabilities*) echo "FAIL taskCapabilities: a task the preset does not name adds capabilities"; fail=$((fail + 1)) ;;
 esac
 
 # 10. a dataset Job leaves room for its pods' index (#904). An Indexed Job's pod

@@ -47,7 +47,8 @@ in the chart. Per-run axes arrive via `--set` (or the CLI). See
 | `resources.requests` | `{ cpu: 300m, memory: 512Mi, ephemeral-storage: 1Gi }` |
 | `resources.limits` | `{ cpu: 2, memory: 2Gi }` |
 | `storageOverride` | `""`; `--set storageOverride=24Gi` sets the runner's `ephemeral-storage` limit for one run, over any preset. The request stays the preset's or the default's 1Gi, so a value below it is refused at apply. |
-| `tmpVolume` | `memory` (a 1Gi in-memory `/tmp`); `disk` puts `/tmp` on a disk-backed `emptyDir` bounded by the runner's `ephemeral-storage` limit, where going over evicts the pod rather than failing with ENOSPC. Set by a preset, and a preset's value wins over `--set`. |
+| `tmpVolume` | `memory` (a 1Gi in-memory `/tmp`); `disk` puts `/tmp` on a disk-backed `emptyDir` bounded by the runner's `ephemeral-storage` limit, where going over evicts the pod rather than failing with ENOSPC; `none` mounts nothing, so `/tmp` is the container's own filesystem, under the same limit, and a `rename(2)` between it and the workdir works. Set by a preset, and a preset's value wins over `--set`. |
+| `taskCapabilities` | `{}`; `{<task>: [<CAP>, ...]}` adds Linux capabilities to the runner of the named tasks, for tests that need one (a `chroot` needs `SYS_CHROOT`), but only those listed in `allowedCapabilities`. The agent's uid holds none of them. Set by a preset, and a preset's value wins over `--set`. |
 | `outputVolume` | `{}` (→ ephemeral `emptyDir`); set a source to persist `/output`, e.g. `--set outputVolume.hostPath.path=/eval-output` or a `persistentVolumeClaim` |
 
 ## Platform composition — *layer via `--overlay` (extra `-f`)*
@@ -55,6 +56,7 @@ in the chart. Per-run axes arrive via `--set` (or the CLI). See
 | Field | Default | Notes |
 |---|---|---|
 | `serviceAccountName` | `""` | OpenShift sets `anyuid-sa` |
+| `allowedCapabilities` | `[]` | The capabilities the platform admits a runner adding, such as an SCC's `allowedCapabilities`. `taskCapabilities` adds only these. A pod that asks for one the platform refuses is never created, and its Job never ends: see [platform postures](platform-postures.md) |
 | `sweepId` | `""` | sweep bookkeeping |
 
 ## Composition hooks — *for benchmarks with bespoke topology*

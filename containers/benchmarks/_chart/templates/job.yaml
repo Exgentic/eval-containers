@@ -278,11 +278,21 @@ spec:
                    not just the ones whose launcher remembered to write a note. */}}
             - { name: EVAL_LAUNCH, value: {{ toJson . | quote }} }
             {{- end }}
+          {{- $caps := list }}
+          {{- range index $v.taskCapabilities (toString $v.task) }}
+          {{- if has . $v.allowedCapabilities }}{{ $caps = append $caps . }}{{ end }}
+          {{- end }}
+          {{- with $caps }}
+          securityContext:
+            capabilities: { add: {{ toJson . }} }
+          {{- end }}
           resources:
             {{- toYaml $v.resources | nindent 12 }}
           volumeMounts:
             {{- include "eval.outputMount" (dict "v" $v) | nindent 12 }}
+            {{- if ne $v.tmpVolume "none" }}
             - { name: tmp,    mountPath: /tmp }
+            {{- end }}
             - { name: logs,   mountPath: /logs }
             {{- if $v.verifier.enabled }}
             - { name: verifier-io, mountPath: /verifier-io }
@@ -298,8 +308,8 @@ spec:
         - { name: tmp,    emptyDir: {} }
         {{- else if eq $v.tmpVolume "memory" }}
         - { name: tmp,    emptyDir: { medium: Memory, sizeLimit: 1Gi } }
-        {{- else }}
-        {{- fail (printf "tmpVolume must be memory or disk, got %q" $v.tmpVolume) }}
+        {{- else if ne $v.tmpVolume "none" }}
+        {{- fail (printf "tmpVolume must be memory, disk or none, got %q" $v.tmpVolume) }}
         {{- end }}
         - { name: logs,   emptyDir: { medium: Memory, sizeLimit: 100Mi } }
         {{- if $v.verifier.enabled }}
