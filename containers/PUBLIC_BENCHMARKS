@@ -8,7 +8,7 @@
 #
 # One benchmark directory name (containers/benchmarks/<name>) per line. An entry
 # with no matching directory fails the release run, so add a benchmark here in
-# the PR that adds it, never before.
+# the PR that adds it or later in one of its own, never before.
 agentapprove
 agentapprove-bounded-context
 agentapprove-user-request
@@ -17,6 +17,7 @@ aime
 algotune
 arc-agi
 automationbench
+bfcl
 chipbench
 cvdp
 cvdp-agentic

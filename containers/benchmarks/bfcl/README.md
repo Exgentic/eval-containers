@@ -84,6 +84,19 @@ plain call of a method of those APIs with literal arguments (rule 12d);
 anything else comes back to the model as an execution error. As upstream, any
 method of the task's APIs runs, a `miss_func` tool not yet offered included.
 
+## License
+
+*Assessed 2026-12-22. Not legal advice.*
+
+| | |
+|---|---|
+| Dataset | Apache-2.0, not gated — [dataset card](https://huggingface.co/datasets/gorilla-llm/Berkeley-Function-Calling-Leaderboard) ("All the models, and data used to train the models are released under Apache 2.0"). The image installs the copy bundled in `bfcl_eval` at the pinned commit, under the repository's Apache-2.0 [LICENSE](https://github.com/ShishirPatil/gorilla/blob/6ea57973c7a6097fd7c5915698c54c17c5b1b6c8/LICENSE) |
+| Code | Apache-2.0 — the same [LICENSE](https://github.com/ShishirPatil/gorilla/blob/6ea57973c7a6097fd7c5915698c54c17c5b1b6c8/LICENSE) (harness, checkers, simulated multi-turn APIs) |
+| Embedding model | `sentence-transformers/all-MiniLM-L6-v2`, Apache-2.0 — [model card](https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2), baked at revision `1110a243` for `memory_vector` |
+| Creators' country | US — Gorilla LLM, UC Berkeley ("Gorilla is an open source effort from UC Berkeley", dataset card) |
+| Extra terms | None stated: no gate, no canary string. The live categories are real queries and function documents sent to Gorilla's hosted endpoint (2024-02-26 to 2024-04-01), which the authors filtered and de-identified ("We also replace any sensitive information with generic placeholders", [BFCL V2 post](https://gorilla.cs.berkeley.edu/blogs/12_bfcl_v2_live.html)). Web search, which is not run here, would fetch third-party pages at run time |
+| Redistributable | **Yes** (Apache-2.0) |
+
 ## Files
 
 - `Dockerfile` — installs BFCL (pinned), builds the task index, bakes the runner
