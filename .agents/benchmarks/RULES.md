@@ -164,7 +164,7 @@ The key words "MUST", "MUST NOT", "REQUIRED", "SHALL", "SHALL NOT", "SHOULD", "S
 
 24f. **Eval-image naming.** The combined eval image is named by axis **and environment**, and every surface (build, compose, container, job) MUST address it identically:
     - **shared-env** → `evals/<benchmark>--<agent>` (one image; the task is a runtime input).
-    - **per-task** → `evals/<benchmark>-<task>--<agent>` (one image per task; the task id is part of the name, mirroring the per-task base `benchmarks/<benchmark>-<task>`).
+    - **per-task** → `evals/<benchmark>-<task>--<agent>` (one image per task; `<task>` is the task's image name (rule 24j), mirroring the per-task base `benchmarks/<benchmark>-<task>`).
     - **native harness** → `evals/<benchmark>--native`, and no image for any other agent (rule 12b).
 
     The **name** carries the surface variant (rule 24a); the **tag is always the release version**, never a variant (principle 9). `evals/<…>` is the **lean base** — what `--mode compose`/`job`/k8s pull, with the gateway + otelcol as sidecars; `evals/<…>-standalone` is the **standalone bundle** — what `--mode container` pulls, with the gateway + otelcol in-process. `eval-containers build eval` produces the lean base; `build eval --standalone` (the `eval-standalone` bake target) produces the `-standalone` bundle. Both share the same `:tag` (the version) and differ only by the `-standalone` name suffix.
@@ -179,6 +179,14 @@ The key words "MUST", "MUST NOT", "REQUIRED", "SHALL", "SHALL NOT", "SHOULD", "S
     Always-on services (e.g. the HAR-capture proxy) aren't task-gated — they live in `extraManifests`. A task MUST start in, and be graded only against, its declared sites, so the subset is faithful. The catalog + map are the single source of truth; the CLI is never required and MUST NOT be the only path to per-task selection. Benchmarks without a catalog/map are unaffected.
 
 24i. **Per-task task identity is baked.** A per-task benchmark's gold solution MUST resolve its task id from a value baked into the image at build time, not from the runtime `EVAL_TASK_ID`.
+
+24j. **Task image name.** A per-task task's image name, the part of an image name that carries the task, MUST be its task ID lowercased and, when over 80 characters, cut to its first 80 with any trailing `-`, `.` or `_` removed.
+
+24k. **Distinct image names.** Two task IDs of one benchmark MUST NOT share an image name.
+
+24l. **Task ID, not image name.** Where a task's image name differs from its task ID, a run's `EVAL_TASK_ID` MUST NOT be the image name.
+
+24m. **Index records task IDs.** The published fleet index MUST record the task ID of every per-task image it lists.
 
 25. **Use the surface's natural sharing approach.**
     - **compose** has native sharing (`include:`/`extends:`). Per-benchmark `compose.yaml` MUST pull `compose/services.yaml` in via `include:` and only declare overrides. Inlining a service/healthcheck/network/volume that already exists in `compose/services.yaml` is forbidden.
@@ -243,3 +251,4 @@ The key words "MUST", "MUST NOT", "REQUIRED", "SHALL", "SHALL NOT", "SHOULD", "S
 | 2026-12-22 | Rule **12e**: a monitor-evaluation benchmark MUST declare `eval.benchmark.internet="true"`. With `false` the launcher appends "No internet connection is required..." to the task, so the monitor would judge a prompt that was never recorded, and runs would not be comparable. |
 | 2026-12-22 | Rule **30a**: a benchmark that must stay private, source and all, lives in a private repository that calls `release-images.yml`. Such a run publishes only the caller's benchmarks, as private packages linked to the caller, and no shared artifact; a caller's names and bake files can't name this repository's packages, and it builds only a commit on `main`, with no input that chooses the code or a shared artifact. Motivated by internal held-out benchmarks, whose source can't be public. |
 | 2026-12-23 | Rule 12e: a harness that skips its classifier for safe actions is not penalised for judging nothing (`not-reviewed` scores 1, any other unreviewed run still 0); the verdict records and replay progress are kept under `/output/task/verifier/`. |
+| 2026-12-22 | Rule **24f**: a per-task image name carries the task's image name, not its whole ID. New rules **24j** (the image name is the task ID lowercased, cut to 80 characters when longer), **24k** (no two task IDs of a benchmark share one), **24l** (a run's `EVAL_TASK_ID` is never an image name that differs from the task ID) and **24m** (the fleet index records each per-task image's task ID). GHCR refuses a repository path over 160 characters, and 313 of swe-bench-pro's 642 task IDs are over 80, so two published combos with `mini-swe-agent` could not be pushed (#947; skipped since #948). At 80 every SWE-bench Pro ID keeps its full base commit, so the cut names stay distinct without a lookup table, and a name of 80 or fewer is unchanged. The task ID itself is unchanged (rule 15): results stay keyed by it, and a reader takes it from the index, not from the name (#950). |
