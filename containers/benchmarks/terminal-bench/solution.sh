@@ -24,7 +24,10 @@ cd "$(cat /.eval-workdir)"
 for f in /usr/local/bin/pmars /usr/local/bin/povray /usr/local/bin/sqlite3 /usr/local/bin/Rscript; do
   if grep -qs '^# eval-placeholder' "$f"; then rm -f "$f"; fi
 done
+# The gold runs its git through the grader's (#842, see Dockerfile): root's own
+# git refuses the repository the agent owns, so git-leak-recovery's gold would
+# recover nothing. The directory is empty except in the three git tasks.
 if command -v curl >/dev/null 2>&1; then curl -fsSL "$url"
 elif command -v wget >/dev/null 2>&1; then wget -qO- "$url"
 else python3 -c 'import sys,urllib.request; sys.stdout.write(urllib.request.urlopen(sys.argv[1]).read().decode())' "$url"
-fi | bash
+fi | PATH="/usr/local/libexec/eval-grade:$PATH" bash
