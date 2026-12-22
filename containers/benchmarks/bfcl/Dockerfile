@@ -9,16 +9,18 @@
 # for one task, pointing its OpenAI-compatible endpoint at the fleet gateway.
 #
 # This is a model-only eval, exactly like automationbench: the harness IS the
-# agent scaffold (native function-calling, one model turn, no user simulator,
-# so no bridge / second gateway / pass-through agent). The runner (which holds
-# EVAL_TASK_ID) resolves the task, drives BFCL in-process, and writes the
-# reward from BFCL's per-category score file.
+# agent scaffold (native function-calling, no user simulator, so no bridge /
+# second gateway / pass-through agent). The runner (which holds EVAL_TASK_ID)
+# resolves the task, drives BFCL in-process, and writes the reward from BFCL's
+# per-category score file.
 #
-# Scope: the six non-live, single-turn AST categories (simple_python,
-# simple_java, simple_javascript, multiple, parallel, parallel_multiple) —
-# 1150 tasks, deterministically gradable with no external services. Live,
-# multi-turn, memory, and web-search categories are intentionally excluded
-# (they need dataset/network state this image does not carry).
+# Scope: every BFCL scoring category but web search — non-live (incl.
+# irrelevance), live, multi-turn, and memory (kv, vector, rec_sum) — 4906
+# tasks, gradable with no external services. Multi-turn tasks run against
+# BFCL's own in-process simulated APIs; a memory question first replays its
+# scenario's prerequisite conversations. Web search needs SerpAPI and page
+# fetches, so it is excluded; format_sensitivity does not apply to
+# function-calling models and is not a scoring category.
 #
 # Upstream: github.com/ShishirPatil/gorilla (Apache-2.0), pinned by commit;
 # the SAME pin supplies the harness, the bundled BFCL_v4 data, and the AST
@@ -45,8 +47,8 @@ LABEL eval.benchmark.name="bfcl"
 # replaces the removed legacy exact-match fixtures, which no longer described
 # this benchmark after the grading paradigm changed to model-only (§21a).
 LABEL eval.benchmark.released="true"
-LABEL eval.benchmark.description="Berkeley Function Calling Leaderboard - native function-calling, AST-checked (non-live single-turn categories)"
-LABEL eval.benchmark.tasks="1150"
+LABEL eval.benchmark.description="Berkeley Function Calling Leaderboard - native function-calling: single-turn AST, relevance, multi-turn, and memory categories"
+LABEL eval.benchmark.tasks="4906"
 LABEL eval.benchmark.env="shared-env"
 LABEL eval.benchmark.agent="native"
 LABEL eval.benchmark.internet="false"
@@ -97,48 +99,61 @@ RUN set -e; ok=0; \
 # ── Build the stable index → (category, bfcl_id) map ──────────────────────
 # The runner selects one task by its sequential integer EVAL_TASK_ID, but BFCL
 # addresses tasks by its own string id (e.g. "simple_python_0") within a
-# category. Assemble the six non-live AST categories in canonical order
-# (category order × in-file order, no shuffle) and record one row per task as
-# /tasks/all.jsonl: {id, category, bfcl_id}. Read straight from the installed
-# package's bundled data so the map matches the harness that will grade it.
-# Assert 1150 so a dataset change is caught at build. Root-only (§5): the agent
-# must never read the task store.
+# category. Walk BFCL's own scoring categories in its canonical order (category
+# order × in-file order, no shuffle) through its own loader — so memory ids
+# carry their backend (memory_kv_0-customer-0) exactly as the harness will
+# look them up — and record one row per task as /tasks/all.jsonl:
+# {id, category, bfcl_id}. Memory prerequisite conversations are not tasks (the
+# runner replays them before the question). Web search is left out: it calls
+# SerpAPI and fetches pages, so it needs internet and a paid key. Upstream's
+# order starts with the six non-live AST categories, so ids 0–1149 keep the
+# meaning they had before the other categories were added. Assert every count
+# so a dataset change is caught at build. Root-only (§5): the agent must never
+# read the task store.
 RUN python3 <<'PYEOF'
 import json, os
-from importlib import resources
+os.environ["BFCL_PROJECT_ROOT"] = "/tmp/bfcl_root"
+from bfcl_eval.constants.category_mapping import ALL_SCORING_CATEGORIES
+from bfcl_eval.utils import is_web_search, load_dataset_entry
 
-CATEGORIES = [
-    "simple_python", "simple_java", "simple_javascript",
-    "multiple", "parallel", "parallel_multiple",
-]
 EXPECTED = {
     "simple_python": 400, "simple_java": 100, "simple_javascript": 50,
     "multiple": 200, "parallel": 200, "parallel_multiple": 200,
+    "irrelevance": 240,
+    "live_simple": 258, "live_multiple": 1053, "live_parallel": 16,
+    "live_parallel_multiple": 24, "live_irrelevance": 884, "live_relevance": 16,
+    "multi_turn_base": 200, "multi_turn_miss_func": 200,
+    "multi_turn_miss_param": 200, "multi_turn_long_context": 200,
+    "memory_kv": 155, "memory_vector": 155, "memory_rec_sum": 155,
 }
 
-data_dir = resources.files("bfcl_eval") / "data"
+categories = [c for c in ALL_SCORING_CATEGORIES if not is_web_search(c)]
+assert categories == list(EXPECTED), f"category set changed: {categories}"
 os.makedirs("/tasks", exist_ok=True)
 rows = []
-for category in CATEGORIES:
-    path = data_dir / f"BFCL_v4_{category}.json"
-    ids = []
-    with path.open() as f:
-        for line in f:
-            line = line.strip()
-            if not line:
-                continue
-            ids.append(json.loads(line)["id"])
+for category in categories:
+    ids = [e["id"] for e in load_dataset_entry(category, include_prereq=False)]
     assert len(ids) == EXPECTED[category], \
         f"{category}: expected {EXPECTED[category]} entries, got {len(ids)}"
-    for bfcl_id in ids:
-        rows.append({"category": category, "bfcl_id": bfcl_id})
+    rows += [{"category": category, "bfcl_id": bfcl_id} for bfcl_id in ids]
 
-assert len(rows) == 1150, f"expected 1150 tasks, got {len(rows)}"
+assert len(rows) == 4906, f"expected 4906 tasks, got {len(rows)}"
 with open("/tasks/all.jsonl", "w") as out:
     for i, row in enumerate(rows):
         out.write(json.dumps({"id": i, **row}) + "\n")
 print(f"Wrote {len(rows)} tasks to /tasks/all.jsonl")
 PYEOF
+
+# memory_vector embeds with all-MiniLM-L6-v2, which sentence-transformers
+# fetches on first use; bake it, pinned, so a run needs no internet. BFCL asks
+# for no revision, so `refs/main` names the pinned snapshot for the offline
+# lookup.
+ARG EMBEDDING_REVISION=1110a243fdf4706b3f48f1d95db1a4f5529b4d41
+ENV HF_HOME=/opt/hf
+RUN python3 -c "from sentence_transformers import SentenceTransformer; SentenceTransformer('all-MiniLM-L6-v2', device='cpu', revision='${EMBEDDING_REVISION}')" \
+ && mkdir -p /opt/hf/hub/models--sentence-transformers--all-MiniLM-L6-v2/refs \
+ && printf %s "${EMBEDDING_REVISION}" > /opt/hf/hub/models--sentence-transformers--all-MiniLM-L6-v2/refs/main
+ENV HF_HUB_OFFLINE=1
 
 RUN chmod 600 /tasks/all.jsonl
 
@@ -148,9 +163,12 @@ RUN chmod +x /eval-materialize-task
 
 WORKDIR /app
 ENV EVAL_BENCHMARK=bfcl
+# The standalone bundle reads no preset or compose file: the same bound as
+# theirs (a memory task replays its prerequisite chain). A caller's wins.
+ENV EVAL_TIMEOUT=7200
 
 # Single-task runner: resolve EVAL_TASK_ID → (category, bfcl_id), drive BFCL's
-# generation + AST evaluation in-process against the gateway, and write the
+# generation + evaluation in-process against the gateway, and write the
 # reward from the score file.
 COPY run_bfcl.py /app/run_bfcl.py
 RUN chmod 755 /app/run_bfcl.py \

@@ -26,6 +26,9 @@ LABEL eval.benchmark.env="per-task"
 ARG EVAL_INTERNET=true
 LABEL eval.benchmark.internet="${EVAL_INTERNET}"
 ENV EVAL_INTERNET=${EVAL_INTERNET}
+# Agent wall-clock from task.toml [agent].timeout_sec (build.sh passes it per task).
+ARG EVAL_AGENT_TIMEOUT=28800
+LABEL eval.benchmark.timeout="${EVAL_AGENT_TIMEOUT}"
 LABEL eval.benchmark.url="https://github.com/harbor-framework/terminal-bench"
 LABEL eval.benchmark.released="true"
 # EVAL_TASK_ID is the per-task marker (rule 24a/24f); TBENCH_TASK pins the real task
@@ -41,12 +44,37 @@ ENV EVAL_BENCHMARK=tbench \
 # Agent workspace. Tasks are authored for agent=root, but the pipeline runs the
 # agent as uid 1002 (rule 13), so give it the task env's own WORKDIR (excluding
 # `/`). /.eval-workdir carries the resolved path to solution.sh.
+#
+# Three things authored-for-root envs do that a uid-1002 agent trips over:
+#  * a task that ships its own `agent` account (rs-archive-clone, uid 10001) leaves
+#    /home/agent owned by that uid while `gosu agent` would run as it, and the
+#    combination layer then chowns the home to 1002. Re-own everything that account
+#    owns to 1002 and drop the account, so `agent` is created at 1002 and the task's
+#    own file modes (root-owned, execute-only tools) stay exactly as authored.
+#  * read-only data set with `chmod -R 444` (telecom-entity-resolution) makes the
+#    directories unenterable for anyone but root; give the owner back traversal.
+#  * a uv-managed Python (`uv venv --python 3.x`) lives under /root, which the agent
+#    cannot enter, so the venv's interpreter symlink dangles for it; allow traversal
+#    of that one path only (no listing, nothing else under /root is opened).
 RUN set -eu; \
+    own=; old="$(id -u agent 2>/dev/null || true)"; \
+    if [ -n "$old" ] && [ "$old" != 1002 ]; then \
+      find / -xdev -uid "$old" -exec chown -h 1002 {} + 2>/dev/null || true; \
+      userdel agent 2>/dev/null || true; getent group agent >/dev/null && groupdel agent 2>/dev/null || true; \
+      own=task; \
+    fi; \
     d="$(pwd)"; \
     [ "$d" != / ] && [ -d "$d" ] || d=/app; \
     [ -d "$d" ] || { echo "no agent workspace: PWD is / and /app is absent" >&2; exit 1; }; \
     case "$d" in /app/*) w=/app ;; *) w="$d" ;; esac; \
-    chown -R 1002:0 "$w"; chmod -R g+w "$w"; \
+    if [ -z "$own" ]; then \
+      chown -R 1002:0 "$w"; chmod -R g+w "$w"; \
+      find "$w" -type d ! -perm -u+x -exec chmod u+x {} +; \
+    fi; \
+    if [ -d /root/.local/share/uv/python ]; then \
+      chmod go+x /root /root/.local /root/.local/share /root/.local/share/uv; \
+      chmod -R go+rX /root/.local/share/uv/python; \
+    fi; \
     printf '%s' "$d" > /.eval-workdir
 
 # The instruction the agent sees (TASK) — agent-readable by design.
