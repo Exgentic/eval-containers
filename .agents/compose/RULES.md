@@ -21,11 +21,11 @@ The key words "MUST", "MUST NOT", "REQUIRED", "SHALL", "SHALL NOT", "SHOULD", "S
 
 ### Naming
 
-3. **Lowercase and hyphens.** All image names MUST be lowercase. Words MUST be separated by hyphens. Special characters in upstream identifiers MUST be normalized to hyphens, except in a task image name ([benchmarks](../benchmarks/RULES.md) 24j).
+3. **Lowercase and hyphens.** All image names MUST be lowercase. Words MUST be separated by hyphens and special characters in upstream identifiers normalized to hyphens, except in a task image name ([benchmarks](../benchmarks/RULES.md) 24j).
 
 4. **Double dash for eval images.** Eval images MUST use `{benchmark}--{agent}` naming. The double dash (`--`) is the separator between benchmark and agent.
 
-4a. **Registry length.** A published image's repository path, its owner included, MUST NOT exceed 160 characters.
+4a. **Registry length.** A published image's repository path, its reference after the registry host without the tag, MUST NOT exceed 160 characters.
 
 5. **Version tags.** Every image's tag is an Eval Containers **container version** — a hash tag, or a release alias of one (top-level [RULES.md](../RULES.md) principle 9). The tag encodes *our* version, never the upstream software version; upstream versions are recorded in `eval.*.version` labels. A single component is pulled at a non-default version with `EVAL_*_TAG`.
 
@@ -96,4 +96,4 @@ Rules 14–18 moved to [output/RULES.md](../output/RULES.md), which governs run 
 | 2026-09-06 | Rules 14–18 (Output) deprecated in place and moved to the new [output/RULES.md](../output/RULES.md) topic (#467): run outputs are a property of every deployment surface, not of the compose one, so their home is a mode-agnostic topic. Title and abstract narrowed to repository, naming, compose, and registry. |
 | 2026-09-08 | Rule 5 (Version tags): the tag is a container version — a hash tag or a release alias of one (principle 9; [delivery/RULES.md](../delivery/RULES.md) rules 18–20) — replacing "one SemVer for the whole fleet" now that `latest` and SemVer are aliases. |
 | 2026-09-15 | Rules 8 and 9: a native-harness benchmark's runner extends `compose/runner-native.yaml`, which pins the agent axis to `native` (image, recorded agent, task directory) instead of reading `EVAL_AGENT` — its own harness is its only agent ([benchmarks/RULES.md rule 12b](../benchmarks/RULES.md), #577). |
-| 2026-12-22 | Rule **3**: a task image name keeps its task ID's `_` and `.` ([benchmarks](../benchmarks/RULES.md) 24j), as every per-task name already did. New rule **4a**: a published image's repository path, its owner included, is at most 160 characters, the most GHCR accepts; a longer one cannot be pushed (#947, #950). |
+| 2026-12-22 | Rule **3**: a task image name keeps its task ID's `_` and `.` rather than hyphens ([benchmarks](../benchmarks/RULES.md) 24j), as every per-task name already did. New rule **4a**: a published image's repository path (after the registry host, without the tag) is at most 160 characters, the most GHCR accepts; a longer one cannot be pushed (#947, #950). |

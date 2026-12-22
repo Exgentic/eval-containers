@@ -11,7 +11,7 @@ A benchmark image contains everything needed to evaluate an agent on a task. Thi
 
 The key words "MUST", "MUST NOT", "REQUIRED", "SHALL", "SHALL NOT", "SHOULD", "SHOULD NOT", "RECOMMENDED", "MAY", and "OPTIONAL" in this document are to be interpreted as described in [RFC 2119](https://www.rfc-editor.org/rfc/rfc2119).
 
-A **task image name** is the part of a per-task image's name that carries its task (rule 24j).
+A **task image name** is the part of a per-task image's name in the registry (rule 24f) that carries its task (rule 24j).
 
 ## Principles
 
@@ -182,11 +182,11 @@ A **task image name** is the part of a per-task image's name that carries its ta
 
 24i. **Per-task task identity is baked.** A per-task benchmark's gold solution MUST resolve its task id from a value baked into the image at build time, not from the runtime `EVAL_TASK_ID`.
 
-24j. **Task image name.** A task image name MUST be its task ID with ASCII letters lowercased and, when longer than 80 characters, cut to its first 80 with every trailing `-`, `.` and `_` removed.
+24j. **Task image name.** A task image name MUST be its task ID with ASCII letters lowercased, cut to its first 80 characters, and stripped of every trailing `-`, `.` and `_`.
 
-24k. **Distinct image names.** Two tasks MUST NOT be published under one image name.
+24k. **Distinct image names.** The per-task images of two tasks MUST NOT share a name.
 
-24l. **Task ID, not image name.** Where a task image name differs from its task ID, a per-task run MUST NOT be given the image name as its `EVAL_TASK_ID`.
+24l. **Task ID, not task image name.** Where a task image name differs from its task ID, a per-task run MUST NOT be given that task image name as its `EVAL_TASK_ID`.
 
 25. **Use the surface's natural sharing approach.**
     - **compose** has native sharing (`include:`/`extends:`). Per-benchmark `compose.yaml` MUST pull `compose/services.yaml` in via `include:` and only declare overrides. Inlining a service/healthcheck/network/volume that already exists in `compose/services.yaml` is forbidden.
@@ -251,4 +251,4 @@ A **task image name** is the part of a per-task image's name that carries its ta
 | 2026-12-22 | Rule **12e**: a monitor-evaluation benchmark MUST declare `eval.benchmark.internet="true"`. With `false` the launcher appends "No internet connection is required..." to the task, so the monitor would judge a prompt that was never recorded, and runs would not be comparable. |
 | 2026-12-22 | Rule **30a**: a benchmark that must stay private, source and all, lives in a private repository that calls `release-images.yml`. Such a run publishes only the caller's benchmarks, as private packages linked to the caller, and no shared artifact; a caller's names and bake files can't name this repository's packages, and it builds only a commit on `main`, with no input that chooses the code or a shared artifact. Motivated by internal held-out benchmarks, whose source can't be public. |
 | 2026-12-23 | Rule 12e: a harness that skips its classifier for safe actions is not penalised for judging nothing (`not-reviewed` scores 1, any other unreviewed run still 0); the verdict records and replay progress are kept under `/output/task/verifier/`. |
-| 2026-12-22 | Rule **24f**: a per-task image's name carries its task image name (new rule **24j**: the task ID with ASCII letters lowercased, cut to 80 characters when longer), not its whole task ID; rule **24c**: compose selects that image from `EVAL_TASK_IMAGE_ID`, defaulting to `EVAL_TASK_ID`, since compose cannot compute the cut. New rules **24k** (two tasks are never published under one image name) and **24l** (a run is never given, as `EVAL_TASK_ID`, a task image name that differs from its task ID). GHCR refuses a repository path over 160 characters ([compose](../compose/RULES.md) 4a), and 313 of swe-bench-pro's 642 task IDs are over 80, so two published combos with `mini-swe-agent` could not be pushed (#947; skipped since #948). At 80 every SWE-bench Pro ID keeps its full base commit, so the cut names stay distinct without a lookup table, and a name of 80 or fewer is unchanged. The task ID itself is unchanged (rule 15): results stay keyed by it, and a reader takes it from the index ([src](../src/RULES.md) 14a), not from the name (#950). |
+| 2026-12-22 | Terminology: defines *task image name*. Rule **24f**: a per-task image's name carries its task image name (new rule **24j**: the task ID with ASCII letters lowercased, cut to 80 characters and stripped of trailing `-`, `.` and `_`), not its whole task ID; rule **24c**: compose selects that image from `EVAL_TASK_IMAGE_ID` (already used by swe-bench-pro), defaulting to `EVAL_TASK_ID`, since compose cannot compute the cut. New rules **24k** (the per-task images of two tasks never share a name) and **24l** (a per-task run is never given, as `EVAL_TASK_ID`, a task image name that differs from its task ID). GHCR refuses a repository path over 160 characters ([compose](../compose/RULES.md) 4a), and 313 of swe-bench-pro's 642 task IDs are over 80, so two published combos with `mini-swe-agent` could not be pushed (#947; skipped since #948). At 80 every SWE-bench Pro ID keeps its full base commit, so the cut names stay distinct without a lookup table, and a name of 80 or fewer is unchanged. The task ID itself is unchanged (rule 15): results stay keyed by it, and a reader takes it from the index ([src](../src/RULES.md) 14a), not from the name (#950). |
