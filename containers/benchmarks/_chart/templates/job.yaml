@@ -85,6 +85,21 @@ spec:
             - -c
             - "until{{- range $name, $sc := $v.sidecars }}{{- if has $name $active }} nc -z {{ $name }} {{ $sc.port }} &&{{- end }}{{- end }} true; do echo 'waiting for sidecars'; sleep 2; done"
         {{- end }}
+        {{- if $v.verifier.enabled }}
+        # Separate-verifier container (Harbor `environment_mode = "separate"`): a
+        # native sidecar from the task's own verifier image, sharing /verifier-io
+        # with the runner. The runner hands it the declared artifacts and reads the
+        # verdict back; it holds no agent, and the runner holds no tests.
+        - name: verifier
+          restartPolicy: Always
+          image: {{ include "eval.verifierImage" $v }}
+          imagePullPolicy: {{ $v.imagePullPolicy | default "IfNotPresent" }}
+          command: ["/usr/local/bin/tbench-verifier-serve"]
+          resources:
+            {{- toYaml ($v.verifier.resources | default $v.resources) | nindent 12 }}
+          volumeMounts:
+            - { name: verifier-io, mountPath: /verifier-io }
+        {{- end }}
         {{- if $v.otelEnabled }}
         - name: otelcol
           restartPolicy: Always
@@ -185,6 +200,20 @@ spec:
             {{- end }}
             - { name: EVAL_TASK_ID,                value: {{ $v.task | quote }} }
             - { name: EVAL_TIMEOUT,                value: {{ $v.timeout | quote }} }
+            {{- if and (not (kindIs "invalid" $v.idleTimeout)) (ne (toString $v.idleTimeout) "") }}
+            {{- /* Only when set, so a run directory recorded before it still
+                   resumes. `if`, not `with`, which would drop "0" (off). A
+                   run's whole number arrives as a string (eval.values), but
+                   a preset's, or a run's fraction, as a float, which renders
+                   "1e+06" past six digits, so a whole float is made an int,
+                   and a fractional one is refused here: made an int, 0.5
+                   would turn the bound off. Any other value reaches run as given, and it refuses
+                   one that is not whole seconds. */}}
+            {{- if and (kindIs "float64" $v.idleTimeout) (ne (float64 (int64 $v.idleTimeout)) $v.idleTimeout) }}
+            {{- fail (printf "idleTimeout must be a whole number of seconds, got %v" $v.idleTimeout) }}
+            {{- end }}
+            - { name: EVAL_IDLE_TIMEOUT,           value: {{ ternary (int64 $v.idleTimeout) $v.idleTimeout (kindIs "float64" $v.idleTimeout) | toString | quote }} }
+            {{- end }}
             - { name: BENCHMARK,                   value: {{ $v.benchmark | quote }} }
             - { name: AGENT,                       value: {{ $v.agent | quote }} }
             - { name: MODEL,                       value: {{ include "eval.modelLabel" $v | quote }} }
@@ -255,6 +284,9 @@ spec:
             {{- include "eval.outputMount" (dict "v" $v) | nindent 12 }}
             - { name: tmp,    mountPath: /tmp }
             - { name: logs,   mountPath: /logs }
+            {{- if $v.verifier.enabled }}
+            - { name: verifier-io, mountPath: /verifier-io }
+            {{- end }}
             {{- with $v.runnerExtraVolumeMounts }}
             {{- toYaml . | nindent 12 }}
             {{- end }}
@@ -270,6 +302,10 @@ spec:
         {{- fail (printf "tmpVolume must be memory or disk, got %q" $v.tmpVolume) }}
         {{- end }}
         - { name: logs,   emptyDir: { medium: Memory, sizeLimit: 100Mi } }
+        {{- if $v.verifier.enabled }}
+        # Artifacts in, verdict out. Disk-backed: a 50Gi workspace artifact must fit.
+        - { name: verifier-io, emptyDir: {} }
+        {{- end }}
         {{- with $v.extraVolumes }}
         {{- toYaml . | nindent 8 }}
         {{- end }}

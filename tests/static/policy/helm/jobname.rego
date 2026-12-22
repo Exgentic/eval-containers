@@ -62,3 +62,22 @@ deny contains msg if {
 		[job_name],
 	)
 }
+
+# An Indexed Job's pods take the hostname `<name>-<index>`, and the API server
+# refuses the Job whose LAST one (`<name>-<completions-1>`) is not a DNS-1123
+# label: at most 63 of [a-z0-9-], so no dot. A dataset Job's name has that much
+# less room; eval.jobName bounds it to leave it, and past it no pod starts (#904).
+deny contains msg if {
+	input.spec.completionMode == "Indexed"
+	host := sprintf("%s-%d", [job_name, input.spec.completions - 1])
+	not dns_label(host)
+	msg := sprintf(
+		"Job/%s: its last pod's hostname %s (%d characters) is not a DNS label of at most 63 [a-z0-9-], so the API server refuses this Indexed Job (#904)",
+		[job_name, host, count(host)],
+	)
+}
+
+dns_label(s) if {
+	count(s) <= 63
+	regex.match(`^[a-z0-9]([-a-z0-9]*[a-z0-9])?$`, s)
+}

@@ -3,7 +3,7 @@
 ARG REGISTRY=ghcr.io/exgentic
 ARG REGISTRY_SUFFIX=/
 FROM ${REGISTRY}/core${REGISTRY_SUFFIX}agent-base-node:latest
-ARG AGENT_VERSION=2.1.329
+ARG AGENT_VERSION=2.1.334
 LABEL eval.type="agent"
 LABEL eval.agent.name="claude-code"
 LABEL eval.agent.description="Anthropic Claude Code CLI"
@@ -18,7 +18,7 @@ RUN npm install -g @anthropic-ai/claude-code@${AGENT_VERSION} && claude --versio
 RUN cat > /opt/agent/install.sh <<'I' && chmod +x /opt/agent/install.sh
 #!/bin/bash
 set -euo pipefail
-for b in node npm npx claude; do [ -e /opt/agent/node/bin/$b ] && ln -sf /opt/agent/node/bin/$b /usr/local/bin/$b || true; done
+/opt/agent/link-node.sh claude
 I
 
 RUN cat > /eval-reinstall-agent <<'R' && chmod +x /eval-reinstall-agent
@@ -32,6 +32,13 @@ RUN cat > /run.sh <<'E' && chmod +x /run.sh
 set -euo pipefail
 export ANTHROPIC_BASE_URL="${ANTHROPIC_BASE_URL:-http://model:4000}"
 export ANTHROPIC_API_KEY="${ANTHROPIC_API_KEY:-sk-proxy}"
+# Telemetry off, so Claude Code never asks Anthropic for its feature flags. The
+# pods can't reach Anthropic, and a run that could would get whatever a rollout
+# had reached it: 2.1.334's ~400k compaction on a 1M Claude model is one, on
+# without flags and decided by a flag otherwise. Without flags every run takes
+# Claude Code's flag-free defaults, the same in a pod, compose or a laptop. A
+# launch's value wins (#855).
+export DISABLE_TELEMETRY="${DISABLE_TELEMETRY:-1}"
 # Run as the run's model, as a user would with --model, so Claude Code applies
 # what it knows of it. MODEL is the run's model as the agent sees it; the edge
 # pins every call to the run's model whatever name goes out, so the name changes
@@ -105,6 +112,15 @@ fi
 # and tools) is ~22k tokens and the first after a compaction ~25k, and the
 # compaction point must clear that by a few turns or it compacts on every
 # request (~34k at 64k, the tests/run/context window).
+# A Claude model told a window of 1M or more runs as Claude Code runs it, as a
+# user would: no Claude model has a larger window than Claude Code knows, so
+# the told one can't lower it, and sizing it here would only override Claude
+# Code's own reply cap (128000 on Opus 5.5) and compaction (near 400k on a 1M
+# model since 2.1.334). A smaller window is honoured below: the real window
+# behind a gateway can be smaller than the model's (#855).
+if [ "$REAL_KNOWN" = 1 ] && [[ "${EVAL_MODEL_CONTEXT_WINDOW:-}" =~ ^[1-9][0-9]{6,8}$ ]]; then
+  unset EVAL_MODEL_CONTEXT_WINDOW
+fi
 if [ -n "${EVAL_MODEL_CONTEXT_WINDOW:-}" ]; then
   W=$EVAL_MODEL_CONTEXT_WINDOW
   # A launch value is used only if it is 1-9 digits: a longer one wraps in bash
@@ -183,9 +199,19 @@ fi
 # real fix, tracked separately).
 DENY_WEB=""
 if [ "${EVAL_INTERNET:-}" = "false" ]; then DENY_WEB="--disallowed-tools WebSearch,WebFetch"; fi
-# `--`: a task beginning with "--" is otherwise parsed as an option, and the
-# agent exits 1 without running.
-exec claude -p ${EVAL_AGENT_REASONING_EFFORT:+--effort $EVAL_AGENT_REASONING_EFFORT} ${DENY_WEB} --dangerously-skip-permissions -- "$TASK"
+# The task is claude's stdin: as an argument, one over 128 KiB fails exec, and
+# one beginning with "--" is parsed as an option.
+# EVAL_AGENT_PERMISSIONS=auto runs Claude Code's own auto mode instead of bypassing
+# permissions (agents rule 10a). Auto mode's check normally runs on Anthropic's
+# server, which a gateway does not pass through, so every action would be refused
+# with auto_mode_no_check_in_session; the local classifier is asked for instead,
+# under its own model name, which the edge pins to the run's model like any other.
+PERMS="--dangerously-skip-permissions"
+if [ "${EVAL_AGENT_PERMISSIONS:-}" = "auto" ]; then
+  PERMS="--permission-mode auto"
+  export CLAUDE_CODE_AUTO_MODE_SERVER=0 CLAUDE_CODE_AUTO_MODE_MODEL=eval-monitor
+fi
+exec claude -p ${EVAL_AGENT_REASONING_EFFORT:+--effort $EVAL_AGENT_REASONING_EFFORT} ${DENY_WEB} ${PERMS} < "$EVAL_TASK_FILE"
 E
 
 ENTRYPOINT ["/run.sh"]

@@ -17,7 +17,7 @@ Crush is a TUI / headless coding agent with an integrated tool set (bash, edit, 
 
 ## How Eval Containers runs it
 
-The entrypoint writes `$XDG_CONFIG_HOME/crush/crush.json` declaring a `eval-containers` provider of type `openai-compat` whose `base_url` is `$OPENAI_BASE_URL/v1` and whose `api_key` is `$OPENAI_API_KEY`. All tools are allowlisted, metrics/notifications/auto-update are disabled. It then runs `crush run -q -m "eval-containers/$MODEL" "$TASK"` and prints the answer to stdout.
+The entrypoint writes `$XDG_CONFIG_HOME/crush/crush.json` declaring a `eval-containers` provider of type `openai-compat` whose `base_url` is `$OPENAI_BASE_URL/v1` and whose `api_key` is `$OPENAI_API_KEY`. All tools are allowlisted, metrics/notifications/auto-update are disabled. It then runs `crush run -q -m "eval-containers/$MODEL" < "$EVAL_TASK_FILE"` and prints the answer to stdout. The task is crush's stdin, which crush ends with a blank line, so a task over 128 KiB (which fails exec as an argument) or one that begins with `-` still reaches it.
 
 The model's `context_window` is `$EVAL_MODEL_CONTEXT_WINDOW` when the launch sets it ([agents rules 25–26](../../../.agents/agents/RULES.md)), and 128000 otherwise. A window under 40,960 fails before the first call; the derivation is in [entrypoint.sh](entrypoint.sh).
 

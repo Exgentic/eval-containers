@@ -9,7 +9,7 @@ which is VerilogEval v2's `make` harness:
            path serves generation and debugging (debug prompts carry the buggy
            code, and in one-shot also the .vcd waveform, inline).
   call   — one chat completion, temperature 0.85, top_p 0.95 (configure
-           defaults), max_tokens 16384; top_p is not sent to Claude, Gemini or
+           defaults), max_tokens 16384 (CHIPBENCH_MAX_TOKENS); top_p is not sent to Claude, Gemini or
            GPT-5, as sv-generate omits it there. A failed call is retried up to
            10 times, 20 s apart, as upstream, within CALL_DEADLINE seconds.
   parse  — sv-generate's non-iccad extraction: the lines between [BEGIN] and
@@ -44,7 +44,13 @@ import urllib.request
 REWARD = "/logs/verifier/reward.txt"
 EXPORT = "/output/task/chipbench.json"
 WORK = "/logs/verifier/sim"
-TEMPERATURE, TOP_P, MAX_TOKENS = 0.85, 0.95, 16384
+TEMPERATURE, TOP_P = 0.85, 0.95
+# Upstream's reply limit. Reasoning models can spend all of it thinking and return no code;
+# CHIPBENCH_MAX_TOKENS raises it (e.g. 65536) for a configuration study. Default = upstream.
+MAX_TOKENS = int(os.environ.get("CHIPBENCH_MAX_TOKENS", "16384"))
+# Some models wrap the code inside [BEGIN]/[DONE] in a markdown fence, which upstream passes to
+# iverilog. CHIPBENCH_STRIP_FENCES=1 drops ``` lines inside that block. Default = upstream (0).
+STRIP_FENCES = os.environ.get("CHIPBENCH_STRIP_FENCES", "0") == "1"
 MODEL_TIMEOUT = int(os.environ.get("CHIPBENCH_MODEL_TIMEOUT", "600"))
 # Stop retrying before EVAL_TIMEOUT (1200 s) so grading and the export still run.
 CALL_DEADLINE = int(os.environ.get("CHIPBENCH_CALL_DEADLINE", "1000"))
@@ -109,6 +115,8 @@ def extract(resp):
             else:
                 code.append(line)
     if start and end:
+        if STRIP_FENCES:
+            code = [line for line in code if not line.lstrip().startswith("```")]
         out += code
     if not start and not end:
         first = second = found_module = found_end = False

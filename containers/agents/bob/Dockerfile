@@ -17,7 +17,7 @@ RUN curl -fsSL "https://s3.us-south.cloud-object-storage.appdomain.cloud/bob-she
 RUN cat > /opt/agent/install.sh <<'I' && chmod +x /opt/agent/install.sh
 #!/bin/bash
 set -euo pipefail
-for b in node npm npx bob; do [ -e /opt/agent/node/bin/$b ] && ln -sf /opt/agent/node/bin/$b /usr/local/bin/$b || true; done
+/opt/agent/link-node.sh bob
 I
 
 RUN cat > /run.sh <<'E' && chmod +x /run.sh
@@ -27,7 +27,10 @@ export OPENAI_BASE_URL="${OPENAI_BASE_URL:-http://model:4000}"
 export OPENAI_API_KEY="${OPENAI_API_KEY:-sk-proxy}"
 export BOB_ACCEPT_LICENSE=1
 export BOB_TELEMETRY=off
-exec bob --yolo --accept-license "$TASK"
+# The task is bob's stdin, which bob ends with a blank line: as an argument, one
+# over 128 KiB fails exec, and a positional one beginning with "-" is parsed as
+# options.
+exec bob --yolo --accept-license < "$EVAL_TASK_FILE"
 E
 
 ENTRYPOINT ["/run.sh"]

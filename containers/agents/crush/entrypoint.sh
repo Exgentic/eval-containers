@@ -32,4 +32,6 @@ cat > "$XDG_CONFIG_HOME/crush/crush.json" <<CONF
   "options": {"disable_metrics":true,"disable_provider_auto_update":true,"disable_default_providers":true,"disable_notifications":true}
 }
 CONF
-exec crush run -q -m "eval-containers/${DM}" "$TASK"
+# The task is crush's stdin, which crush ends with a blank line: as an argument,
+# one over 128 KiB fails exec, and one beginning with "-" is parsed as options.
+exec crush run -q -m "eval-containers/${DM}" < "$EVAL_TASK_FILE"

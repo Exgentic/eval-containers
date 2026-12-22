@@ -20,13 +20,14 @@
 # shared via /usr/local/bin/run-agent so rule 7's env allow-list has one home.
 #
 # Env-var contract (set by /entrypoint.sh wrapper / the orchestrator):
-#   TASK              agent's task prompt
+#   TASK              agent's task prompt, or EVAL_TASK_FILE: a file holding it
 #   EXPECTED_ANSWER   verifier's ground truth (NOT visible to agent)
 #   TASK_ID           task identifier (verifier/result only — never the agent)
 #   BENCHMARK         benchmark name (for result.json)
 #   AGENT             agent name (for result.json)
 #   MODEL             model name (for result.json)
 #   TIMEOUT           agent wall-clock timeout in seconds
+#   IDLE_TIMEOUT      seconds with no model call before the agent is stopped (default 1800; 0 = off)
 #   OPENAI_API_KEY    read by the in-container gateway in single-container mode
 set -euo pipefail
 
@@ -34,11 +35,34 @@ set -euo pipefail
 # mode), falling back to the bare legacy names (set by compose/k8s), then a
 # default. run-agent reads these from the env it inherits.
 export TIMEOUT="${TIMEOUT:-${EVAL_TIMEOUT:-300}}"
+export IDLE_TIMEOUT="${IDLE_TIMEOUT:-${EVAL_IDLE_TIMEOUT:-1800}}"
+# A bound's setting that is not whole seconds is refused here, on both paths and
+# before the task directory is claimed, so it leaves no attempt (benchmarks
+# rules 14c, 14j). Read as no limit, a bad grading limit would bring back #899.
+if ! [[ "$IDLE_TIMEOUT" =~ ^[0-9]+$ ]]; then
+  echo "run: IDLE_TIMEOUT='$IDLE_TIMEOUT' is not a whole number of seconds" >&2
+  exit 2
+fi
+if [ -n "${VERIFIER_TIMEOUT+set}" ] && ! [[ "$VERIFIER_TIMEOUT" =~ ^[0-9]+$ ]]; then
+  echo "run: VERIFIER_TIMEOUT='$VERIFIER_TIMEOUT' is not a whole number of seconds" >&2
+  exit 2
+fi
 export TASK_ID="${TASK_ID:-${EVAL_TASK_ID:-}}"
 export MODEL="${MODEL:-${EVAL_MODEL:-}}"
 export BENCHMARK="${BENCHMARK:-${EVAL_BENCHMARK:-unknown}}"
 export AGENT="${AGENT:-${EVAL_AGENT:-unknown}}"
-export TASK="${TASK:-}"
+# The task goes on as a file, $EVAL_TASK_FILE, never as an environment variable
+# or argument: Linux refuses any single one over 128 KiB (MAX_ARG_STRLEN), so
+# every exec that carries it fails (126) and the agent never starts. A benchmark
+# hands it over as $TASK, or as the file $EVAL_TASK_FILE when it can be that long
+# (swe-bench-multimodal: prism-2680's issue is 135 KB). The copy is root's, in
+# /var/tmp: the agent owns /tmp and could replace a file there, and a grader may
+# read the task too (browsecomp's judge).
+task=$(mktemp /var/tmp/eval-task.XXXXXX)
+if [ -n "${EVAL_TASK_FILE:-}" ]; then cat "$EVAL_TASK_FILE"; else printf '%s' "${TASK:-}"; fi > "$task"
+chmod 0644 "$task"
+unset TASK
+export EVAL_TASK_FILE=$task
 # When the benchmark declares internet=false, tell the agent explicitly rather
 # than letting it infer network trouble from failed/absent tool calls — without
 # this an agent that hits no internet can spend turns diagnosing or "fixing"
@@ -52,10 +76,7 @@ export TASK="${TASK:-}"
 # web-search, which no network policy can reach, it's the one real (if
 # temporary) mitigation this mechanism provides — agents/RULES.md 21.
 if [ "${EVAL_INTERNET:-}" = "false" ]; then
-  TASK="$TASK
-
-No internet connection is required for this task. Do not try to access the internet in any way."
-  export TASK
+  printf '\n\nNo internet connection is required for this task. Do not try to access the internet in any way.' >> "$EVAL_TASK_FILE"
 fi
 # Defensive fallback (agent uid baked into image at build time).
 id agent &>/dev/null || useradd -m -s /bin/bash -u 1002 agent
@@ -66,7 +87,8 @@ mkdir -p /output/{model,agent,task} /logs/verifier
 lock=/output/agent/.lock
 # awk, not grep: under `pipefail` a grep that matches nothing would fail the
 # assignment, and a run with no EVAL_* at all is empty, not broken (rule 16).
-config=$(env | awk '/^EVAL_/ && !/^EVAL_(OUTPUT_DIR|RUN_ID|FORCE|CLAIM_LEASE)=/' | LC_ALL=C sort)
+# EVAL_TASK_FILE is where this attempt keeps its task, not how the run was launched.
+config=$(env | awk '/^EVAL_/ && !/^EVAL_(OUTPUT_DIR|RUN_ID|FORCE|CLAIM_LEASE|TASK_FILE)=/' | LC_ALL=C sort)
 if [ -f /output/agent/config.env ] && [ "$config" != "$(cat /output/agent/config.env)" ]; then
   echo "run: /output holds a run with a different configuration — use a new EVAL_RUN_ID (rule 23):" >&2
   diff /output/agent/config.env <(printf '%s\n' "$config") >&2 || true
@@ -144,6 +166,9 @@ if [ -f /output/model/traces.jsonl ]; then : > /output/model/traces.jsonl; fi
 printf '%s\n' "$config" > /output/agent/config.env
 chown -R agent:agent /output/agent /tmp 2>/dev/null || true
 chmod 0755 /output /output/agent /output/task /output/model
+# The bounds' marks and records, out of the agent's reach. Emptied like the task
+# directory: /run is the container's own, so a restarted one keeps it.
+rm -rf /run/runner && install -d -m 0700 /run/runner
 
 # Capture run start time for the result writer.
 date -u +%Y-%m-%dT%H:%M:%SZ > /output/agent/.started-at
@@ -163,7 +188,7 @@ if [ -n "${ANTHROPIC_BASE_URL+set}" ]; then
   . /usr/local/bin/start-edge
 
   /usr/local/bin/run-agent || true
-  bash /grade.sh || true
+  /usr/local/bin/run-verifier || true
   exec /usr/local/bin/write-result
 fi
 

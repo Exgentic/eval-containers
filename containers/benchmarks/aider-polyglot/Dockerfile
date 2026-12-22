@@ -306,7 +306,10 @@ cp /output/agent/stdout.log  /output/agent/stdout-1.log  2>/dev/null
 cp /output/agent/stderr.log  /output/agent/stderr-1.log  2>/dev/null
 cp /output/agent/.exit-code  /output/agent/.exit-code-1  2>/dev/null
 echo "grade: first attempt did not pass; retrying with test feedback" >&2
-TASK="$NEXT" /usr/local/bin/run-agent || true
+# As a file, the way the runner hands over every task (agents/RULES.md 2).
+next=$(mktemp) && printf '%s' "$NEXT" > "$next" && chmod 0644 "$next" \
+  || { echo "grade: could not write the retry prompt; no second attempt" >&2; exit 0; }
+EVAL_TASK_FILE="$next" /usr/local/bin/run-agent || true
 grade
 
 # .exit-code now holds attempt 2's status, and the dashboard reads it as "did

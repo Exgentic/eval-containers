@@ -63,6 +63,16 @@ benchmark's `agent: native` is structural (benchmarks/RULES.md 12b).
 {{- if not (empty .Values.storageOverride) -}}
 {{- $over = mergeOverwrite $over (dict "resources" (dict "limits" (dict "ephemeral-storage" (.Values.storageOverride | toString)))) -}}
 {{- end -}}
+{{- /* A run's idleTimeout wins over a preset's, like timeout. A whole number goes
+       as a string, since a merge skips a 0 and would keep the preset's; a
+       fractional one stays a float, for job.yaml to refuse. */ -}}
+{{- $it := .Values.idleTimeout -}}
+{{- if and (not (kindIs "invalid" $it)) (ne (toString $it) "") -}}
+{{- if or (kindIs "int64" $it) (kindIs "int" $it) (and (kindIs "float64" $it) (eq (float64 (int64 $it)) $it)) -}}
+{{- $it = int64 $it | toString -}}
+{{- end -}}
+{{- $over = mergeOverwrite $over (dict "idleTimeout" $it) -}}
+{{- end -}}
 {{- /* A preset's runnerExtraEnv adds to the caller's, merged by name with the
        caller winning: a list merge replaces, which dropped a run's own upstream
        and key, and a repeated name is rejected by server-side apply. */ -}}
@@ -111,6 +121,11 @@ kueue.x-k8s.io/queue-name: {{ . | quote }}
      names are truncated and suffixed with an 8-char sha1 of the full name, so the
      mapping stays deterministic and collision-safe. `trimAll "-."` keeps the
      truncation from ending on a separator, which DNS-1123 also forbids.
+
+     A dataset (Indexed) Job has less room: each pod's hostname is
+     `<name>-<index>`, a DNS label of at most 63, and the API server refuses the
+     Job whose last one, `-<datasetSize-1>`, would not fit (#904). So its bound is
+     63 less that suffix, and a name past it is cut to leave room for the hash.
 
      Call this; never restate it. The name is an interface — a launcher finds
      the Job it just applied by name (the dashboard does, to own the run's
@@ -166,8 +181,12 @@ emptyDir: {}
        considered. The hash is of $raw, not the sanitised form, so two ids that
        sanitise alike still get distinct names. */ -}}
 {{- $s := trimAll "-." (regexReplaceAll "[^a-z0-9.-]+" (lower $raw) "-") -}}
-{{- if gt (len $s) 63 -}}
-{{- printf "%s-%s" (trimAll "-." (trunc 54 $s)) (sha1sum $raw | trunc 8) -}}
+{{- $max := 63 -}}
+{{- if .datasetSize -}}
+{{- $max = sub 63 (len (printf "-%d" (sub (int .datasetSize) 1))) | int -}}
+{{- end -}}
+{{- if gt (len $s) $max -}}
+{{- printf "%s-%s" (trimAll "-." (trunc (sub $max 9 | int) $s)) (sha1sum $raw | trunc 8) -}}
 {{- else -}}
 {{- $s -}}
 {{- end -}}
@@ -192,6 +211,14 @@ emptyDir: {}
 {{- define "eval.runnerImage" -}}
 {{- $ba := ternary (printf "%s-%s--%s" .benchmark .task .agent | lower) (printf "%s--%s" .benchmark .agent) (.perTask | default false) -}}
 {{- if .runnerImageRef }}{{ .runnerImageRef }}{{ else if .flatImages }}{{ .registry }}/{{ include "eval.flat" $ba }}{{ .imageSuffix }}:{{ .runnerTag }}{{ else }}{{ .registry }}/evals/{{ $ba }}:{{ .runnerTag }}{{ end -}}
+{{- end -}}
+
+{{/* eval.verifierImage — the separate-verifier container (values `verifier`), named
+     like the runner image with the agent swapped for `verifier`: the verifier does not
+     depend on the agent, so one image serves every agent. */}}
+{{- define "eval.verifierImage" -}}
+{{- $ba := ternary (printf "%s-%s--verifier" .benchmark .task | lower) (printf "%s--verifier" .benchmark) (.perTask | default false) -}}
+{{- if .verifier.imageRef }}{{ .verifier.imageRef }}{{ else if .flatImages }}{{ .registry }}/{{ include "eval.flat" $ba }}{{ .imageSuffix }}:{{ .runnerTag }}{{ else }}{{ .registry }}/evals/{{ $ba }}:{{ .runnerTag }}{{ end -}}
 {{- end -}}
 
 {{/* eval.outputRoot — where this run writes.

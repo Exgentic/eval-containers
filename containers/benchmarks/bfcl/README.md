@@ -2,13 +2,13 @@
 
 **Status:** Released — model-only native-harness benchmark; a live-run replay fixture (`bfcl-0-native`, azure/FW-GLM-5.2) is recorded and replay-tested (see AUDIT.md).
 
-Berkeley Function Calling Leaderboard — native function-calling, AST-checked.
+Berkeley Function Calling Leaderboard — native function-calling, graded by BFCL's own checkers.
 
 ## At a glance
 
 | Field | Value |
 |-------|-------|
-| Tasks | 1150 |
+| Tasks | 4906 |
 | Environment | shared-env |
 | Internet required | false |
 | Released | no |
@@ -20,18 +20,33 @@ Berkeley Function Calling Leaderboard — native function-calling, AST-checked.
 
 BFCL grades a function call by **AST-checking the model's tool call against a
 list of acceptable argument values** — not by string-matching printed text.
-This image runs BFCL's own harness and AST checker for one task, in native
-function-calling mode, with the model served through the fleet gateway.
+This image runs BFCL's own harness and checkers for one task, in native
+function-calling mode, with the model served through the fleet gateway. The
+request carries `tools` and the grade reads the returned `tool_calls`, so the
+serving stack's tool-call parser is on the graded path.
 
 It is a **model-only** benchmark (like `automationbench`): the harness is the
 agent scaffold. There is no separate agent phase, no user simulator, and no
-bridge — one model turn produces `tool_calls`, which the checker grades.
+bridge.
 
-Scope is the six **non-live, single-turn AST categories**: `simple_python`,
-`simple_java`, `simple_javascript`, `multiple`, `parallel`,
-`parallel_multiple` (1150 tasks). Live, multi-turn, memory, and web-search
-categories are excluded — they require dataset/network state this image does
-not carry.
+Scope is every BFCL scoring category except web search — 4906 tasks, in
+upstream's order, so ids 0–1149 are the six non-live AST categories they
+always were:
+
+| Ids | Categories | Tasks | Graded by |
+|-----|-----------|------:|-----------|
+| 0–1149 | `simple_python`, `simple_java`, `simple_javascript`, `multiple`, `parallel`, `parallel_multiple` | 1150 | AST checker |
+| 1150–1389 | `irrelevance` | 240 | passes when the model makes no call |
+| 1390–2740 | `live_simple`, `live_multiple`, `live_parallel`, `live_parallel_multiple` | 1351 | AST checker, user-contributed functions |
+| 2741–3640 | `live_irrelevance`, `live_relevance` | 900 | no call / at least one call |
+| 3641–4440 | `multi_turn_base`, `multi_turn_miss_func`, `multi_turn_miss_param`, `multi_turn_long_context` | 800 | state and response checks against BFCL's in-process simulated APIs |
+| 4441–4905 | `memory_kv`, `memory_vector`, `memory_rec_sum` | 465 | answer match, after the scenario's prerequisite conversations |
+
+Excluded: `web_search_base` and `web_search_no_snippet` call SerpAPI and fetch
+pages, so they need internet and a paid key; `format_sensitivity` does not
+apply to function-calling models and is not scored. A memory task replays its
+scenario's 5–10 prerequisite conversations first (BFCL's `depends_on`), so it
+costs several times the model calls of the question alone.
 
 ## What the model sees
 
@@ -49,18 +64,29 @@ scrubbed agent — the runner holds it.
    OpenAI-compatible handler (function-calling mode) points at
    `OPENAI_BASE_URL`. BFCL refuses any unregistered `--model`; the gateway
    handle is injected rather than editing the installed package.
-2. It writes `test_case_ids_to_generate.json` for the one task and runs
-   generation in `--run-ids` mode (one model turn → `tool_calls`).
-3. It runs BFCL's evaluation in partial-eval mode: the **AST checker** compares
-   the model's call against the category's possible-value ground truth and
-   writes a per-category score file.
+2. It writes `test_case_ids_to_generate.json` for the one task — plus, for a
+   memory task, the prerequisite conversations it depends on — and runs
+   generation in `--run-ids` mode.
+3. It runs BFCL's evaluation in partial-eval mode: the category's checker
+   grades the model's output against the ground truth and writes a
+   per-category score file.
 
 The reward is that category's `accuracy` — for a single task, `0.0` or `1.0`
-(the checker's own verdict). Any failure is fail-closed to `0`.
+(the checker's own verdict). Any failure is fail-closed to `0`, including a
+model call that raised or ended in `error` or `content_filter`: BFCL records it
+as the response and its relevance checker would pass it, so the runner exits
+non-zero instead and the task reads as errored, not passed. That includes a 400, which may be the gateway refusing
+a parameter as well as the model's context overflowing.
+
+Multi-turn and memory tasks run the model's tool calls against BFCL's simulated
+APIs, which BFCL does by `eval()` of the call. The runner lets through only a
+plain call of a method of those APIs with literal arguments (rule 12d);
+anything else comes back to the model as an execution error. As upstream, any
+method of the task's APIs runs, a `miss_func` tool not yet offered included.
 
 ## Files
 
 - `Dockerfile` — installs BFCL (pinned), builds the task index, bakes the runner
-- `run_bfcl.py` — single-task in-process runner (generation + AST evaluation)
+- `run_bfcl.py` — single-task in-process runner (generation + evaluation)
 - `compose.yaml` — compose file for `eval-containers run bfcl` (extends the shared `compose/runner-native.yaml`)
 - `README.md` — this file

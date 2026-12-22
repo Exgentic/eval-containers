@@ -56,6 +56,8 @@ ENV BENCHMARK={name}
 
 COPY --from=ghcr.io/exgentic/core/test-exact-match:latest /test.sh /grade.sh
 RUN chmod +x /grade.sh
+# The eval image (core/combination.Dockerfile) tightens /grade.sh to 0700 root:root and
+# only root runs it. Don't rely on the agent reading or running it (rule 5).
 
 RUN cat > /entrypoint.sh <<'ENTRY'
 #!/bin/bash

@@ -37,6 +37,10 @@ name = "agent_face"
 path = "agent_face.rs"
 
 [[test]]
+name = "monitor_eval"
+path = "monitor_eval.rs"
+
+[[test]]
 name = "grader"
 path = "grader.rs"
 

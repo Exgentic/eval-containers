@@ -4,6 +4,7 @@
 // wire the call arrived on (rule 4), stream the response back unbuffered
 // (rule 11), and write the exchange as the agent sent it (rules 6-8). The
 // injected upstream credential never enters a record (rule 9).
+// `cat FILE` writes a record back out as JSON lines (catRecord).
 //
 // One static binary with no runtime dependency (rule 15): the same file is a
 // scratch image and a process inside every eval image. Stdlib apart from
@@ -17,6 +18,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log"
 	"net/http"
 	"net/url"
@@ -26,6 +28,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -142,6 +145,13 @@ var (
 	// sniffed: which header, if any, is the operator's to say.
 	costHeader = os.Getenv("EDGE_COST_HEADER")
 	onLimit    = envOr("EDGE_ON_LIMIT", "refuse")
+
+	// A file whose modification time is the last moment a call moved: one
+	// arriving, or a chunk of a reply reaching the agent. Whoever supervises the
+	// agent reads it to tell a long reply, which keeps touching it, from an agent
+	// that has gone quiet. Empty is off; the edge only keeps the time, and what
+	// counts as too quiet is the supervisor's to say.
+	activity = os.Getenv("EDGE_ACTIVITY")
 )
 
 func envOr(k, d string) string {
@@ -578,6 +588,28 @@ func record(c call) {
 	syncRecord()
 }
 
+// catRecord writes the records in path to w as JSON lines, decoded when the name
+// ends .zst as it is written: `cat` lets a reader in the container, which may
+// have no zstd, read a record, live or finished.
+func catRecord(path string, w io.Writer) error {
+	f, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	var r io.Reader = f
+	if strings.HasSuffix(path, ".zst") {
+		d, err := zstd.NewReader(f)
+		if err != nil {
+			return err
+		}
+		defer d.Close()
+		r = d
+	}
+	_, err = io.Copy(w, r)
+	return err
+}
+
 // A zstd block header: last block, raw, empty — the end of a frame.
 var zstdEnd = []byte{1, 0, 0}
 
@@ -614,6 +646,33 @@ func syncRecord() {
 		log.Println("record: sync:", err)
 	}
 	lastSync = time.Now()
+}
+
+// The second the activity file was last touched. A reply can stream hundreds of
+// chunks a second, and the time is read in seconds, so it is written once a
+// second at most.
+var touchedAt atomic.Int64
+var activityFailed atomic.Bool
+
+// touch marks the activity file with the current time, creating it if it is
+// missing. A failure is logged, not fatal: a run must not stop because its
+// supervisor's clock could not be written.
+func touch() {
+	if activity == "" {
+		return
+	}
+	now := time.Now()
+	if old := touchedAt.Load(); old == now.Unix() || !touchedAt.CompareAndSwap(old, now.Unix()) {
+		return
+	}
+	err := os.Chtimes(activity, now, now)
+	if errors.Is(err, fs.ErrNotExist) {
+		err = os.WriteFile(activity, nil, 0o644)
+	}
+	// Once: a path that cannot be written stays so, and would log every second.
+	if err != nil && activityFailed.CompareAndSwap(false, true) {
+		log.Println("activity:", err, "(not logged again)")
+	}
 }
 
 func handle(w http.ResponseWriter, r *http.Request) {
@@ -654,6 +713,10 @@ func handle(w http.ResponseWriter, r *http.Request) {
 	}
 	c.Request, c.Truncated = clip(agentBody)
 
+	// Only a call that goes upstream is the agent working (edge rule 23): one
+	// refused above, for size or a spent cap, would keep an agent that retries
+	// it from ever reading as idle.
+	touch()
 	resp, retries, err := forward(r, upstreamPath, wire, upstreamBody)
 	c.Retries = retries
 	if err != nil {
@@ -701,6 +764,7 @@ func handle(w http.ResponseWriter, r *http.Request) {
 			if flusher != nil {
 				flusher.Flush()
 			}
+			touch()
 		}
 		if rerr != nil {
 			break
@@ -866,6 +930,12 @@ func main() {
 	if len(os.Args) > 1 && os.Args[1] == "health" {
 		os.Exit(probeHealth(listen))
 	}
+	if len(os.Args) == 3 && os.Args[1] == "cat" {
+		if err := catRecord(os.Args[2], os.Stdout); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
 
 	http.HandleFunc("/health", func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write([]byte("ok"))
@@ -873,6 +943,21 @@ func main() {
 
 	if err := configError(); err != nil {
 		log.Fatal(err)
+	}
+	// Made at bring-up, so the launcher can tell an edge that keeps the time
+	// from one that does not (benchmarks rule 14d), but dated at the epoch: only
+	// a forwarded call moves the mark (edge rule 23).
+	if activity != "" {
+		err := os.MkdirAll(filepath.Dir(activity), 0o755)
+		if err == nil {
+			err = os.WriteFile(activity, nil, 0o644)
+		}
+		if err == nil {
+			err = os.Chtimes(activity, time.Unix(0, 0), time.Unix(0, 0))
+		}
+		if err != nil {
+			log.Println("activity:", err)
+		}
 	}
 	http.HandleFunc("/", handle)
 	// Never the upstream: the log sits in /output, which the agent can read.

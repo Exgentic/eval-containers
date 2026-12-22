@@ -39,7 +39,7 @@ Reject the PR if any evidence section is empty.
 ### Image layout
 
 - [ ] `/opt/agent/install.sh` installs the agent CLI exactly once. Used by the combination layer to re-install on top of a benchmark base without rebuilding the agent image from scratch.
-- [ ] `/run.sh` is the agent's command. Reads `TASK` env var (mandatory, per .agents/agents/RULES.md 2), calls the CLI with `--dangerously-skip-permissions` / `--print` / whatever the agent's non-interactive flag is, pipes the answer to stdout.
+- [ ] `/run.sh` is the agent's command. Reads the task from the file `$EVAL_TASK_FILE` (mandatory, per .agents/agents/RULES.md 2) and hands it to the CLI on stdin or as a file, never as one argument, calls the CLI with `--dangerously-skip-permissions` / `--print` / whatever the agent's non-interactive flag is, pipes the answer to stdout.
 - [ ] `/run.sh` routes LLM calls through `ANTHROPIC_BASE_URL` (for Anthropic SDK) or `OPENAI_BASE_URL` (for OpenAI SDK) — NOT a direct-to-provider URL. The eval container only talks to `http://model:4000`.
 - [ ] `ENTRYPOINT ["/run.sh"]` (the standalone agent image works out of the box)
 
