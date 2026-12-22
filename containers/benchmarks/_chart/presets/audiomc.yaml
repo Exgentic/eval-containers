@@ -4,7 +4,9 @@ timeout: '300'
 resources:
   requests:
     cpu: 300m
-    memory: 512Mi
+    # The harness holds the encoded request (up to ~92 MB) and the edge parses
+    # and records it as well; 512Mi sat under that peak.
+    memory: 1Gi
   limits:
     cpu: '1'
     memory: 2Gi

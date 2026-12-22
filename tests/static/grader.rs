@@ -565,6 +565,25 @@ for judged, want, score in [(["true", "true"], "1.0", 1.0),
     assert [s["model"] for s in seen] == ["default", "default"]
     d = json.load(open(f"{sb}/output/task/grading_details.json"))
     assert d["rubric_score"] == score and d["passed"] == (want == "1.0"), d
+    assert d["judge_error"] is False and all(not r["judge_error"] for r in d["results"]), d
+
+# A judge that cannot answer is an outage, not a verdict: 0.0, but flagged and
+# a non-zero exit. A real failure alongside it is still a plain fail.
+g.time.sleep = lambda s: None
+for judged, outage in [([(500, None)] * 5 + [verdict("true")], True),
+                       ([(500, None)] * 5 + [verdict("false")], False)]:
+    seen.clear()
+    replies[:] = list(judged)
+    out = io.StringIO()
+    code = 0
+    with redirect_stdout(out):
+        try:
+            g.main()
+        except SystemExit as e:
+            code = e.code
+    d = json.load(open(f"{sb}/output/task/grading_details.json"))
+    assert out.getvalue().strip() == "0.0" and d["passed"] is False, (judged, out.getvalue())
+    assert d["judge_error"] is outage and code == (3 if outage else 0), (outage, code, d)
 print("ok")
 "#;
     let out = Command::new("python3")

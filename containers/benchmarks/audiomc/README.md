@@ -13,7 +13,7 @@ audio input.
 | Field | Value |
 |-------|-------|
 | Tasks | 452 conversations (3–8 user turns, 47 speakers), 1,712 rubrics |
-| Axes | Inference Memory 132 (41 of them Audio-Cue) · Instruction Retention 120 · Voice Editing 117 · Self Coherence 83 |
+| Axes | Inference Memory 132 (42 of them Audio-Cue) · Instruction Retention 120 · Voice Editing 117 · Self Coherence 83 |
 | Environment | shared-env |
 | Internet required | false |
 | Released | no |
@@ -35,8 +35,8 @@ a transcript does not carry.
 The protocol is fixed-context: the whole conversation up to the final user turn
 is pre-seeded, and only the model's reply to that last turn is graded. In the
 paper's words, "user turns are provided in context as base64-encoded audio
-files, while assistant turns are provided as raw text". No system prompt is
-sent.
+files, while assistant turns are provided as raw text". The paper does not
+mention a system prompt; this harness sends none.
 
 ## Native harness
 
@@ -64,9 +64,10 @@ the harness does the same. One conversation has one.
 The audio is mono 16-bit wav, kept byte-for-byte as upstream ships it: mostly
 48 kHz, with some files at 24, 44.1, 96 and 192 kHz. A request is 12 MB at the
 median and 92 MB at most once base64'd. The image therefore raises the edge's
-request cap to 128 MiB (`EDGE_MAX_REQUEST_BYTES`; the default of 64 MiB would
-refuse 9 conversations). It records each request whole, too
-(`EDGE_MAX_RECORD_BYTES`, also 128 MiB): past the edge's default 8 MiB record
+request cap to 128 MiB (`EVAL_MAX_REQUEST_BYTES`, which `runner/edge-env` maps
+onto the edge's `EDGE_MAX_REQUEST_BYTES`; the default of 64 MiB would refuse 9
+conversations). It records each request whole, too (`EVAL_MAX_RECORD_BYTES`,
+also 128 MiB): past the edge's default 8 MiB record
 cap a request is clipped, and the dashboard cannot show that call.
 
 **The endpoint must accept requests of about 93 MB.** A smaller body limit
@@ -74,13 +75,16 @@ refuses the longest conversations before the model sees them. The harness then
 exits non-zero, so the task is recorded as errored, not scored. On the
 ete-litellm proxy, which caps a request at 50 MB (`HTTP 413`), that is 13 tasks:
 26, 29, 139, 176, 177, 179, 264, 271, 282, 341, 344, 379 and 418. Ten of them
-are Voice Editing. The audio is not resampled to fit.
+are Voice Editing. The audio is not resampled to fit: a plain resampler would alias the speech and
+quietly change what the model hears, so a lossless-or-nothing choice stays with
+the endpoint's limit. The harness and the edge hold a conversation's encoded
+body in memory, hence the chart preset's 1Gi request.
 
 Knobs (runtime env, read by the harness):
 
 | Var | Default | Why |
 |-----|---------|-----|
-| `AUDIOMC_TIMEOUT` | `EVAL_TIMEOUT` − 60 (240) | Per-request seconds, so the request gives up before the harness is killed. |
+| `AUDIOMC_TIMEOUT` | `EVAL_TIMEOUT` − 60 (240) | Per-request seconds, so the request gives up before the harness is killed. Retries share one deadline of `EVAL_TIMEOUT` − 30, so none starts that the launcher would kill. |
 | `AUDIOMC_EXTRA_BODY` | unset | JSON object merged into the request, e.g. a thinking config. The paper reports "(Thinking)" variants of several models, and no spelling of that is portable. |
 
 Set them per run with `docker run -e` (single), a compose override file that
@@ -98,7 +102,16 @@ the final assistant turn. Each rubric item is judged in its own call.
 - **reward = 1.0 iff every rubric item is met**, else 0.0. This is the paper's
   primary metric, APR (Average Pass Rate), once averaged over tasks.
 - The per-rubric fraction, ARS (Average Rubric Score), is recorded with each
-  verdict and explanation in `/output/task/grading_details.json` (the judge log is `/output/task/grading.log`).
+  verdict and explanation in `/output/task/grading_details.json` (the judge log
+  is `/output/task/grading.log`), with the judge model the gateway reported.
+- Rubrics are judged concurrently (4 at a time), each call retried up to 5 times
+  with backoff.
+- **A judge outage is not a verdict.** The launcher marks an attempt errored only
+  from the harness's exit code, so a judge that cannot answer still yields
+  `0.0`. When no rubric actually failed but one could not be judged,
+  `grading_details.json` has `"judge_error": true`, each unjudged rubric carries
+  `judge_error`, and `grade.py` exits non-zero (`grading.log` says so). Filter
+  those tasks out when scoring a run, or rerun them.
 
 **Judge model, a deviation from upstream.** Upstream judges with `o4-mini`.
 Like every other rubric-judged benchmark here, this judge is the run's pinned

@@ -250,6 +250,8 @@ fn the_framework_axis_is_mapped_onto_the_edges_own() {
         "API_KEY_HEADER",
         "MAX_TOKENS",
         "MAX_COST_USD",
+        "MAX_REQUEST_BYTES",
+        "MAX_RECORD_BYTES",
         "PRICE_IN",
         "PRICE_CACHE_READ",
         "PRICE_CACHE_WRITE",

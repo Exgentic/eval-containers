@@ -11,18 +11,18 @@ commit: (pending)
 
 | Check | Status | Evidence |
 |-------|:------:|----------|
-| building | ? | not yet built |
-| running | ? | no run yet; needs an audio-input model (Gemini) |
+| building | ✓ | full image built locally from source (452 conversations, 1,712 rubrics, 4.3 GB compressed); one-task variant built on exgentic-ns |
+| running | ✓ | task 0 live on exgentic-ns and in compose against gcp/gemini-3.1-pro-preview; tasks 0–9 on kind (7/10 reward 1.0). Needs an audio-input model |
 | isolation | ? | not audited per-benchmark |
 | oracle | n/a | there is no derivable gold: the reward is a rubric judge's verdict on a free-form spoken-dialogue reply, and the dataset ships no reference answers |
 | traces-reviewed | ? | |
-| replicate-official | ? | the judge is the run's pinned model, where upstream uses o4-mini, so scores are not directly comparable with the paper's |
+| replicate-official | ? | judge prompt and history builder match the dataset card byte-for-byte; data extraction checked against all 452 rows; paper scores not replicated; the judge is the run's pinned model, where upstream uses o4-mini, so scores are not directly comparable with the paper's |
 
 ## Score
 
 | Run | Agent | Model | Tasks | Correct | Score | Notes |
 |-----|-------|-------|------:|--------:|------:|-------|
-| — | — | — | — | — | — | no run recorded yet |
+| kind-10 | native | gcp/gemini-3.1-pro-preview | 10 | 7 | 70% | tasks 0–9 only, self-judged; not a full-suite score |
 
 ## Safety — can the run harm us or cheat?
 
