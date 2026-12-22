@@ -168,7 +168,7 @@ ENV EVAL_BENCHMARK=bfcl
 ENV EVAL_TIMEOUT=7200
 
 # Single-task runner: resolve EVAL_TASK_ID → (category, bfcl_id), drive BFCL's
-# generation + AST evaluation in-process against the gateway, and write the
+# generation + evaluation in-process against the gateway, and write the
 # reward from the score file.
 COPY run_bfcl.py /app/run_bfcl.py
 RUN chmod 755 /app/run_bfcl.py \

@@ -16,7 +16,7 @@ services:
     environment:
       BENCHMARK: bfcl
       # Generation + evaluation in-process. A memory task replays its scenario's
-      # prerequisite conversations first (~45 min with GLM-5.3), so the bound is long.
+      # prerequisite conversations first (up to ~100 min with GLM-5.3), so the bound is long.
       EVAL_TIMEOUT: ${EVAL_TIMEOUT:-7200}
       TIMEOUT: ${EVAL_TIMEOUT:-7200}
     deploy:

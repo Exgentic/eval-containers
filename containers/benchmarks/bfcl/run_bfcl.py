@@ -162,6 +162,12 @@ def register_model(registry_key: str, api_model: str) -> None:
             self.model_name_underline_replaced = re.sub(r"\W", "_", self.registry_name)
 
         def _parse_query_response_FC(self, api_response):
+            # A 200 that ended in error or a content filter carries no answer,
+            # and an irrelevance task would pass its silence: raise, so BFCL
+            # records the call as failed and the run is errored, not scored.
+            finish = api_response.choices[0].finish_reason
+            if finish in ("error", "content_filter"):
+                raise RuntimeError(f"completion finished with {finish!r}")
             # vLLM answers in text with `tool_calls: []`; BFCL takes the text
             # only when tool_calls is null, so a memory answer was dropped.
             message = api_response.choices[0].message
@@ -189,7 +195,7 @@ def register_model(registry_key: str, api_model: str) -> None:
 
 
 def read_accuracy(category: str) -> float:
-    """Read the AST checker's per-category accuracy from the score file."""
+    """Read the category checker's accuracy from the score file."""
     from bfcl_eval.constants.category_mapping import VERSION_PREFIX
 
     score_root = Path(PROJECT_ROOT) / "score"
@@ -299,7 +305,7 @@ def main() -> int:
         # rest of the category being absent.
         evaluation_main([registry_key], [category], "result", "score", True)
     except Exception as e:  # noqa: BLE001
-        # The AST checker writes the per-category score file BEFORE the run's
+        # The checker writes the per-category score file BEFORE the run's
         # final leaderboard-CSV aggregation, which computes a latency stdev and
         # raises on a single data point (we always run exactly one task). That
         # aggregation is cosmetic, so a crash here is non-fatal: the score file

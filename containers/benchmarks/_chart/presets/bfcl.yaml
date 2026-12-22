@@ -1,7 +1,7 @@
 # Native harness (benchmarks/RULES.md 12b): the agent axis is the benchmark's.
 agent: native
 # Generation + evaluation in-process. A memory task replays its scenario's
-# prerequisite conversations first (~45 min with GLM-5.3), so the bound is long.
+# prerequisite conversations first (up to ~100 min with GLM-5.3), so the bound is long.
 timeout: '7200'
 resources:
   requests:

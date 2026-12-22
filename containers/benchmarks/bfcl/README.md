@@ -73,9 +73,9 @@ scrubbed agent — the runner holds it.
 
 The reward is that category's `accuracy` — for a single task, `0.0` or `1.0`
 (the checker's own verdict). Any failure is fail-closed to `0`, including a
-model call that raised: BFCL records it as the response and its relevance
-checker would pass it, so the runner exits non-zero instead and the task reads
-as errored, not passed. That includes a 400, which may be the gateway refusing
+model call that raised or ended in `error` or `content_filter`: BFCL records it
+as the response and its relevance checker would pass it, so the runner exits
+non-zero instead and the task reads as errored, not passed. That includes a 400, which may be the gateway refusing
 a parameter as well as the model's context overflowing.
 
 Multi-turn and memory tasks run the model's tool calls against BFCL's simulated
