@@ -547,6 +547,15 @@ jobs:
               '[.[] as $p | $as[] as $a | {b:$p.b, a:$a, task:$p.task, kind:$p.kind}]')
             combos=$(printf '%s\n%s' "$shared" "$ptc" | jq -cs 'add')
           fi
+          # GHCR refuses a repository path over 160 characters with a bare "bad
+          # request" on the manifest push, so a pair whose name is longer cannot be
+          # published under any input (delivery/RULES.md 14b, 17): drop it here,
+          # by name, rather than fail every release that tries it.
+          combo_path='"'"${REGISTRY#*/}"'/evals/\(.b)\(if .task == "" then "" else "-" + (.task | ascii_downcase) end)--\(.a)"'
+          jq -r ".[] | $combo_path | select(length > 160)" <<< "$combos" | while read -r n; do
+            echo "::warning::not built: $n is ${#n} characters, over GHCR's 160"
+          done
+          combos=$(jq -c "[.[] | select(($combo_path | length) <= 160)]" <<< "$combos")
           # Channel run: keep the combos that moved. Two ways a pair moves:
           #  - a parent moved (below) — the only way a never-published pair is
           #    built, since whether to publish one is a lineup decision;
