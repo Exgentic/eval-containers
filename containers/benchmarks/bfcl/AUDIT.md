@@ -1,7 +1,7 @@
 ---
 benchmark: bfcl
-host: —
-commit: (pending)
+host: laptop (macOS arm64; docker arm64 + amd64) via CB LiteLLM
+commit: 2eb90cd7
 ---
 # Audit — bfcl
 
@@ -28,16 +28,18 @@ multi-turn, and memory were always in BFCL's own package, so they needed only
 the task map, plus — for memory — running the question's prerequisite
 conversations first. Ids 0–1149 are unchanged. Web search calls SerpAPI and
 fetches pages, so it would need internet and a paid key. Review of that change
-found two paths to close: an inference error that BFCL records as the response
-passes an irrelevance task (the runner now fails closed), and BFCL `eval()`s
-multi-turn tool calls, so a model could run code (see no-code-execution).
+found four paths to close: a failed model call that BFCL records as the
+response passes an irrelevance task (the runner now fails closed); BFCL
+`eval()`s multi-turn tool calls, so a model could run code (see
+no-code-execution); a model name with `@`, `+` or a space broke every
+multi-turn tool call; and vLLM's `tool_calls: []` dropped a memory answer.
 
 ## Validity — is the score real?
 
 | Check | Status | Evidence |
 |-------|:------:|----------|
 | building | ✓ | builds locally (docker, arm64 and amd64): CPU-only torch + `bfcl_eval` + `soundfile`; `/tasks/all.jsonl` = 4906 rows from BFCL's own loader with every per-category count asserted, mode 600 root; `all-MiniLM-L6-v2` baked at a pinned revision, and on both arches the `memory_vector` backend loads and embeds with `--network none`. On aarch64 `faiss` probes `numpy.distutils` (gone in Python 3.12) and fails to import; `run_bfcl.py` sets `FAISS_OPT_LEVEL=generic` there, which skips the probe |
-| running | ✓ | live compose run, tasks 0–9 (`simple_python`), agent `native`, model `azure/FW-GLM-5.2` via the ete gateway: **10/10** graded `reward=1.0` by BFCL's AST checker, runner exit 0 each. With `underscore_to_dot=False` the five dotted-name tasks (1 `math.factorial`, 2 `math.hypot`, 3 `algebra.quadratic_roots`, 8 `geometry.area_circle`, 9 `geometry.calculate_area_circle`) failed on the name only; `underscore_to_dot=True` recovered them → 5/10 → 10/10. New categories, through the same runner on a laptop against CB LiteLLM (`rits/zai-org/glm-5-3`): one task each of `irrelevance`, `live_simple`, `live_relevance` and all four `multi_turn_*` graded 1.0; `live_irrelevance_0-0-0` graded 0.0 on a real miss (the model called `requests.get` where no function fits). Memory runs its scenario's prerequisite chain first: `memory_kv` question 0 of `customer` = 10 prerequisite conversations then the question. Full sweep, same runner and gateway, DeepSeek-V4.1-Flash and GLM-5.3: every non-memory id plus the first memory question of each scenario per backend (4456 tasks each); no result file carries a caught inference error, and the only errored task is GLM's `multi_turn_miss_func_11`, three times past the sweep's 30-minute per-task cap: on its later turns GLM sometimes writes a 10–20k-token reply (one took 239 s), though four replays of that turn each took under 25 s. In the AST categories a decoder failure is always the model asking for a missing value in plain text — no tool-call markup leaked into content for either model. The final amd64 image, one task per category with DeepSeek: 18/20, the two misses the same tasks the sweep missed. |
+| running | ✓ | live compose run, tasks 0–9 (`simple_python`), agent `native`, model `azure/FW-GLM-5.2` via the ete gateway: **10/10** graded `reward=1.0` by BFCL's AST checker, runner exit 0 each. With `underscore_to_dot=False` the five dotted-name tasks (1 `math.factorial`, 2 `math.hypot`, 3 `algebra.quadratic_roots`, 8 `geometry.area_circle`, 9 `geometry.calculate_area_circle`) failed on the name only; `underscore_to_dot=True` recovered them → 5/10 → 10/10. New categories, through the same runner on a laptop against CB LiteLLM (`rits/zai-org/glm-5-3`): one task each of `irrelevance`, `live_simple`, `live_relevance` and all four `multi_turn_*` graded 1.0; `live_irrelevance_0-0-0` graded 0.0 on a real miss (the model called `requests.get` where no function fits). Memory runs its scenario's prerequisite chain first: `memory_kv` question 0 of `customer` = 10 prerequisite conversations then the question. Full sweep, same runner and gateway, DeepSeek-V4.1-Flash and GLM-5.3: every non-memory id plus the first memory question of each scenario per backend (4456 tasks each); no result file carries a caught inference error, and the only errored task is GLM's `multi_turn_miss_func_11`, three times past the sweep's 30-minute cap on a non-memory task: on its later turns GLM sometimes writes a 10–20k-token reply (one took 239 s), though four replays of that turn each took under 25 s. In the AST categories a decoder failure is always the model asking for a missing value in plain text — no tool-call markup leaked into content for either model. The final amd64 image, one task per category with DeepSeek: 18/20, the two misses the same tasks the sweep missed. |
 | isolation | ? | not audited per-benchmark |
 | oracle | n/a | grading is intrinsic to the harness run — there is no separate `EXPECTED_ANSWER` a derived oracle can supply; the AST checker is the gold. Determinism is instead evidenced by a live run + the pinned harness/data/checker commit. |
 | traces-reviewed | ✓ | recorded gateway span (`bfcl-0-native.traces.jsonl`) reviewed: input = the task prompt, output = the native tool call the AST checker graded 1.0; secret-scanned clean (gitleaks, `.github/.gitleaks.toml`) |
@@ -77,7 +79,7 @@ multi-turn tool calls, so a model could run code (see no-code-execution).
 |--------|-------|
 | build | ? |
 | grade | ? |
-| end-to-end | CB LiteLLM, ~24 tasks at once (median / max): single-turn 6–7 s / 621 s; multi-turn DeepSeek 28 s / 364 s, GLM-5.3 56 s / 1118 s; memory (prerequisite chain + question) DeepSeek 12 min / 40 min, GLM-5.3 31 min / 99 min |
+| end-to-end | CB LiteLLM, ~24 tasks at once (median / max): single-turn 6–7 s / 621 s; multi-turn DeepSeek 28 s / 364 s, GLM-5.3 56 s / 1118 s; memory (prerequisite chain + question; the 15 sampled questions) DeepSeek 12 min / 40 min, GLM-5.3 31 min / 99 min — 83% of the 7200 s bound |
 
 ## Cost
 
