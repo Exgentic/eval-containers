@@ -43,6 +43,9 @@ docker build -q --load -t eval-e2e/mock:latest "$ROOT/containers/agents/mock" >/
 # Dockerfile runs go vet and go test, so this builds and checks it in one step.
 docker build -q --load -t eval-e2e/edge:latest "$ROOT/containers/core/edge" >/dev/null ||
   { echo "edge build failed"; exit 1; }
+# From source as well, for the same reason: gosu and agentns come from GOSU_IMAGE.
+docker build -q --load -t eval-e2e/gosu:latest "$ROOT/containers/core/gosu" >/dev/null ||
+  { echo "gosu build failed"; exit 1; }
 # From source too: only benchmarks on containers/PUBLIC_BENCHMARKS are
 # published, so ghcr refuses an anonymous pull of agents-smoke (403).
 docker build -q --load -t eval-e2e/agents-smoke:latest "$ROOT/containers/benchmarks/agents-smoke" >/dev/null ||
@@ -54,6 +57,7 @@ docker build -q --load -t eval-e2e/eval:latest \
   --build-arg BENCHMARK_IMAGE=eval-e2e/agents-smoke:latest \
   --build-arg AGENT_IMAGE=eval-e2e/mock:latest \
   --build-arg EDGE_IMAGE=eval-e2e/edge:latest \
+  --build-arg GOSU_IMAGE=eval-e2e/gosu:latest \
   "$ROOT/containers/core" >/dev/null || { echo "combination build failed"; exit 1; }
 
 step "create cluster"

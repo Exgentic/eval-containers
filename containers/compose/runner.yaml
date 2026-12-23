@@ -56,6 +56,10 @@ services:
       EVAL_AGENT_REASONING_EFFORT: ${EVAL_AGENT_REASONING_EFFORT:-}
       # Optional; the model's context window in tokens (empty → agent's own).
       EVAL_MODEL_CONTEXT_WINDOW: ${EVAL_MODEL_CONTEXT_WINDOW:-}
+      # EVAL_AGENT_NETNS stays unset, which outside a Kubernetes pod is off: the
+      # agent's network here is `internal: true` already (benchmarks rule 24d),
+      # so it shares the runner's. A pod has no such network, so there run-agent
+      # turns it on unless the chart's agentNetns adds EVAL_AGENT_NETNS=false.
       BENCHMARK: ${EVAL_BENCHMARK:-aime}
       AGENT: ${EVAL_AGENT:-claude-code}
       # Client-facing handle the agent actually sees (run-agent passes MODEL,
