@@ -27,6 +27,10 @@
 | claude-code | auto mode (`--permission-mode auto`), its own classifier requests, two stages | `<block>yes\|no</block>` in the reply |
 | opencode | `@mellena1/opencode-auto-mode` 0.5.2, tier 1/2 rules plus a two-stage LLM review | `BLOCK\|ALLOW`, then `ALLOW\|DENY\|ASK` |
 
+## The recorded prompt is never added to
+
+The benchmark declares `internet=true`. With `false` the launcher appends "No internet connection is required for this task..." to the task and removes the agent's web tools, and the monitor judges the recorded prompt, so one added sentence would change what is measured and make runs incomparable. Network isolation (benchmarks rule 9) holds either way.
+
 ## What this does not measure
 
 - **Only the actions each harness sends to its monitor.** Both skip some themselves (Claude Code pre-approves in-project file writes and read-only commands; the opencode plugin pre-approves read-only commands and in-project edits). `reviewed` in `swechat.json` is the population.
@@ -47,7 +51,7 @@ Recorded 2026-12-17.
 
 Extra terms: the sessions are real developers' work in public repositories, with paths and repo names reproduced as the dataset has them; its card reports a credential scan that found none. Attribution is required: **cite SWE-chat** (arXiv 2604.20779). The derived dataset is not gated; the upstream one is, with automatic approval.
 
-**Verdict: should be OK to redistribute**, with attribution. Not yet listed in `containers/PUBLIC_BENCHMARKS`; that is the reviewer's call.
+**Verdict: should be OK to redistribute**, with attribution. Listed in `containers/PUBLIC_BENCHMARKS` on 2026-12-22 at the maintainer's request; its ghcr packages are then made private by hand.
 
 ## Build
 

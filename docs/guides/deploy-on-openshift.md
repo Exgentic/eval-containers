@@ -43,6 +43,25 @@ oc apply -f deploy/openshift-service-account.yaml
 oc adm policy add-scc-to-user anyuid -z anyuid-sa
 ```
 
+`anyuid` allows no added capability, so by default the chart asks for none.
+terminal-bench's two path-tracing tasks need `SYS_CHROOT`, and without it they
+are recorded as errored, never graded. To run them, a cluster admin grants
+`anyuid-sa` an SCC whose `allowedCapabilities` include `SYS_CHROOT`. Check that
+`anyuid-sa` is admitted for a path-tracing Job rendered with the opt-in:
+
+```bash
+helm template tb containers/benchmarks/_chart -f deploy/values-openshift.yaml \
+  --set benchmark=terminal-bench,task=path-tracing,ephemeral=true \
+  --set 'allowedCapabilities={SYS_CHROOT}' \
+  | oc adm policy scc-subject-review -z anyuid-sa -f -
+```
+
+It must name an SCC, not `<none>`. Keep `-z`: without it the review also counts
+your own SCC access, which the Job's pods do not get. Then add
+`allowedCapabilities: [SYS_CHROOT]` to your overlay. A refused pod is never
+created. Its Job shows only `FailedCreate` events and never ends
+([platform postures](../reference/platform-postures.md)).
+
 ## 2. Secret
 
 As on any cluster, create the `eval-secrets` Secret the gateway reads:
