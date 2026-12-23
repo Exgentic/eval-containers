@@ -260,6 +260,21 @@ answer, and any attached files from `EVAL_TASK_ID` alone
     dispatch runs skip it. Name the rules you checked in the pull request
     description (`.agents/contributing/RULES.md`).
 
+13. **Give the analysis agent its benchmark summary.** The dashboard's
+    analysis report describes each benchmark from
+    `report/benchmarks.json` in `Exgentic/dashboard`, and `/results` reads the
+    same file for the category line under the benchmark's name. A benchmark with
+    no entry shows "No curated description is available" in its reports. This
+    lives in another repository, so it is a second pull request, opened once
+    this one is merged. Add one entry for **each** variant you ship (the report
+    matches a key by family prefix, but `/results` matches exactly): a
+    `category`, a `description` (what the agent must do and how it is graded,
+    taken from this benchmark's README) and an `example` (one real task as the
+    agent receives it, from `EVAL_TASK_PROMPT`). The dashboard's
+    `.claude/skills/new-benchmark/SKILL.md` has the exact format and the
+    command that lists benchmarks still missing an entry. Link the dashboard
+    pull request from this one's description.
+
 ## Rules served
 
 - `.agents/benchmarks/RULES.md:1-29` — the
