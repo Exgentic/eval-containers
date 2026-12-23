@@ -55,7 +55,7 @@ fn the_launcher_hands_the_switch_and_the_hook_to_the_agent() {
     );
     let run_agent = read("containers/core/runner/run-agent");
     let hook = run_agent.find("/opt/replay/start").unwrap();
-    let launch = run_agent.find("gosu agent env -i").unwrap();
+    let launch = run_agent.find("\"${drop[@]}\" env -i").unwrap();
     assert!(
         hook < launch,
         "run-agent must source the replay hook before it launches the agent"

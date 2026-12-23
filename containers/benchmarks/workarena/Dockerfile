@@ -18,6 +18,9 @@ LABEL eval.benchmark.tasks="682"
 LABEL eval.benchmark.env="shared-env"
 LABEL eval.benchmark.internet="false"
 ENV EVAL_INTERNET=false
+# The agent works in a live ServiceNow instance, a remote host, so it keeps the
+# runner's network (benchmarks rule 9).
+ENV EVAL_AGENT_NETWORK=runner
 LABEL eval.benchmark.url="https://github.com/ServiceNow/WorkArena"
 LABEL eval.benchmark.paper="https://arxiv.org/abs/2403.07718"
 

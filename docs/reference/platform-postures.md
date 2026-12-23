@@ -156,8 +156,11 @@ references it, and `gosu agent getent hosts pypi.org` resolves. Five benchmark
 agent could fetch the public `canonical_solution`.
 
 Implementing it as written would demand `CAP_NET_ADMIN`, which `restricted` and
-PSA `restricted` both deny. K8s mode meets rule 9 by a different route (rule 8:
-the runner holds no credentials, so direct egress fails auth).
+PSA `restricted` both deny. K8s mode meets rule 9 by a different route (rule 24d):
+the runner starts the agent in a user and network namespace of its own, which needs
+a seccomp profile that allows user namespaces. `RuntimeDefault`, and so PSA
+`restricted`, does not; there the agent keeps the pod's network, and its
+`agent/result.json` records `"network": "runner"`.
 
 ## Verification status
 

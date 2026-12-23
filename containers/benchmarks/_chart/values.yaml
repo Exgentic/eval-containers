@@ -103,6 +103,15 @@ timeoutOverride: ""
 # directory recorded before this setting existed still resumes (output rule 23
 # compares every EVAL_* the run was given).
 idleTimeout: ""
+# Offline (EVAL_INTERNET=false), run the agent in a network of its own: loopback
+# only, through which it reaches the edge and nothing else (benchmarks rule 9,
+# 24d). A pod shares one network, and no NetworkPolicy reaches one container, so
+# this is what stops the agent's egress here. run-agent turns it on in any pod;
+# false adds EVAL_AGENT_NETNS=false to the Job, and true adds nothing, so a run
+# directory recorded before it existed still resumes (output rule 23). Where the
+# cluster's seccomp profile refuses the namespace, the agent keeps the pod's
+# network and its result says so.
+agentNetns: true
 # Overrides a preset's `resources.limits.memory` for this run
 # (`--set memoryOverride=16Gi`). Plain `--set resources.limits.memory=` cannot win,
 # for the same reason `timeout` couldn't: a preset is mergeOverwrite'd on top of

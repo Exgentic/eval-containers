@@ -95,6 +95,20 @@ detected.
 | Variable | Meaning | Default |
 |---|---|---|
 | `EVAL_INTERNET` | Set to `"false"` when this benchmark's task does not need internet access | unset (web tools stay enabled) |
+| `EVAL_AGENT_PORTS` | Offline, the runner-loopback ports the agent's own network reaches besides the edge's, space-separated (handbook's MCP proxy, `8000`) | unset |
+| `EVAL_AGENT_NETWORK` | `runner` keeps the agent on the runner's network when the benchmark's sidecars or services reach it by name or are reached by it (osworld-verified-offline, webarena) | unset (its own, where the orchestrator asks) |
+
+In a Kubernetes pod (`KUBERNETES_SERVICE_HOST` set) the agent gets a network of
+its own unless `EVAL_AGENT_NETNS=false`, which the chart adds when `agentNetns`
+is off; elsewhere only `EVAL_AGENT_NETNS=true` asks for it. Compose leaves it
+unset, as its agent network is `internal: true` already. Offline, the agent runs in a
+network namespace of its own whose loopback reaches only the edge, the replay
+shim when the benchmark has one, and `EVAL_AGENT_PORTS`. Where the pod cannot give
+it the namespace (a seccomp profile that denies `unshare`, a base URL off the
+runner's loopback), the agent keeps the runner's network, and with it the
+internet, with a warning; `agent/result.json` records which it had
+(`"network": "own"` or `"runner"`). Any other failure to start it there (a bad
+`EVAL_AGENT_PORTS`, a full namespace quota) errors the attempt instead.
 
 `EVAL_INTERNET` is **not a runtime knob** — it is baked into a benchmark's image
 via `ENV`, mirroring that benchmark's `eval.benchmark.internet` label, because
@@ -102,11 +116,12 @@ internet policy is a fixed property of the benchmark, not a per-run axis (same
 reasoning as `EVAL_BENCHMARK`). Setting it on the CLI has no effect; a benchmark
 that ships the `ENV` carries the policy on every surface automatically.
 
-**The agent has no internet access by default on every benchmark**, `EVAL_INTERNET`
-notwithstanding: [benchmarks/RULES.md rule 9](../../.agents/benchmarks/RULES.md)
-blocks raw outbound access unconditionally (`internal: true` compose network /
-`iptables` on the standalone bundle / credential isolation on k8s) — this
-already covers a raw-socket tool like `WebFetch`, regardless of `EVAL_INTERNET`.
+**The agent has no internet access by default**:
+[benchmarks/RULES.md rule 9](../../.agents/benchmarks/RULES.md) blocks raw outbound
+access on every benchmark that does not require internet (`internal: true` compose
+network / `iptables` on the standalone bundle / on k8s the agent's own network
+namespace, except where rule 24d records it cannot) — this already covers a
+raw-socket tool like `WebFetch`, whatever the agent does with `EVAL_INTERNET`.
 What `EVAL_INTERNET=false` adds on top, for a **supporting agent**, is two
 things that make the *agent's own behavior* match that reality instead of
 fighting it:
@@ -129,8 +144,8 @@ fighting it:
 Supported agents: **claude-code, claude-code-rtk**. Selecting a benchmark that
 declares `EVAL_INTERNET=false` with any other agent **warns** (the run still
 completes) rather than silently saying nothing — the pairing is still valid,
-since network isolation (rule 9) holds regardless of agent support; the agent
+since network isolation (rule 9) does not depend on agent support; the agent
 just doesn't get the explicit no-internet note or the pruned tool list. Warn,
-not fail, because the run is still correctly isolated, and most of the fleet's
+not fail, because the run's isolation is the same either way, and most of the fleet's
 agents don't support this yet — most `EVAL_INTERNET=false` benchmarks are
 routinely run with unsupported agents today.

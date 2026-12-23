@@ -15,12 +15,13 @@
 #   BENCHMARK_IMAGE       — source benchmark image
 #   AGENT_IMAGE           — source agent image (provides /opt/agent/)
 #   AGENT_VERSION         — pinned upstream CLI version (recorded in version.json)
-#   GOSU_IMAGE            — core/gosu (drop-privileges helper; used in all modes)
+#   GOSU_IMAGE            — core/gosu (drop-privileges helpers gosu + agentns; all modes)
 #
 # Path layout in the lean base:
 #   /opt/agent/                      COPY'd from AGENT_IMAGE
 #   /run.sh                          agent launch script (image root, not /opt/agent/)
 #   /usr/local/bin/gosu              from GOSU_IMAGE (drop to agent uid)
+#   /usr/local/sbin/agentns          from GOSU_IMAGE (the same, in the agent's own network)
 #   /usr/local/bin/run               framework launcher (runner sequence / single-image)
 #   /usr/local/bin/run-agent         shared agent launcher (rule 7 allow-list, one home)
 #   /usr/local/bin/start-edge        shared edge bring-up (edge rules 1/6/10, one home)
@@ -76,6 +77,10 @@ RUN AGENT_VERSION="${AGENT_VERSION:-$(cat /opt/agent/VERSION 2>/dev/null)}" \
 # agent. process-compose is NOT copied here — it is a single-container-only
 # orchestrator and ships only in the -standalone bundle.
 COPY --link --from=gosu /bundle/bin/gosu /usr/local/bin/gosu
+# agentns does the same into a network of the agent's own, when the eval is offline
+# and the orchestrator asks (run-agent, benchmarks/RULES.md 9). Only root's run does
+# anything: it starts a helper as the agent, which must exec it too.
+COPY --link --from=gosu /bundle/bin/agentns /usr/local/sbin/agentns
 
 # Root-owned 0700: agent uid 1002 cannot traverse it, so the upstream
 # credential the edge holds is unreadable by the agent (RULES 5).
@@ -105,6 +110,7 @@ COPY --link entrypoint/reap-sidecars         /usr/local/bin/reap-sidecars
 # Tighten perms. /root stays 0700 by default (root-only task data); the helpers
 # are made executable here.
 RUN chmod 0755 /usr/local/bin/gosu \
+ && chown root:root /usr/local/sbin/agentns && chmod 0755 /usr/local/sbin/agentns \
  && chmod +x /usr/local/bin/run \
               /usr/local/bin/run-agent \
               /usr/local/bin/start-edge \

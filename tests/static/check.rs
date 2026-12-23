@@ -2442,6 +2442,174 @@ printf '%s\0' "$m"; cat "$EVAL_TASK_FILE""#,
     );
 }
 
+/// Offline, run-agent starts the agent in a network of its own through agentns
+/// in a Kubernetes pod, unless the chart turns it off (EVAL_AGENT_NETNS=false), and
+/// when the benchmark has not kept it on the runner's (benchmarks/RULES.md 9, 24d):
+/// every base URL's port and each of EVAL_AGENT_PORTS is bridged, and what a KILL left
+/// of the agent is reaped. Online, with EVAL_AGENT_NETWORK=runner, outside a pod,
+/// turned off, with a base URL off the runner's loopback, or where the platform
+/// refuses the namespace, gosu launches it as before. Only the jailed launch leaves the mark write-result records.
+#[test]
+fn run_agent_gives_an_offline_agent_a_network_of_its_own() {
+    let sb = std::env::temp_dir().join(format!("ec-run-agent-netns-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&sb);
+    fs::create_dir_all(sb.join("output/agent")).unwrap();
+    fs::create_dir_all(sb.join("bin")).unwrap();
+    let root = sb.to_str().unwrap();
+    let script = fs::read_to_string(repo_root().join("containers/core/runner/run-agent"))
+        .unwrap()
+        .replace("/output/", &format!("{root}/output/"))
+        .replace("/opt/agent/native", &format!("{root}/native"))
+        .replace("/run/runner", &format!("{root}/runner"))
+        .replace("/usr/local/sbin/agentns", &format!("{root}/bin/agentns"))
+        .replace("/run.sh", &format!("{root}/run.sh"));
+    fs::write(sb.join("run-agent"), script).unwrap();
+    // Each launcher logs how it was called, then runs what it is given.
+    let agentns = format!(
+        r#"echo "agentns $*" >> {root}/calls
+[ "$1" = reap ] && exit 0
+[ -f {root}/probe ] && {{ echo "agentns: cannot create the agent's network namespace: operation not permitted" >&2; exit $(cat {root}/probe); }}
+while [ "$1" != -- ]; do shift; done; shift; exec "$@""#
+    );
+    let gosu = format!(r#"echo gosu >> {root}/calls; shift; exec "$@""#);
+    for (file, body) in [
+        ("bin/timeout", "shift 3; exec \"$@\""),
+        ("bin/gosu", gosu.as_str()),
+        ("bin/agentns", agentns.as_str()),
+        ("bin/id", "echo 1002"),
+        ("run.sh", "exit 0"),
+    ] {
+        fs::write(sb.join(file), format!("#!/bin/bash\n{body}\n")).unwrap();
+        std::process::Command::new("chmod")
+            .arg("+x")
+            .arg(sb.join(file))
+            .status()
+            .unwrap();
+    }
+    let offline = [
+        ("EVAL_INTERNET", "false"),
+        ("KUBERNETES_SERVICE_HOST", "172.21.0.1"),
+        ("EVAL_AGENT_PORTS", "8000"),
+        ("ANTHROPIC_BASE_URL", "http://localhost:4100/anthropic"),
+        ("OPENAI_BASE_URL", "http://127.0.0.1:4101/openai/v1"),
+        ("GOOGLE_GEMINI_BASE_URL", "http://localhost:4100/genai"),
+    ];
+    // The launchers' calls, run-agent's stderr, and whether it left the mark;
+    // `probe` is the exit status the probe fails with.
+    let run_as = |change: &[(&str, &str)], probe: Option<u8>| {
+        let _ = fs::remove_file(sb.join("calls"));
+        let _ = fs::remove_file(sb.join("probe"));
+        let _ = fs::remove_file(sb.join("output/agent/.exit-code"));
+        if let Some(code) = probe {
+            fs::write(sb.join("probe"), code.to_string()).unwrap();
+        }
+        let mut env: BTreeMap<&str, &str> = offline.into_iter().collect();
+        for &(k, v) in change {
+            env.insert(k, v);
+        }
+        let out = std::process::Command::new("bash")
+            .arg(sb.join("run-agent"))
+            .env_clear()
+            .env("PATH", format!("{root}/bin:/usr/bin:/bin"))
+            .env("IDLE_TIMEOUT", "0")
+            .envs(env.into_iter().filter(|(_, v)| !v.is_empty()))
+            .output()
+            .expect("run run-agent");
+        let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
+        let calls = fs::read_to_string(sb.join("calls")).unwrap_or_default();
+        (
+            out.status.code(),
+            calls,
+            stderr,
+            sb.join("runner/netns").exists(),
+        )
+    };
+    let run = |change: &[(&str, &str)], probe: Option<u8>| {
+        let (code, calls, stderr, mark) = run_as(change, probe);
+        assert_eq!(code, Some(0), "run-agent failed: {stderr}");
+        (calls, stderr, mark)
+    };
+
+    let (calls, _, mark) = run(&[], None);
+    let jail = "agentns -p 8000 -p 4101 -p 4100 -p 4100 -u agent --";
+    assert!(
+        calls.starts_with(&format!("{jail} true\n{jail} env -i "))
+            && calls.ends_with("\nagentns reap -u 1002\n")
+            && !calls.contains("gosu")
+            && mark,
+        "offline, run-agent must probe agentns, launch the agent through it with the \
+         edge's and EVAL_AGENT_PORTS' ports, reap by the uid it resolved before, and mark \
+         it:\n{calls}"
+    );
+    for (change, why) in [
+        (&[("EVAL_INTERNET", "true")][..], "online"),
+        (&[("EVAL_INTERNET", "")][..], "without EVAL_INTERNET=false"),
+        (
+            &[("EVAL_AGENT_NETWORK", "runner")][..],
+            "with EVAL_AGENT_NETWORK=runner",
+        ),
+        (&[("KUBERNETES_SERVICE_HOST", "")][..], "outside a pod"),
+        (
+            &[("EVAL_AGENT_NETNS", "false")][..],
+            "when the chart turns it off",
+        ),
+    ] {
+        let (calls, _, mark) = run(change, None);
+        assert!(
+            calls == "gosu\n" && !mark,
+            "{why}, the agent keeps the runner's network (gosu, no mark):\n{calls}"
+        );
+    }
+    let (calls, stderr, mark) = run(&[("OPENAI_BASE_URL", "http://gateway:4000/v1")], None);
+    assert!(
+        calls == "gosu\n" && !mark && stderr.contains("not a port on the runner's loopback"),
+        "a base URL off the runner's loopback cannot be bridged: gosu, with a warning:\n{calls}{stderr}"
+    );
+    let (calls, stderr, mark) = run(&[], Some(77));
+    assert!(
+        calls.ends_with("-- true\ngosu\n")
+            && !mark
+            && stderr.contains("no network of its own for the agent (cannot create"),
+        "where the platform refuses the namespace (77), the agent keeps the runner's network, \
+         with a warning that says why:\n{calls}{stderr}"
+    );
+    let (code, calls, stderr, mark) = run_as(&[], Some(70));
+    let recorded = fs::read_to_string(sb.join("output/agent/.exit-code")).unwrap_or_default();
+    assert!(
+        code == Some(70)
+            && calls.ends_with("-- true\n")
+            && !calls.contains("gosu")
+            && !mark
+            && recorded == "70"
+            && stderr.contains("cannot start the agent in a network of its own"),
+        "any other failure of the probe must error the attempt (70), not start an offline \
+         agent on the runner's network:\n{calls}{stderr}"
+    );
+    let _ = fs::remove_dir_all(&sb);
+
+    let read = |p: &str| fs::read_to_string(repo_root().join(p)).unwrap();
+    let wr = read("containers/core/runner/write-result");
+    assert!(
+        wr.contains("[ -f /run/runner/netns ] && NETWORK=own")
+            && wr.contains(r#","network":"%s"}"#),
+        "write-result must record the agent's network in agent/result.json"
+    );
+    assert!(
+        read("containers/benchmarks/_chart/values.yaml").contains("\nagentNetns: true\n")
+            && read("containers/benchmarks/_chart/templates/job.yaml")
+                .contains("{{- if not $v.agentNetns }}\n            - { name: EVAL_AGENT_NETNS,            value: \"false\" }")
+            && !read("containers/compose/runner.yaml").contains("EVAL_AGENT_NETNS:"),
+        "the chart must add EVAL_AGENT_NETNS=false only to turn the agent's own network \
+         off (agentNetns), and compose, whose agent network is internal already, must not \
+         set it (rule 24b keeps both envs in step)"
+    );
+    assert!(
+        read("containers/core/combination.Dockerfile")
+            .contains("COPY --link --from=gosu /bundle/bin/agentns /usr/local/sbin/agentns"),
+        "the lean base must ship agentns where run-agent calls it"
+    );
+}
+
 /// BrowseComp's judge shows the model the question: from the runner's task
 /// file, or from `$TASK` when the benchmark image grades on its own (its
 /// default command), with no runner to write the file.

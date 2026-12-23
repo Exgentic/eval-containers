@@ -35,6 +35,7 @@ in the chart. Per-run axes arrive via `--set` (or the CLI). See
 | `reasoningEffort` | `""` | `--agent-reasoning-effort` |
 | `modelContextWindow` | `""` | `--model-context-window` |
 | `agentEnv` | `[]` | env vars the agent process receives, as `[{name, value}]` (`runnerExtraEnv` stops at the runner container) |
+| `agentNetns` | `true` | offline, run the agent in a network of its own, which reaches only the edge (benchmarks rule 9); `false` leaves it the pod's |
 
 ## Knobs a benchmark may override
 

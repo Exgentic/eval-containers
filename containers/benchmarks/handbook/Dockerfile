@@ -34,6 +34,10 @@ LABEL eval.benchmark.tasks="65"
 LABEL eval.benchmark.env="shared-env"
 LABEL eval.benchmark.internet="false"
 ENV EVAL_INTERNET=false
+# The agent's tools are the MCP proxy entrypoint.sh starts as root on
+# localhost:8000 (benchmarks rule 9: offline, the agent's own network reaches
+# the edge and the ports listed here).
+ENV EVAL_AGENT_PORTS=8000
 LABEL eval.benchmark.url="https://github.com/surge-ai/handbook"
 LABEL eval.benchmark.paper="https://arxiv.org/abs/2607.25398"
 LABEL eval.benchmark.data_revision="${BENCHMARK_VERSION}"
