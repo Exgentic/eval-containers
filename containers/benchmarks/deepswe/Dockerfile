@@ -120,6 +120,13 @@ RUN set -e; \
       printf '[build]\ntarget-dir = "/home/agent/target"\n' > /home/agent/.cargo/config.toml; \
     fi
 
+# The rest of what the base pre-fetched only for root — Go modules and
+# toolchains, the pinned pnpm, Deno's cache, bun — and the Python paths of the
+# image's ENV, for the agent too, so it builds and tests offline (#959).
+# agent-env.sh says how; nothing root reads changes, so the grader runs as before.
+RUN --mount=type=bind,from=pipeline,source=agent-env.sh,target=/agent-env.sh \
+    bash /agent-env.sh
+
 # Grader: reproduce upstream's verifier sequence in-place.
 #   1. collect — the task.toml [[verifier.collect]] command: diff the agent's work
 #      against base_commit into /logs/artifacts/model.patch.
