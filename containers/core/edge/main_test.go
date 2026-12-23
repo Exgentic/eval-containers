@@ -642,6 +642,49 @@ func TestTheCompressedRecordReachesThePreviousLongRecord(t *testing.T) {
 	}
 }
 
+// pi's OSWorld requests carry every screenshot so far, and a screenshot's PNG
+// data repeats short runs of bytes. SpeedBetterCompression indexes the matches
+// those runs give into a table too small to still hold the previous record once
+// records pass about 13 MB, and from there each call added 10 to 13 MB to the
+// file. Random screenshots, which repeat nothing, never showed it.
+func TestTheCompressedRecordReachesThePreviousRecordOfScreenshots(t *testing.T) {
+	out = filepath.Join(t.TempDir(), "calls.jsonl.zst")
+	t.Cleanup(closeRecord)
+	runs := incompressible(t, 4096*24) // the runs a screenshot repeats
+	shot := func() string {
+		png := incompressible(t, 3<<18) // 768 KiB
+		for i := 0; i+48 <= len(png); i += 48 {
+			r := int(png[i+24])<<8 | int(png[i+25])
+			copy(png[i:i+24], runs[r%4096*24:]) // every other 24 bytes repeat a run
+		}
+		return base64.StdEncoding.EncodeToString(png)
+	}
+	shots := make([]string, 20) // 20 MiB of base64
+	for i := range shots {
+		shots[i] = shot()
+	}
+	first := strings.Join(shots, ",")
+	next := first + "," + shot()
+	record(call{Path: "/openai/v1/chat/completions", Status: 200, Request: first})
+	before, err := os.Stat(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	record(call{Path: "/openai/v1/chat/completions", Status: 200, Request: next})
+
+	after, err := os.Stat(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if grew := after.Size() - before.Size(); grew > 2<<20 {
+		t.Errorf("a record repeating the previous %d bytes and adding one %d-byte screenshot added %d bytes, "+
+			"against %d for the first: the encoder lost the previous record", len(first), len(next)-len(first)-1, grew, before.Size())
+	}
+	if cs := awaitZstdRecords(t, 2); cs[1].Request != next {
+		t.Errorf("the second record decoded to %d bytes, want %d", len(cs[1].Request), len(next))
+	}
+}
+
 // models/replay reads these records with ruzstd, which refuses a window over
 // its DEFAULT_MAX_WINDOW_SIZE of 100 MiB, so a larger one would replay nothing.
 // No reader in this repo has a lower limit.
