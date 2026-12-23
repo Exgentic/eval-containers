@@ -4,6 +4,7 @@
 // wire the call arrived on (rule 4), stream the response back unbuffered
 // (rule 11), and write the exchange as the agent sent it (rules 6-8). The
 // injected upstream credential never enters a record (rule 9).
+// `cat FILE` writes a record back out as JSON lines (catRecord).
 //
 // One static binary with no runtime dependency (rule 15): the same file is a
 // scratch image and a process inside every eval image. Stdlib apart from
@@ -612,6 +613,28 @@ func record(c call) {
 	syncRecord()
 }
 
+// catRecord writes the records in path to w as JSON lines, decoded when the name
+// ends .zst as it is written: `cat` lets a reader in the container, which may
+// have no zstd, read a record, live or finished.
+func catRecord(path string, w io.Writer) error {
+	f, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	var r io.Reader = f
+	if strings.HasSuffix(path, ".zst") {
+		d, err := zstd.NewReader(f)
+		if err != nil {
+			return err
+		}
+		defer d.Close()
+		r = d
+	}
+	_, err = io.Copy(w, r)
+	return err
+}
+
 // A zstd block header: last block, raw, empty — the end of a frame.
 var zstdEnd = []byte{1, 0, 0}
 
@@ -931,6 +954,12 @@ func main() {
 	// and the image can be scratch.
 	if len(os.Args) > 1 && os.Args[1] == "health" {
 		os.Exit(probeHealth(listen))
+	}
+	if len(os.Args) == 3 && os.Args[1] == "cat" {
+		if err := catRecord(os.Args[2], os.Stdout); err != nil {
+			log.Fatal(err)
+		}
+		return
 	}
 
 	http.HandleFunc("/health", func(w http.ResponseWriter, _ *http.Request) {

@@ -17,9 +17,7 @@
 # nothing when unused — `limits` is a ceiling, and `requests` (what the scheduler
 # reserves against the Kueue memory quota) stays at the chart default 512Mi.
 #
-# memory: upstream's max memory_mb (8192 MiB). Note the runner's /tmp is an
-# in-memory emptyDir (`medium: Memory`, 1Gi in job.yaml), so tmpfs pages count
-# against this limit — another reason not to sit at the 2Gi mode.
+# memory: upstream's max memory_mb (8192 MiB).
 #
 # ephemeral-storage: upstream's storage_mb, 10Gi. Every one of the 89 tasks
 # declares exactly 10240 MiB, so the max IS the uniform value. This bounds the
@@ -39,6 +37,19 @@
 # fail it), and raising it would widen the Kueue cpu reservation for every task.
 # 18000s: k8s ignores the per-task timeout label (kind reads it), so tasks got the 300s default; covers upstream's 12000s max (#745)
 timeout: '18000'
+# /tmp is the container's own filesystem, as in upstream's Docker environment
+# (#843): path-tracing-reverse's test renames /app/mystery to /tmp/mystery, and
+# across a /tmp volume that rename(2) fails with EXDEV whatever the agent wrote.
+# compose.yaml matches by extending runner-base, which has no /tmp tmpfs.
+tmpVolume: none
+# The path-tracing tests run the program under `chroot`, which needs
+# CAP_SYS_CHROOT: Docker grants it by default, CRI-O (OpenShift) does not, and
+# without it neither can be graded (#843). The chart adds it only
+# where the platform's allowedCapabilities list it, since a pod asking for a
+# capability its platform refuses is never created.
+taskCapabilities:
+  path-tracing: [SYS_CHROOT]
+  path-tracing-reverse: [SYS_CHROOT]
 resources:
   requests:
     cpu: 300m

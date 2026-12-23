@@ -183,7 +183,7 @@ esac
         arc_json = r#"{"image":{"linux/amd64":{"config":{"Labels":{"other":"x"}}}},"manifest":{"manifests":[{"platform":{"os":"linux","architecture":"amd64"}}]}}"#,
     ));
     let rows = fleet_status(&stub);
-    assert_eq!(rows.len(), 184, "one row per static bake target");
+    assert_eq!(rows.len(), 188, "one row per static bake target");
 
     let (v, want, got, plats) = &rows["ghcr.io/exgentic/benchmarks/aime:latest"];
     assert_eq!((v.as_str(), got), ("fresh", want));
@@ -273,6 +273,50 @@ echo '{{"image":{{"linux/amd64":{{"config":{{"Labels":{{"eval.input-hash":"{hash
         "absent",
         "a genuine not-found is still absent"
     );
+}
+
+/// A rate limit retries like any blip (release merge probes 8 refs at once),
+/// and the ref is taken out of the error before matching, so a missing tag
+/// whose name contains a transient word (`*-timeout-*`) is still absent at once.
+#[test]
+fn rate_limits_retry_and_a_ref_name_cannot_fake_a_transient_error() {
+    let hash = input_hash("benchmark-aime");
+    let counter = std::env::temp_dir().join(format!("fs-429-{}", std::process::id()));
+    let _ = std::fs::remove_file(&counter);
+    let count = |stub_body: &str| {
+        format!(
+            "n=$(cat {c} 2>/dev/null || echo 0); n=$((n+1)); echo $n > {c}\n{stub_body}",
+            c = counter.display()
+        )
+    };
+
+    let limited = write_stub(&count(&format!(
+        r#"if [ "$n" -lt 3 ]; then echo 'ERROR: toomanyrequests: retry-after: 0' >&2; exit 1; fi
+echo '{{"image":{{"linux/amd64":{{"config":{{"Labels":{{"eval.input-hash":"{hash}"}}}}}}}},"manifest":{{"manifests":[{{"platform":{{"os":"linux","architecture":"amd64"}}}}]}}}}'
+"#
+    )));
+    let out = check_one(&limited, "ghcr.io/exgentic/benchmarks/aime:latest", &hash);
+    assert_eq!(
+        out.1, "fresh",
+        "a rate limit must retry, not read as absent: {out:?}"
+    );
+    let _ = std::fs::remove_file(&counter);
+
+    let image = "ghcr.io/exgentic/benchmarks/aime-timeout-fix:latest";
+    let missing = write_stub(&count(&format!(
+        "echo 'ERROR: {image}: not found' >&2; exit 1\n"
+    )));
+    assert_eq!(
+        check_one(&missing, image, &hash).1,
+        "absent",
+        "a not-found stays absent"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&counter).unwrap().trim(),
+        "1",
+        "the ref's own name must not make a not-found retry"
+    );
+    let _ = std::fs::remove_file(&counter);
 }
 
 /// ref -> (verdict, computed, recorded) for the `compose` form.

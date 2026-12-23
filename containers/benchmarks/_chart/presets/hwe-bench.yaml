@@ -38,23 +38,27 @@
 # cpu reservation buys real wall-clock back on a 2-4 min (ibex) to
 # many-minute (Chisel) grade.
 #
-# No ephemeral-storage limit here: upstream declares no storage_mb for
-# hwe-bench (terminal-bench's 10Gi came from its task.tomls actually stating it),
-# and the design repo plus simulation build products live in the per-task base
-# image's own layers. Inventing a limit here would be a number with no source —
-# an operator who hits eviction can set one per run with `--set storageOverride=`.
-# The runner still gets the chart default's ephemeral-storage request
-# (values.yaml); cva6-2916 and cva6-2330 wrote under 5Mi each when measured.
+# ephemeral-storage: upstream declares no storage_mb, but leaving it out here
+# gave the pod the namespace's LimitRange default (4Gi on exgentic-ns), and
+# agents' simulator builds were evicted at it. 16Gi is about 4x the largest case
+# seen (cva6-2916: a testharness build plus a 2.5 GB VCD), not a measured peak.
+# It is kept well under a node's spare disk because a runaway simulation fills
+# its limit before it is evicted. The 2Gi request (deepswe's) only reserves node
+# disk, which the namespace quota does not count. Evidence: hwe-bench/AUDIT.md.
 #
-# Rule 24e: these limits MUST match compose.yaml's `deploy.resources.limits`
-# modulo k8s unit syntax (4 CPU / 16G there, '4' / 16Gi here). An operator can
-# still raise memory for a single run with `--set memoryOverride=`.
+# Rule 24e: the cpu/memory limits MUST match compose.yaml's
+# `deploy.resources.limits` modulo k8s unit syntax (4 CPU / 16G there, '4' / 16Gi
+# here). Compose has no portable disk limit, so ephemeral-storage is k8s-only.
+# An operator can still raise memory for a single run with `--set memoryOverride=`,
+# and disk with `--set storageOverride=`.
 resources:
   requests:
     cpu: 300m
     memory: 512Mi
+    ephemeral-storage: 2Gi
   limits:
     cpu: '4'
     memory: 16Gi
+    ephemeral-storage: 16Gi
 # 6h, matching compose.yaml's EVAL_TIMEOUT default.
 timeout: '21600'

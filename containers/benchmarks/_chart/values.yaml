@@ -140,9 +140,25 @@ storageOverride: ""
 # disk-backed emptyDir with no size of its own. It shares the runner's
 # ephemeral-storage limit with the rest of its scratch disk, and going past that
 # limit gets the pod EVICTED (no ENOSPC, no result), as the storageOverride note
-# above describes. A preset opts in, and it is structural: a preset's value wins
-# over `--set tmpVolume=`, so it cannot be switched back for one run.
+# above describes. `none`: no volume, so /tmp is the container's own filesystem,
+# as under plain Docker. It counts against the same limit as `disk`, holds
+# whatever the image put in /tmp, and is the one choice where a rename(2) between
+# /tmp and the workdir works: across a volume it fails with EXDEV (#843). A preset
+# opts in, and it is structural: a preset's value wins over `--set tmpVolume=`,
+# so it cannot be switched back for one run.
 tmpVolume: memory
+# Linux capabilities to add to the runner, by task id, for the tasks whose own
+# tests need one ({<task>: [<CAP>, ...]}; a per-task benchmark, one Job per task).
+# The agent runs as uid 1002 and gets none of them; root's test phase does.
+# Structural, like tmpVolume: a preset's value wins over --set. Only the ones in
+# allowedCapabilities are added.
+taskCapabilities: {}
+# The capabilities the platform admits a runner adding, e.g. what an OpenShift
+# SCC's allowedCapabilities list. Empty by default, because a pod asking for one
+# its platform refuses is never created: its Job shows only FailedCreate events
+# and never ends (stock `anyuid` allows none). A task whose capability is not
+# here still runs, and its test fails without it.
+allowedCapabilities: []
 # Per-task wall clock, set on the pod. Unset -> timeout + deadlineGrace; grace
 # must cover grading (scicode's is 600s).
 deadlineGrace: 600

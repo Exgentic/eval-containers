@@ -71,6 +71,11 @@ test PASSES (else `0`). Strict resolved@1 — the leaderboard metric; no fractio
 reward. Grading is fully offline (Verilator baked into the base image; no dataset
 package at run time).
 
+For XiangShan, `grade.sh` caps the grading JVMs' heap at a quarter of the
+container's memory limit (`_JAVA_OPTIONS=-Xmx…`, the JVM's own container
+default), because most cases' builds set it at 20G to 128G, past the 16Gi limit
+(#745). With no cgroup v2 memory limit, grading is unchanged.
+
 ## Per-task build
 
 `env=per-task`. Unlike swe-bench-pro, the base image ref needs **no** dataset

@@ -4,6 +4,9 @@ ARG REGISTRY=ghcr.io/exgentic
 ARG REGISTRY_SUFFIX=/
 FROM ${REGISTRY}/core${REGISTRY_SUFFIX}agent-base-node:latest
 ARG AGENT_VERSION=2.4.1
+# The monitor opencode runs under EVAL_AGENT_PERMISSIONS=auto (agents rule 10a): a plugin, as
+# opencode has none of its own. Pinned like the CLI; MIT.
+ARG AUTO_MODE_PLUGIN_VERSION=0.5.2
 LABEL eval.type="agent"
 LABEL eval.agent.name="opencode"
 LABEL eval.agent.description="SST opencode open-source AI coding agent"
@@ -16,7 +19,8 @@ ENV EVAL_AGENT=opencode
 # which crashes on a node without AVX2. So scripts are off and the image places
 # the build that runs on any CPU of its arch itself (x64 baseline, glibc like the
 # node it ships with), then drops the others, ~260 MB each.
-RUN npm install -g --ignore-scripts @opencode/cli@${AGENT_VERSION} \
+RUN npm install -g --ignore-scripts @mellena1/opencode-auto-mode@${AUTO_MODE_PLUGIN_VERSION} \
+ && npm install -g --ignore-scripts @opencode/cli@${AGENT_VERSION} \
  && C=/opt/agent/node/lib/node_modules/@opencode/cli \
  && case "$(uname -m)" in x86_64) P=cli-linux-x64-baseline ;; aarch64) P=cli-linux-arm64 ;; *) exit 1 ;; esac \
  && rm -f "$C/bin/opencode.exe" && cp "$C/node_modules/@opencode/$P/bin/opencode" "$C/bin/opencode.exe" \
@@ -106,10 +110,20 @@ if [ -n "${EVAL_MODEL_CONTEXT_WINDOW:-}" ]; then
   CTX=$EVAL_MODEL_CONTEXT_WINDOW
   CAP=$(( CAP < CTX / 4 ? CAP : CTX / 4 ))
 fi
+# EVAL_AGENT_PERMISSIONS=auto turns on opencode's auto-mode monitor (agents rule 10a):
+# the plugin reviews every action opencode's own rules would allow, with a model it
+# is given by name. That model is declared beside the run's own, on the same
+# provider, so the monitor's calls take the same route as the agent's: the edge
+# pins them to the run's model.
+MONITOR_MODEL_JSON="" PLUGIN_JSON=""
+if [ "${EVAL_AGENT_PERMISSIONS:-}" = "auto" ]; then
+  MONITOR_MODEL_JSON=",\"eval-monitor\":{\"name\":\"Auto-mode monitor\",\"limit\":{\"context\":${CTX},\"output\":${CAP}}}"
+  PLUGIN_JSON=",\"plugins\":[{\"package\":\"/opt/agent/node/lib/node_modules/@mellena1/opencode-auto-mode\",\"options\":{\"model\":{\"id\":\"eval-monitor\",\"providerID\":\"eval-containers\"}}}]"
+fi
 # `websearch` is denied: with no search provider configured, opencode asks the
 # user to pick one, and an unattended run fails on the question (exit 1).
 cat > "$HOME/.config/opencode/opencode.json" <<CONF
-{"\$schema":"https://opencode.ai/config.json","model":"eval-containers/${MODEL:-default}","small_model":"eval-containers/${MODEL:-default}","disabled_providers":["anthropic","openai"],"shell":"/opt/agent/bin/bash","compaction":{"background":false},"provider":{"eval-containers":{"npm":"@ai-sdk/openai-compatible","name":"Eval Containers LiteLLM Proxy","options":{"baseURL":"${OPENAI_BASE_URL:-http://model:4000/v1}","apiKey":"${OPENAI_API_KEY:-sk-proxy}"},"models":{"${MODEL:-default}":{"name":"Eval Containers Proxy Model","limit":{"context":${CTX},"output":${CAP}}}}}}${MCP_JSON},"permission":{"edit":"allow","bash":"allow","webfetch":"allow","external_directory":"allow","websearch":"deny"}}
+{"\$schema":"https://opencode.ai/config.json","model":"eval-containers/${MODEL:-default}","small_model":"eval-containers/${MODEL:-default}","disabled_providers":["anthropic","openai"],"shell":"/opt/agent/bin/bash","compaction":{"background":false},"provider":{"eval-containers":{"npm":"@ai-sdk/openai-compatible","name":"Eval Containers LiteLLM Proxy","options":{"baseURL":"${OPENAI_BASE_URL:-http://model:4000/v1}","apiKey":"${OPENAI_API_KEY:-sk-proxy}"},"models":{"${MODEL:-default}":{"name":"Eval Containers Proxy Model","limit":{"context":${CTX},"output":${CAP}}}${MONITOR_MODEL_JSON}}}}${MCP_JSON}${PLUGIN_JSON},"permission":{"edit":"allow","bash":"allow","webfetch":"allow","external_directory":"allow","websearch":"deny"}}
 CONF
 export OPENAI_API_KEY="${OPENAI_API_KEY:-sk-proxy}"
 export ANTHROPIC_API_KEY="${ANTHROPIC_API_KEY:-sk-proxy}"
