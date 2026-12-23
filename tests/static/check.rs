@@ -3972,6 +3972,673 @@ fn per_arch_jobs_honour_declared_platforms() {
     }
 }
 
+/// A private repository builds its own benchmarks by calling `release-images.yml`
+/// (benchmarks/RULES.md rule 30a), so the workflow must be callable with the
+/// inputs that run needs: the commit of this repository to build, and how finely
+/// to shard its combos.
+#[test]
+fn release_images_is_callable() {
+    let wf = fs::read_to_string(repo_root().join(".github/workflows/release-images.yml"))
+        .expect("read .github/workflows/release-images.yml");
+    let block: String = wf
+        .split("\n  workflow_call:\n")
+        .nth(1)
+        .expect("release-images.yml has no `workflow_call` trigger")
+        .lines()
+        .take_while(|l| l.is_empty() || l.starts_with(' '))
+        .collect::<Vec<_>>()
+        .join("\n");
+    for input in ["code_ref", "combo_shard_size"] {
+        assert!(
+            block.contains(&format!("\n      {input}:")),
+            "release-images.yml's `workflow_call` must take `{input}`"
+        );
+    }
+}
+
+/// Every job here runs with a token the registry lets push any package this
+/// repository publishes, so what it runs and what it pushes are this
+/// repository's to decide, never a caller's: no input names the code's
+/// repository or switches the shared images, the chart or evals/catalog on
+/// (benchmarks/RULES.md rule 30a).
+#[test]
+fn a_caller_chooses_neither_the_code_nor_what_is_shared() {
+    let wf = release_images();
+    for input in ["code_repo", "publish_shared", "publish_chart"] {
+        assert!(
+            !wf.contains(&format!("\n      {input}:")) && !wf.contains(&format!("inputs.{input}")),
+            "release-images.yml must neither take nor read `{input}`"
+        );
+    }
+}
+
+/// Every checkout builds this repository's code: its own commit on its own runs,
+/// and the caller's `code_ref` (checked by the `code` job) on a called one.
+#[test]
+fn every_checkout_builds_this_repository() {
+    let wf = release_images();
+    let lines: Vec<&str> = wf.lines().collect();
+    let mut wrong = Vec::new();
+    for (i, line) in lines.iter().enumerate() {
+        if !line.trim_start().starts_with("- uses: actions/checkout@") {
+            continue;
+        }
+        let with: Vec<&str> = lines[i + 1..(i + 4).min(lines.len())]
+            .iter()
+            .map(|l| l.trim())
+            .collect();
+        if with
+            != [
+                "with:",
+                "repository: Exgentic/eval-containers",
+                "ref: ${{ github.repository == 'Exgentic/eval-containers' && github.sha || inputs.code_ref }}",
+            ]
+        {
+            wrong.push(i + 1);
+        }
+    }
+    assert!(
+        wrong.is_empty(),
+        "every checkout in release-images.yml must build Exgentic/eval-containers at this \
+         run's commit or, for a caller, at code_ref (lines {wrong:?})"
+    );
+}
+
+/// A caller builds a commit on this repository's main and nothing else: a
+/// branch, a pull request's head or a fork's commit would run with this run's
+/// token. The `code` job checks it from the workflow file, never from the
+/// checkout it is about, and every job that checks code out waits for it.
+#[test]
+fn a_caller_builds_only_a_commit_on_main() {
+    let wf = release_images();
+    let code = release_job(&wf, "code");
+    assert!(
+        !code.contains("actions/checkout@"),
+        "the `code` job must not check out the code it vets"
+    );
+    for needle in [
+        "if: github.repository != 'Exgentic/eval-containers'",
+        "REF: ${{ inputs.code_ref }}",
+        "[[ \"$REF\" =~ ^[0-9a-f]{40}$ ]]",
+        "gh api \"repos/Exgentic/eval-containers/compare/main...${REF}?per_page=1\" --jq .status",
+        "behind|identical)",
+    ] {
+        assert!(
+            code.contains(needle),
+            "the `code` job must contain `{needle}`:\n{code}"
+        );
+    }
+    let jobs: Vec<String> = wf
+        .split("\njobs:\n")
+        .nth(1)
+        .expect("release-images.yml has no jobs")
+        .lines()
+        .filter_map(|l| l.strip_prefix("  ")?.strip_suffix(':'))
+        .filter(|n| !n.is_empty() && !n.starts_with([' ', '#']))
+        .map(str::to_string)
+        .collect();
+    let needs = |job: &str| -> Vec<String> {
+        release_job(&wf, job)
+            .lines()
+            .find_map(|l| l.strip_prefix("    needs: "))
+            .map(|n| {
+                n.trim_matches(['[', ']'])
+                    .split(',')
+                    .map(|s| s.trim().to_string())
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    fn reaches(job: &str, needs: &dyn Fn(&str) -> Vec<String>) -> bool {
+        needs(job).iter().any(|n| n == "code" || reaches(n, needs))
+    }
+    let unvetted: Vec<&String> = jobs
+        .iter()
+        .filter(|j| release_job(&wf, j).contains("actions/checkout@") && !reaches(j, &needs))
+        .collect();
+    assert!(
+        unvetted.is_empty(),
+        "every job that checks out code must need `code`, directly or through another job: {unvetted:?}"
+    );
+}
+
+/// Rule 30a: a caller publishes its own benchmarks and only those. They are
+/// what its overlay added, so it names none: an input would let it name a
+/// public one, and leaving it blank used to mean containers/PUBLIC_BENCHMARKS.
+#[test]
+fn a_caller_builds_only_what_its_overlay_added() {
+    let wf = release_images();
+    let call = wf
+        .split("\n  workflow_call:\n")
+        .nth(1)
+        .expect("release-images.yml has no `workflow_call` trigger");
+    let call = &call[..call.find("\nconcurrency:").unwrap_or(call.len())];
+    assert!(
+        !call.contains("\n      benchmarks:"),
+        "workflow_call must not take `benchmarks`"
+    );
+    let enumerate = release_job(&wf, "enumerate");
+    assert!(
+        enumerate.contains("git log -1 --format=%s | sed -n 's/^overlay: //p'"),
+        "enumerate must list a caller's benchmarks from its overlay commit"
+    );
+}
+
+/// A combo shard builds its combos one after another on one runner, and the
+/// build cache keeps every layer it pulled. A runner with a fraction of this
+/// repository's free disk (a private caller's) runs out after two or three heavy
+/// combos and loses the rest of its shard, so a shard clears the cache once a
+/// pushed combo leaves less than 30 GB.
+#[test]
+fn combos_clear_the_build_cache_when_disk_runs_low() {
+    let combos = release_job(&release_images(), "combos");
+    assert!(
+        combos.contains(
+            "df -BG --output=avail / | tail -1 | tr -dc 0-9)\" -ge 30 ] || docker buildx prune -af"
+        ),
+        "combos must prune the build cache when the disk runs low:\n{combos}"
+    );
+}
+
+/// `build` needs enumerate's plan: started after enumerate failed, it can only
+/// fail at the plan's download.
+#[test]
+fn build_waits_for_enumerate() {
+    assert!(
+        job_condition(&release_images(), "build").contains("needs.enumerate.result == 'success'"),
+        "build's `if:` must require enumerate's success"
+    );
+}
+
+/// A run's artifacts are shared by every job in it, a caller's own included,
+/// and a caller's job can replace one of the same name. So `cli` (which compose
+/// runs) and `shards` (which picks what each job builds) are downloaded by the
+/// id their upload reported, which a replaced artifact no longer has.
+#[test]
+fn artifacts_are_downloaded_by_the_id_their_upload_reported() {
+    let wf = release_images();
+    assert!(
+        !wf.contains("name: cli, path:") && !wf.contains("name: shards, path:"),
+        "no job may download `cli` or `shards` by name"
+    );
+    assert!(
+        wf.contains("artifact: ${{ steps.up.outputs.artifact-id }}")
+            && wf.contains("shards_artifact: ${{ steps.shards.outputs.artifact-id }}"),
+        "cli and enumerate must report the ids of what they upload"
+    );
+    let by_id = |out: &str| {
+        wf.matches(&format!("artifact-ids: ${{{{ {out} }}}}"))
+            .count()
+    };
+    assert_eq!(
+        by_id("needs.cli.outputs.artifact"),
+        1,
+        "compose downloads cli by id"
+    );
+    assert_eq!(
+        by_id("needs.enumerate.outputs.shards_artifact"),
+        7,
+        "every job that reads shards downloads it by id"
+    );
+}
+
+/// A caller's run reads the Actions cache of the caller, which the caller's own
+/// jobs can write under the key rust-cache looks up: the cli that compose runs
+/// with the token would come from it.
+#[test]
+fn a_caller_builds_the_cli_without_a_cache() {
+    let cli = release_job(&release_images(), "cli");
+    assert!(
+        cli.contains("- if: github.repository == 'Exgentic/eval-containers'\n        uses: Swatinem/rust-cache@v2"),
+        "rust-cache must run only in this repository:\n{cli}"
+    );
+}
+
+/// The per-task builders run a benchmark's build.sh on the runner, and a caller
+/// pinning an older `code_ref` could add a benchmark under a per-task name that
+/// commit lacks. Per-task images are not offered to callers, so a caller gets none.
+#[test]
+fn a_caller_gets_no_per_task_images() {
+    assert!(
+        release_job(&release_images(), "enumerate").contains(
+            "if [ \"$INCLUDE_PER_TASK\" = \"true\" ] && [ \"$GITHUB_REPOSITORY\" = Exgentic/eval-containers ]; then"
+        ),
+        "enumerate must list per-task images only in this repository"
+    );
+}
+
+/// `vars` in a called run are the caller's, so a runner label from them would
+/// let a caller run these jobs, with the token, on a machine it controls.
+#[test]
+fn a_caller_runs_on_github_hosted_runners() {
+    let wf = release_images();
+    let from_vars: Vec<&str> = wf
+        .lines()
+        .filter(|l| l.contains("vars.FLEET_RUNNER"))
+        .filter(|l| !l.trim_start().starts_with('#'))
+        .filter(|l| {
+            !l.contains("github.repository == 'Exgentic/eval-containers' && vars.FLEET_RUNNER")
+        })
+        .collect();
+    assert!(
+        from_vars.is_empty(),
+        "a runner label may come from vars only in this repository: {from_vars:?}"
+    );
+}
+
+/// A caller's tag (its own git tag, or `tag`) names its images: it must be a
+/// plain image tag.
+#[test]
+fn a_caller_tag_is_an_image_tag() {
+    assert!(
+        release_job(&release_images(), "code")
+            .contains("[[ \"$TAG\" =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$ ]]"),
+        "the code job must check that TAG is an image tag"
+    );
+}
+
+/// Rule 30a: a caller publishes none of the shared images, the chart or
+/// evals/catalog, whatever it passes: the bases and the chart run only in this
+/// repository.
+#[test]
+fn only_this_repository_builds_bases_and_the_chart() {
+    let wf = release_images();
+    for job in ["bases", "chart"] {
+        assert!(
+            job_condition(&wf, job).contains("github.repository == 'Exgentic/eval-containers'"),
+            "`{job}` must run only in Exgentic/eval-containers"
+        );
+    }
+    assert!(
+        release_job(&wf, "enumerate")
+            .contains("SHARED: ${{ github.repository == 'Exgentic/eval-containers' }}"),
+        "enumerate must publish shared leaves only in Exgentic/eval-containers"
+    );
+}
+
+/// release-gate promotes a benchmark only when containers/PUBLIC_BENCHMARKS
+/// lists it on a line of its own: a name in a comment there is not listed.
+#[test]
+fn release_gate_promotes_only_a_listed_benchmark() {
+    let gate = release_job(&release_images(), "release-gate");
+    assert!(
+        gate.contains("grep -qxF \"$name\" containers/PUBLIC_BENCHMARKS || continue"),
+        "release-gate must match whole lines of containers/PUBLIC_BENCHMARKS:\n{gate}"
+    );
+}
+
+/// A caller on smaller runners (a private repository's have far less free disk
+/// than this one's) shards its combos finer with `combo_shard_size`; left blank,
+/// as on every push, schedule and tag here, a shard holds 25 combos as before.
+#[test]
+fn combo_shards_hold_25_unless_the_caller_says() {
+    let wf = fs::read_to_string(repo_root().join(".github/workflows/release-images.yml"))
+        .expect("read .github/workflows/release-images.yml");
+    assert!(
+        wf.contains("COMBO_SHARD_SIZE: ${{ inputs.combo_shard_size }}"),
+        "enumerate must read `inputs.combo_shard_size` as COMBO_SHARD_SIZE"
+    );
+    assert!(
+        wf.contains(r#"combo_shards=$(shard "$combos" "${COMBO_SHARD_SIZE:-25}")"#),
+        "combos must shard by COMBO_SHARD_SIZE, 25 when it is blank"
+    );
+}
+
+/// A run called from another repository builds that repository's benchmarks, so
+/// every job that checks out the code MUST add them right after the checkout
+/// (`./.github/actions/overlay`, a no-op in this repository). A job that skipped
+/// it would hash, plan or build a tree without them.
+#[test]
+fn release_images_overlays_after_every_checkout() {
+    let wf = fs::read_to_string(repo_root().join(".github/workflows/release-images.yml"))
+        .expect("read .github/workflows/release-images.yml");
+    let lines: Vec<&str> = wf.lines().collect();
+    let indent = |l: &str| l.len() - l.trim_start().len();
+    let mut bare = Vec::new();
+    for (i, line) in lines.iter().enumerate() {
+        if !line.trim_start().starts_with("- uses: actions/checkout@") {
+            continue;
+        }
+        let next_step = lines[i + 1..].iter().find(|l| {
+            let t = l.trim_start();
+            !t.is_empty() && !t.starts_with('#') && indent(l) <= indent(line)
+        });
+        if !next_step.is_some_and(|l| l.trim() == "- uses: ./.github/actions/overlay") {
+            bare.push(i + 1);
+        }
+    }
+    assert!(
+        bare.is_empty(),
+        "every checkout in release-images.yml must be followed by \
+         `- uses: ./.github/actions/overlay` (lines {bare:?})"
+    );
+}
+
+fn release_images() -> String {
+    fs::read_to_string(repo_root().join(".github/workflows/release-images.yml"))
+        .expect("read .github/workflows/release-images.yml")
+}
+
+/// The text of one job of release-images.yml, up to the next job.
+fn release_job(wf: &str, job: &str) -> String {
+    let body = wf
+        .split(&format!("\n  {job}:\n"))
+        .nth(1)
+        .unwrap_or_else(|| panic!("no `{job}` job in release-images.yml"));
+    body.lines()
+        .take_while(|l| l.is_empty() || l.starts_with("    ") || l.starts_with("  #"))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// A job's `if:` condition, comments left out, so a condition that only a
+/// comment mentions does not count.
+fn job_condition(wf: &str, job: &str) -> String {
+    release_job(wf, job)
+        .lines()
+        .skip_while(|l| !l.starts_with("    if:"))
+        .enumerate()
+        .take_while(|(i, l)| *i == 0 || l.starts_with("      "))
+        .map(|(_, l)| l.split(" #").next().unwrap_or(l).trim().to_string())
+        .filter(|l| !l.starts_with('#'))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// `catalog` pushes `evals/catalog`, built from the whole tree, so a run called
+/// from another repository MUST NOT run it: the push would carry that
+/// repository's private benchmark names into a public artifact
+/// (benchmarks/RULES.md rule 30a).
+#[test]
+fn catalog_skips_a_private_publisher() {
+    assert!(
+        job_condition(&release_images(), "catalog")
+            .contains("github.repository == 'Exgentic/eval-containers'"),
+        "the catalog job must not run for a caller"
+    );
+}
+
+/// `release-gate` promotes every shared component to a version tag, so a caller
+/// passing `tag` MUST NOT run it (benchmarks/RULES.md rule 30a).
+#[test]
+fn release_gate_skips_a_private_publisher() {
+    assert!(
+        job_condition(&release_images(), "release-gate")
+            .contains("github.repository == 'Exgentic/eval-containers'"),
+        "release-gate must not run for a caller"
+    );
+}
+
+/// `merge` re-points `:TAG` of every base and gateway; a run called
+/// from another repository MUST merge only its own images (rule 30a): otherwise
+/// it re-points the public `core/*` and `gateways/*` tags.
+#[test]
+fn a_private_publisher_merges_no_shared_image() {
+    let job = release_job(&release_images(), "merge");
+    assert!(
+        job.contains("SHARED: ${{ github.repository == 'Exgentic/eval-containers' }}"),
+        "merge must merge shared images only in Exgentic/eval-containers"
+    );
+    assert!(
+        job.contains(
+            "if [ \"${SHARED:-}\" != false ]; then\n            for kind in core gateways; do"
+        ),
+        "merge must list core/ and gateways/ only when the run publishes shared images"
+    );
+}
+
+/// The inputs that let a caller publish its own benchmarks are `workflow_call`
+/// only: on a manual dispatch here, `benchmarks` would replace
+/// containers/PUBLIC_BENCHMARKS and publish a benchmark rule 30a keeps off the
+/// public registry.
+#[test]
+fn a_dispatch_cannot_replace_the_benchmark_allowlist() {
+    let wf = release_images();
+    let dispatch = wf
+        .split("\n  workflow_dispatch:\n")
+        .nth(1)
+        .and_then(|s| s.split("\n  workflow_call:\n").next())
+        .expect("release-images.yml has a workflow_dispatch trigger");
+    for input in ["benchmarks", "code_ref"] {
+        assert!(
+            !dispatch.contains(&format!("\n      {input}:")),
+            "`{input}` must be a workflow_call input only"
+        );
+    }
+}
+
+/// A caller's nightly is a `schedule` run too, and it passes the agents it wants;
+/// the published lineup replaces only an empty list (the tag and schedule runs
+/// here, whose dispatch inputs are not populated).
+#[test]
+fn a_caller_keeps_its_own_agents() {
+    assert!(
+        release_job(&release_images(), "enumerate")
+            .contains("if [ -z \"${COMBO_AGENTS:-}\" ]; then\n              COMBO_AGENTS=\""),
+        "enumerate must keep a caller's combo_agents on a non-dispatch run"
+    );
+}
+
+/// A caller MUST NOT push over a package another repository publishes: enumerate
+/// reads the source of each of its benchmark's images before anything builds
+/// (rule 30a).
+#[test]
+fn a_caller_refuses_a_package_another_repository_publishes() {
+    let job = release_job(&release_images(), "enumerate");
+    assert!(
+        job.contains("fleet-status.sh source \"${REGISTRY}/benchmarks/${b}:latest\""),
+        "enumerate must read the source of a caller's benchmark images"
+    );
+}
+
+/// A scratch eval-containers holding one benchmark, `pub`, and a caller holding
+/// `benchmarks/<name>` with this bake file; overlay.sh run between them.
+/// Returns (exit ok, output, HEAD subject).
+fn overlay(name: &str, bake: &str) -> (bool, String, String) {
+    overlay_with(name, bake, |_| {})
+}
+
+/// `overlay`, with `add` given the caller's benchmark folder to add files to.
+fn overlay_with(name: &str, bake: &str, add: impl Fn(&Path)) -> (bool, String, String) {
+    // Tests run in parallel and a clock can repeat itself: one directory per call.
+    static CALLS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let call = CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let tmp = std::env::temp_dir().join(format!("overlay-{}-{call}", std::process::id()));
+    let (repo, src) = (tmp.join("repo"), tmp.join("src"));
+    let _ = fs::remove_dir_all(&tmp); // a reused pid's leftovers
+    fs::create_dir_all(repo.join("containers/benchmarks/pub")).unwrap();
+    fs::write(
+        repo.join("containers/benchmarks/pub/Dockerfile"),
+        "FROM scratch\n",
+    )
+    .unwrap();
+    fs::create_dir_all(src.join("benchmarks").join(name)).unwrap();
+    fs::write(
+        src.join("benchmarks").join(name).join("Dockerfile"),
+        "FROM scratch\n",
+    )
+    .unwrap();
+    fs::write(
+        src.join("benchmarks").join(name).join("docker-bake.hcl"),
+        bake,
+    )
+    .unwrap();
+    add(&src.join("benchmarks").join(name));
+    let git = |args: &[&str]| {
+        std::process::Command::new("git")
+            .args([
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@t",
+                "-c",
+                "commit.gpgsign=false",
+            ])
+            .args(args)
+            .current_dir(&repo)
+            .output()
+            .expect("run git")
+    };
+    git(&["init", "-q"]);
+    git(&["add", "."]);
+    git(&["commit", "-q", "-m", "base"]);
+    let out = std::process::Command::new("bash")
+        .arg(repo_root().join("containers/scripts/overlay.sh"))
+        .arg(&src)
+        .current_dir(&repo)
+        .output()
+        .expect("run overlay.sh");
+    let head = String::from_utf8_lossy(&git(&["log", "-1", "--format=%s"]).stdout)
+        .trim()
+        .to_string();
+    let _ = fs::remove_dir_all(&tmp);
+    (
+        out.status.success(),
+        format!(
+            "{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        ),
+        head,
+    )
+}
+
+fn bake_for(name: &str) -> String {
+    format!(
+        "target \"benchmark-{name}\" {{\n  context = \"containers/benchmarks/{name}\"\n  tags = [\"${{REGISTRY}}/benchmarks/{name}:${{TAG}}\"]\n}}\n"
+    )
+}
+
+#[test]
+fn overlay_commits_a_new_benchmark() {
+    let (ok, out, head) = overlay("acme", &bake_for("acme"));
+    assert!(ok, "{out}");
+    assert_eq!(head, "overlay: acme");
+}
+
+#[test]
+fn overlay_refuses_a_name_this_repository_has() {
+    let (ok, out, head) = overlay("pub", &bake_for("pub"));
+    assert!(!ok && out.contains("already exists"), "{out}");
+    assert_eq!(head, "base", "nothing may be committed");
+}
+
+/// `<benchmark>-<task>` is how this repository names a benchmark's per-task
+/// images and their combos, so a private `pub-10013` would push over `pub`'s.
+#[test]
+fn overlay_refuses_a_name_that_extends_one_this_repository_has() {
+    let (ok, out, head) = overlay("pub-10013", &bake_for("pub-10013"));
+    assert!(!ok && out.contains("pub-"), "{out}");
+    assert_eq!(head, "base");
+}
+
+/// The bake file's tags decide where the image is pushed: a folder copied from a
+/// public benchmark that still tags it would push private content over it.
+#[test]
+fn overlay_refuses_a_bake_file_that_tags_another_image() {
+    let bake = bake_for("acme").replace("benchmarks/acme:", "benchmarks/gsm8k:");
+    let (ok, out, head) = overlay("acme", &bake);
+    assert!(!ok && out.contains("docker-bake.hcl"), "{out}");
+    assert_eq!(head, "base");
+    let pushed = format!(
+        "{}  output = [\"type=registry,name=ghcr.io/exgentic/benchmarks/gsm8k\"]\n}}\n",
+        bake_for("acme").trim_end_matches("}\n")
+    );
+    let (ok, out, _) = overlay("acme", &pushed);
+    assert!(!ok && out.contains("docker-bake.hcl"), "{out}");
+}
+
+/// A benchmark name becomes part of a Job name and of `eval-<name>`, which
+/// `eval-containers build compose` takes only as [a-z0-9-]: a dot or an
+/// underscore fails the run after its images are pushed.
+#[test]
+fn overlay_refuses_a_name_a_job_cannot_carry() {
+    for name in ["acme.v1", "my_acme"] {
+        let (ok, out, head) = overlay(name, &bake_for(name));
+        assert!(
+            !ok && out.contains("not a valid benchmark name"),
+            "{name}: {out}"
+        );
+        assert_eq!(head, "base", "nothing may be committed");
+    }
+}
+
+/// The bake file's context is what the build hashes and what merge re-tags as
+/// `benchmarks/<that folder>`: a private benchmark copied from a public one
+/// whose context still names it would push over the public package.
+#[test]
+fn overlay_refuses_a_bake_file_that_builds_another_benchmark() {
+    let bake = bake_for("acme").replace(
+        "containers/benchmarks/acme\"",
+        "containers/benchmarks/pub\"",
+    );
+    let (ok, out, head) = overlay("acme", &bake);
+    assert!(!ok && out.contains("context"), "{out}");
+    assert_eq!(head, "base", "nothing may be committed");
+}
+
+/// The bake files this repository's benchmarks use pass: core images as
+/// `target:` contexts, the HF_TOKEN secret, any spacing and comments.
+#[test]
+fn overlay_accepts_the_bake_files_benchmarks_use() {
+    let full = "# acme\ntarget \"benchmark-acme\" {\n  context = \"containers/benchmarks/acme\"\n  contexts = {\n    \"${REGISTRY}/core/benchmark-base-duckdb\" = \"target:benchmark-base-duckdb\"\n    \"${REGISTRY}/core/benchmark-base-slim\" = \"target:benchmark-base-slim\"\n  }\n\n  secret = [\"id=HF_TOKEN,env=HF_TOKEN\"]\n  tags    = [\"${REGISTRY}/benchmarks/acme:${TAG}\"]\n}\n";
+    let tight = "target \"benchmark-acme\"{\n\tcontext=\"containers/benchmarks/acme\"\n  tags = [ \"${REGISTRY}/benchmarks/acme:${TAG}\" ]\n}\n";
+    for bake in [bake_for("acme"), full.to_string(), tight.to_string()] {
+        let (ok, out, head) = overlay("acme", &bake);
+        assert!(ok, "{bake}\n{out}");
+        assert_eq!(head, "overlay: acme");
+    }
+}
+
+/// Every run that loads a caller's bake file holds a token that can push this
+/// repository's packages, so the file may hold only the lines above: a group,
+/// `inherits`, another Dockerfile, a context that is not a core target, a cache
+/// pushed elsewhere or another secret would build, push or leak what the caller
+/// chose.
+#[test]
+fn overlay_refuses_any_other_line_in_a_bake_file() {
+    let base = bake_for("acme");
+    let inside = |line: &str| base.replacen("  tags", &format!("{line}\n  tags"), 1);
+    for bake in [
+        format!("group \"benchmark-acme\" {{\n  targets = [\"core-gosu\"]\n}}\n{base}"),
+        inside("  inherits = [\"core-gosu\"]"),
+        inside("  dockerfile = \"../../core/gosu/Dockerfile\""),
+        inside("  cache-to = [\"type=registry,ref=ghcr.io/exgentic/core/gosu:latest\"]"),
+        inside("  secret = [\"id=GH,env=GH_TOKEN\"]"),
+        inside("  contexts = {\n    \"src\" = \"/home/runner\"\n  }"),
+        inside("  contexts = {\n    \"${REGISTRY}/core/a\" = \"target:core-gosu\"\n  }"),
+        format!("variable \"TAG\" {{\n  default = \"latest\"\n}}\n{base}"),
+        "target \"benchmark-acme\" { tags = [\"${REGISTRY}/benchmarks/acme:${TAG}\"] }\n"
+            .to_string(),
+        base.replacen("  context = \"containers/benchmarks/acme\"\n", "", 1),
+        format!("{base}{base}"),
+    ] {
+        let (ok, out, head) = overlay("acme", &bake);
+        assert!(
+            !ok && out.contains("docker-bake.hcl"),
+            "accepted:\n{bake}\n{out}"
+        );
+        assert_eq!(head, "base", "nothing may be committed");
+    }
+}
+
+/// The leaves load every docker-bake.hcl under containers/, so a second one in
+/// the benchmark's folder would add targets of its own; a link would let the
+/// file checked and the file built differ.
+#[test]
+fn overlay_refuses_another_bake_file_or_a_link() {
+    let nested = |d: &Path| {
+        fs::create_dir_all(d.join("sub")).unwrap();
+        fs::write(d.join("sub/docker-bake.hcl"), "target \"core-gosu\" {}\n").unwrap();
+    };
+    let linked = |d: &Path| std::os::unix::fs::symlink("../pub", d.join("data")).unwrap();
+    for (what, add) in [("bake file", &nested as &dyn Fn(&Path)), ("link", &linked)] {
+        let (ok, out, head) = overlay_with("acme", &bake_for("acme"), add);
+        assert!(!ok && out.contains("acme holds"), "{what}: {out}");
+        assert_eq!(head, "base", "nothing may be committed");
+    }
+}
+
 /// A gateway's shim MUST live under /opt/gateway (rule 6): the `-standalone` bundle
 /// carries the gateway with one `COPY /opt/gateway`, so a shim outside it fails
 /// `not found` at boot (regression: #269's nginx at /usr/sbin broke every bundle).
@@ -4197,7 +4864,7 @@ fn merge_stitches_per_task_refs_from_the_shards_artifact() {
          it carries only shard indices"
     );
     assert!(
-        job.contains("name: shards")
+        job.contains("artifact-ids: ${{ needs.enumerate.outputs.shards_artifact }}")
             && job.contains(".pertask[]?|.items[]?")
             && job.contains("shards.json"),
         "the merge job must download the shards artifact and read `.pertask[].items` \
@@ -4264,7 +4931,7 @@ fn merge_pertask_combos_stitches_from_the_shards_artifact() {
          output — it carries only shard indices, so the merge loop runs zero times"
     );
     assert!(
-        job.contains("name: shards")
+        job.contains("artifact-ids: ${{ needs.enumerate.outputs.shards_artifact }}")
             && job.contains(".pertask_combo[] | select(.idx==$i).items")
             && job.contains("shards.json"),
         "merge-pertask-combos must download the shards artifact and read \
