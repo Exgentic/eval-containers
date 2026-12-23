@@ -19,7 +19,6 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::process::Command;
-use std::time::{SystemTime, UNIX_EPOCH};
 use test_support::repo_root;
 
 /// PATH-shimmed fake `docker`, removed on drop.
@@ -32,11 +31,11 @@ impl Drop for Stub {
 }
 
 fn write_stub(script_body: &str) -> Stub {
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap()
-        .as_nanos();
-    let dir = std::env::temp_dir().join(format!("fleet-status-{}-{nanos}", std::process::id()));
+    // Tests run in parallel and a clock can repeat itself: one directory per call.
+    static CALLS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let call = CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let dir = std::env::temp_dir().join(format!("fleet-status-{}-{call}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir); // a reused pid's leftovers
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("docker");
     std::fs::write(&path, format!("#!/usr/bin/env bash\n{script_body}")).unwrap();
@@ -406,4 +405,48 @@ esac
         "declined",
         "tau-bench declares x-eval-publish: false"
     );
+}
+
+/// `source <ref>`: the repository an image says it was built from, so a release
+/// called from another repository can refuse to push over a package this one
+/// publishes (benchmarks/RULES.md 30a). Absent exits 1.
+#[test]
+fn source_names_the_repository_an_image_was_built_from() {
+    let run = |stub: &Stub| {
+        let out = Command::new("bash")
+            .arg(repo_root().join("containers/scripts/fleet-status.sh"))
+            .args(["source", "ghcr.io/exgentic/benchmarks/x:latest"])
+            .env(
+                "PATH",
+                format!(
+                    "{}:{}",
+                    stub.0.display(),
+                    std::env::var("PATH").unwrap_or_default()
+                ),
+            )
+            .output()
+            .expect("run fleet-status.sh source");
+        (
+            out.status.code(),
+            String::from_utf8_lossy(&out.stdout).trim().to_string(),
+        )
+    };
+    let multi = write_stub(
+        r#"echo '{"image":{"linux/amd64":{"config":{"Labels":{"org.opencontainers.image.source":"https://github.com/Exgentic/eval-containers"}}},"unknown/unknown":{"config":{}}},"manifest":{"manifests":[]}}'
+"#,
+    );
+    assert_eq!(
+        run(&multi),
+        (
+            Some(0),
+            "https://github.com/Exgentic/eval-containers".to_string()
+        )
+    );
+    let unlabeled = write_stub(
+        r#"echo '{"image":{"config":{"Labels":{}}},"manifest":{}}'
+"#,
+    );
+    assert_eq!(run(&unlabeled), (Some(0), String::new()));
+    let missing = write_stub("echo 'ERROR: ghcr.io/x/y:latest: not found' >&2; exit 1\n");
+    assert_eq!(run(&missing).0, Some(1), "absent exits 1");
 }
