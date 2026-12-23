@@ -44,7 +44,9 @@ not let us redistribute.
      the benchmark, build it for local or private use and leave it off
      `containers/PUBLIC_BENCHMARKS`: the release workflows publish only listed
      benchmarks, so it will not reach the public registry
-     (`.agents/benchmarks/RULES.md:30a`).
+     (`.agents/benchmarks/RULES.md:30a`). A benchmark whose source must stay
+     private too goes in a private repository of its own that calls
+     `release-images.yml` (same rule), not here.
 3. **Keep the details for the README.** When you write `README.md` in step 1
    below, give it a `## License` section with the details, the verdict and the
    date (`.agents/benchmarks/RULES.md:30`).
