@@ -557,9 +557,10 @@ func record(c call) {
 			//
 			// The window has to reach back past a whole record, since the previous
 			// record is what this one repeats. At klauspost's default 8 MiB, a record
-			// past 8 MiB compressed alone: one OSWorld task's 364 MB of records took
-			// 158 MB, and takes 14 MB at 64 MiB. 64 MiB also stays under
-			// models/replay's decoder, ruzstd, which refuses windows over 100 MiB.
+			// past 8 MiB compressed alone: one OSWorld task's 364 MB of records,
+			// each cut at 8 MiB then, took 158 MB, and take 14 MB at 64 MiB. 64 MiB
+			// also stays under models/replay's decoder, ruzstd, which refuses
+			// windows over 100 MiB.
 			// A record that serializes past the window (JSON escaping can make one
 			// several times its body) compresses alone, as every record past 8 MiB
 			// did before.
@@ -567,20 +568,25 @@ func record(c call) {
 			// The level has to find the previous record inside that window, and no
 			// level finds it in every record. SpeedBetterCompression indexes every
 			// other byte of each match into a table of 512K hashes, two positions
-			// each. The short runs that PNG data repeats keep it matching, so once
-			// records pass about 13 MB none of the previous record's positions is
-			// left in the table: one pi OSWorld task's 241 records (2.2 GB) took
-			// 582 MB at it, and take 14 MB at SpeedBestCompression. That costs about
-			// 63 ms a record at the median and 0.24 s at most, against 15 and 128 ms,
-			// and 75 to 110 MB more memory; its tables add about 30 MB even to a
-			// text-only task. SpeedBestCompression has a limit of its own: it indexes
-			// every position, so with incompressible images (random bytes, as JPEG
-			// data looks) it loses the previous record once records pass about
-			// 40 MiB, where SpeedBetterCompression does not. A session of them
-			// growing to 62 MiB took 135 MB against 50 MB, and up to 2.2 s a record.
-			// A record with nothing before it to repeat costs about 65 ms a MB,
-			// against 5. v1.21.0 is the same, and its SpeedUltraCompression does
-			// worse on both.
+			// each, but not a match that runs to the end of its 128 KiB block. A
+			// record of random images repeats the previous one in such matches, so
+			// the table keeps the previous record. PNG data repeats short runs,
+			// whose matches it does index, and past about 13 MB a record they evict
+			// it: one pi OSWorld task's 241 records (2.2 GB) took 582 MB at it, and
+			// take 14 MB at SpeedBestCompression. That costs about 70 ms a record at
+			// the median against 10 to 15, at most about 0.3 s at either level, up
+			// to about 110 MB more memory, and about 30 MB for the tables even in a
+			// text-only task.
+			//
+			// SpeedBestCompression indexes every byte of every match, so it has a
+			// limit of its own: with incompressible images (random bytes, as JPEG
+			// data looks) it starts losing the previous record past about 40 MiB a
+			// record, where SpeedBetterCompression does not. A session of them
+			// growing by 2 MiB to 62 MiB took 134 MB against 50 MB, its last record
+			// adding 24 MB against 1.7 MB, and up to about 3 s a record. A record
+			// with nothing before it to repeat costs about 65 ms a MB against 5, so
+			// about 4 s near the request limit. v1.21.0 is the same, and its
+			// SpeedUltraCompression does worse on both.
 			//
 			// The encoder keeps twice the window, allocated at the first record and
 			// paid for as it fills. Measured peak RSS at SpeedBetterCompression,

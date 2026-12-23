@@ -646,7 +646,8 @@ func TestTheCompressedRecordReachesThePreviousLongRecord(t *testing.T) {
 // data repeats short runs of bytes. SpeedBetterCompression indexes the matches
 // those runs give into a table too small to still hold the previous record once
 // records pass about 13 MB, and from there each call added 10 to 13 MB to the
-// file. Random screenshots, which repeat nothing, never showed it.
+// file. Random screenshots, which repeat nothing within themselves, never
+// showed it.
 func TestTheCompressedRecordReachesThePreviousRecordOfScreenshots(t *testing.T) {
 	out = filepath.Join(t.TempDir(), "calls.jsonl.zst")
 	t.Cleanup(closeRecord)
@@ -707,7 +708,8 @@ func TestTheCompressedRecordDecodesWithinTheReplayModelsWindowLimit(t *testing.T
 	}
 }
 
-// incompressible returns n random bytes, the way a PNG's payload looks to zstd.
+// incompressible returns n random bytes, which repeat nothing, as JPEG data
+// looks to zstd.
 func incompressible(t *testing.T, n int) []byte {
 	t.Helper()
 	b := make([]byte, n)
