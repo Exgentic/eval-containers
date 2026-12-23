@@ -31,6 +31,7 @@ emit_target() {
     --arg tag     "${REGISTRY}/${kind}s/${name}:${TAG}" \
     --arg type    "$kind" \
     --arg sha     "$GIT_SHA" \
+    --arg source  "https://github.com/${GITHUB_REPOSITORY:-Exgentic/eval-containers}" \
     --arg date    "$BUILD_DATE" \
     '{
       context:   $context,
@@ -38,7 +39,7 @@ emit_target() {
       tags:      [$tag],
       labels: {
         "eval.type":                         $type,
-        "org.opencontainers.image.source":   "https://github.com/Exgentic/eval-containers",
+        "org.opencontainers.image.source":   $source,
         "org.opencontainers.image.revision": $sha,
         "org.opencontainers.image.created":  $date
       }

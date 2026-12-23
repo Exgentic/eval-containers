@@ -112,6 +112,10 @@ fn swechat_ships_the_hook_bakes_the_switch_and_grades_from_the_shim() {
         "containers/benchmarks/swechat/Dockerfile",
         &[
             "ENV EVAL_AGENT_PERMISSIONS=auto",
+            // `false` makes the launcher append a sentence to the recorded prompt
+            // (and drop the agent's web tools); the replay must reach the monitor as recorded
+            "LABEL eval.benchmark.internet=\"true\"",
+            "ENV EVAL_INTERNET=true",
             "COPY replay-start /opt/replay/start",
             "COPY shim.py /opt/replay/shim.py",
             "exec python3 /tests/grade.py",

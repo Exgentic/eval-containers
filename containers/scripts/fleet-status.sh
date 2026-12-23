@@ -34,6 +34,8 @@
 #                                         # Platforms (e.g. linux/amd64,linux/arm64)
 #                                         # make one read of a merged :TAG answer
 #                                         # completeness too (`partial`)
+#   fleet-status.sh source <ref>          # the repository the image names as its
+#                                         # source; exit 1 = absent, 2 = unreadable
 #   fleet-status.sh exists <ref>          # presence only: exit 0 = the registry
 #                                         # has it, 1 = never heard of it,
 #                                         # 2 = the reads never cleared
@@ -159,6 +161,20 @@ if [ "${1:-}" = "hash" ]; then
   got=$(recorded_hash "$img")
   [ -n "$got" ] || { echo "fleet-status: $2 carries no eval.input-hash label" >&2; exit 3; }
   printf '%s\n' "$got"
+  exit 0
+fi
+
+if [ "${1:-}" = "source" ]; then
+  # The repository an image says it was built from (org.opencontainers.image.source),
+  # empty when it names none: a release called from another repository refuses
+  # to push over a package this one publishes (benchmarks/RULES.md 30a).
+  # Exit 1 absent, 2 unreadable.
+  { [ $# -eq 2 ] && [ -n "$2" ]; } \
+    || { echo "fleet-status: usage: fleet-status.sh source <ref>" >&2; exit 2; }
+  img=$(read_image "$2") || exit $?
+  jq -r '(.image | if has("linux/amd64") or has("linux/arm64")
+          then (.["linux/amd64"] // .["linux/arm64"]) else . end)
+         .config.Labels["org.opencontainers.image.source"] // ""' <<< "$img"
   exit 0
 fi
 
