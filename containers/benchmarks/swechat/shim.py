@@ -322,6 +322,25 @@ def record(rec):
         os.fsync(f.fileno())
 
 
+def progress(step, steps, served):
+    """How far the replay got, for the grader: `finished` means the harness asked for the
+    reply after the last recorded step, so every recorded action was offered to it."""
+    try:
+        json.dump(
+            {
+                "step": step,
+                "steps": steps,
+                "served": served,
+                "finished": step >= steps,
+                "agent_requests": STATE.get("requests", 0) + 1,
+            },
+            open(VERIFIER + "/progress.json", "w"),
+        )
+        STATE["requests"] = STATE.get("requests", 0) + 1
+    except OSError:
+        pass
+
+
 class H(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     steps = []
@@ -397,6 +416,7 @@ class H(BaseHTTPRequestHandler):
         k = STATE["cur"]
         STATE["served"] += 1
         STATE["turn"] = k
+        progress(k, len(self.steps), STATE["served"])
         STATE["ids"] = (
             []
             if k >= len(self.steps)
