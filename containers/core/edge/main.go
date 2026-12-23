@@ -114,9 +114,16 @@ var (
 		"transfer-encoding": true, "upgrade": true,
 	}
 
-	// Bound how much of one exchange is written to the record; the response is
-	// streamed, so this caps the file, not the footprint.
-	maxRecord = envInt("EDGE_MAX_RECORD_BYTES", 8<<20)
+	// Bound how much of one exchange is written to the record. It bounds memory
+	// too: until its record is written, each call holds its request two or
+	// three times (as received, as forwarded, and in the record) and up to this
+	// much of its reply, and the encoded record is larger again. The default is
+	// the request limit below, so every request the edge forwards is recorded
+	// whole (rule 7) and a replay can resend it: a cut request is not JSON. At
+	// 8 MiB, pi's OSWorld requests were cut after about four screenshots, and
+	// GLM reasoning streams of up to 11.4 MB lost their usage. A .zst record
+	// stays small while its encoder reaches the previous record (see record()).
+	maxRecord = envInt("EDGE_MAX_RECORD_BYTES", maxRequest)
 	// Bound the request instead of trusting it: pinning the model means parsing
 	// the body, so it is held whole. Past this the call is refused rather than
 	// forwarded unpinned, which would break model authority (rule 2).
@@ -547,8 +554,26 @@ func record(c call) {
 		if strings.HasSuffix(out, ".zst") {
 			// No checksum: it can only be written at the frame's real end, which
 			// this process never reaches.
+			//
+			// The window has to reach back past a whole record, since the previous
+			// record is what this one repeats. At klauspost's default 8 MiB, a record
+			// past 8 MiB compressed alone: one OSWorld task's 364 MB of records took
+			// 158 MB, and takes 14 MB at 64 MiB. 64 MiB also stays under
+			// models/replay's decoder, ruzstd, which refuses windows over 100 MiB.
+			// Near the request limit the gain is erratic: 48 calls of up to 59 MB
+			// took 76 to 262 MB, against 265 MB before. A record that serializes
+			// past the window (JSON escaping can make one several times its body)
+			// compresses alone, as every record past 8 MiB did before.
+			// The encoder keeps twice the window, allocated at the first record and
+			// paid for as it fills. Measured peak RSS against before: 84 against
+			// 53 MB at 40 text calls, 297 against 88 MB at 150, and about 1 GB
+			// against 550 MB with requests near the limit. Lower-memory mode cut
+			// the 150-call increase from 210 MB to 80 MB, but it copies the whole
+			// window for every 128 KiB block once the window is full, which made
+			// calls near the request limit 2.4x slower.
 			enc, err := zstd.NewWriter(f,
-				zstd.WithEncoderLevel(zstd.SpeedBetterCompression), zstd.WithEncoderCRC(false))
+				zstd.WithEncoderLevel(zstd.SpeedBetterCompression), zstd.WithEncoderCRC(false),
+				zstd.WithWindowSize(64<<20))
 			if err != nil {
 				// Falling through here would write plain JSON under a .zst
 				// name — a record nothing downstream can read, and no error to
