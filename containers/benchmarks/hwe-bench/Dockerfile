@@ -55,6 +55,11 @@ ENV EVAL_BENCHMARK=hwe-bench
 # the case's JSONL row at build time. No dataset package — grading is offline.
 RUN apt-get update && apt-get install -y --no-install-recommends curl python3 && rm -rf /var/lib/apt/lists/*
 
+# rocket-chip's sbt for the agent too, offline (#959): agent-sbt.sh says how.
+# Before patch-log4j.sh, so what it fetches into the agent's home is patched too.
+COPY agent-sbt.sh /tmp/agent-sbt.sh
+RUN bash /tmp/agent-sbt.sh && rm /tmp/agent-sbt.sh
+
 # Some bases cache a Log4j < 2.17.1 with their sbt/Mill toolchain; swap in 2.17.1.
 COPY patch-log4j.sh /tmp/patch-log4j.sh
 RUN bash /tmp/patch-log4j.sh && rm /tmp/patch-log4j.sh
