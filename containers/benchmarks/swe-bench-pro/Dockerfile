@@ -46,6 +46,11 @@ LABEL eval.platforms="linux/amd64"
 ARG EVAL_TASK_ID
 ARG SBP_REF
 LABEL eval.benchmark.data_revision="${SBP_REF}"
+
+# The license and attribution of the data this image carries
+# (benchmarks/RULES.md 30b), root-only: the agent needs neither (rule 5).
+COPY --from=pipeline --chmod=0600 LICENSE ATTRIBUTION.md /licenses/
+
 ENV EVAL_BENCHMARK=swe-bench-pro \
     EVAL_TASK_ID=${EVAL_TASK_ID} \
     SBP_TASK=${EVAL_TASK_ID} \

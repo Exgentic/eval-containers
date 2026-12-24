@@ -65,6 +65,10 @@ LABEL eval.benchmark.paper="https://arxiv.org/abs/2502.09696"
 LABEL eval.benchmark.license="MIT"
 LABEL eval.benchmark.paper="https://arxiv.org/abs/2502.09696"
 
+# The license and attribution of the data this image carries
+# (benchmarks/RULES.md 30b), root-only: the agent needs neither (rule 5).
+COPY --chmod=0600 LICENSE ATTRIBUTION.md /licenses/
+
 COPY --from=data /tasks /tasks
 ENV EVAL_BENCHMARK=zerobench-agentic
 

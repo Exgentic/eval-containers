@@ -43,6 +43,10 @@ LABEL eval.benchmark.data_revision="${BENCHMARK_VERSION}"
 LABEL eval.benchmark.url="https://huggingface.co/datasets/agentapprove/coding-agent-tool-call-safety"
 LABEL eval.benchmark.paper="https://arxiv.org/abs/2611.02155"
 
+# The license and attribution of the data this image carries
+# (benchmarks/RULES.md 30b), root-only: the agent needs neither (rule 5).
+COPY --chmod=0600 LICENSE ATTRIBUTION.md /licenses/
+
 COPY --from=data /tasks /tasks
 COPY --from=data /app/rules.md /app/rules.md
 RUN chmod 644 /app/rules.md

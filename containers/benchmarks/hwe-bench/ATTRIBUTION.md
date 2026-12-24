@@ -1,0 +1,9 @@
+# Attribution
+
+This image contains one HWE-Bench task (its dataset row: problem statement, buggy base commit, gold fix patch, test script and fail-to-pass list), layered on the HWE-Bench per-PR image holding the task's hardware repository and toolchain.
+
+- **Source:** https://huggingface.co/datasets/henryen/hwe-bench (dataset); https://github.com/pku-liang/hwe-bench (code); `ghcr.io/pku-liang/<org>_m_<repo>:pr-<number>` (per-PR base images); https://arxiv.org/abs/2604.14709 (paper).
+- **Authors:** Fan Cui, Hongyuan Hou, Zizhang Luo, Chenyun Yin, Yun Liang (pku-liang).
+- **Version:** dataset revision `82a42e0a05719366a326e09ddc668ea0d46c91f6`, set as `HWE_REV=82a42e0a05719366a326e09ddc668ea0d46c91f6` in `build.sh` (passed as `ARG HWE_REV`) and recorded as `LABEL eval.benchmark.data_revision="82a42e0a05719366a326e09ddc668ea0d46c91f6"` in the Dockerfile; base image `ARG TASK_BASE=ghcr.io/pku-liang/<org>_m_<repo>:pr-<number>`, derived from the task id in `build.sh`.
+- **License:** Dataset: Apache-2.0; code: Apache-2.0; full text in `LICENSE`.
+- **Changes:** 169 of the dataset's 417 cases are built (`tasks.txt`): the 245 OpenTitan cases (which need Synopsys VCS and have no upstream image) are excluded, as are `chipsalliance__rocket-chip-177`, `openxiangshan__xiangshan-2246` and `openxiangshan__xiangshan-2781`, whose gold fix includes a git submodule bump. Each per-task image takes the row whose `number` matches the task id from `<org>__<repo>.jsonl` and stores it unchanged as `/tasks/0/config.json`, its `problem_statement` as `/tasks/0/problem.txt` and its `tb_script` as `/tests/tb_script.sh`. The agent's task prepends a fixed instruction ("Fix the hardware bug in the repository at ...") to the problem statement. In the base image, `patch-log4j.sh` replaces cached Log4j jars older than 2.17.1 with 2.17.1 (same paths, checksum sidecars rewritten).

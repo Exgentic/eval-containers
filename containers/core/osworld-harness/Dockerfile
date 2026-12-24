@@ -24,6 +24,10 @@ LABEL eval.benchmark.inspect_impl="https://github.com/UKGovernmentBEIS/inspect_e
 LABEL eval.benchmark.paper="https://arxiv.org/abs/2404.07972"
 LABEL eval.benchmark.data_revision="${BENCHMARK_VERSION}"
 
+# The license and attribution of the data this image carries
+# (benchmarks/RULES.md 30b), root-only: the agent needs neither (rule 5).
+COPY --chmod=0600 LICENSE ATTRIBUTION.md /licenses/
+
 # Root only: the task definitions, their evaluators and their files are all
 # under here, and the agent runs in this container.
 RUN install -d -m 700 /opt/OSWorld \

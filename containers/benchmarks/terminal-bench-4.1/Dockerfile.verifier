@@ -11,6 +11,8 @@ LABEL eval.benchmark.name="terminal-bench-4.1"
 ARG EVAL_TASK_ID
 ARG TBENCH_REF
 ENV EVAL_TASK_ID=${EVAL_TASK_ID} TBENCH_REF=${TBENCH_REF}
+# The license and attribution of the tests this image carries (benchmarks/RULES.md 30b).
+COPY --chmod=0600 LICENSE ATTRIBUTION.md /licenses/
 COPY serve.sh /usr/local/bin/tbench-verifier-serve
 RUN chmod 755 /usr/local/bin/tbench-verifier-serve && \
     for b in bash tar timeout sleep; do command -v $b >/dev/null || { echo "verifier image lacks $b" >&2; exit 1; }; done

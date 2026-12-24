@@ -43,6 +43,10 @@ LABEL eval.benchmark.url="https://github.com/lakeagent/datalake-qa"
 LABEL eval.benchmark.paper="https://arxiv.org/abs/2606.10460"
 LABEL eval.benchmark.license="MIT"
 
+# The license and attribution of the data this image carries
+# (benchmarks/RULES.md 30b), root-only: the agent needs neither (rule 5).
+COPY --chmod=0600 LICENSE ATTRIBUTION.md /licenses/
+
 # Data tools the questions need (upstream's code sandbox pre-imports pandas; a
 # few tasks cite PDF methods documents). The agent has no internet to add them.
 RUN pip install --no-cache-dir pandas==2.2.3 pypdf==5.1.0

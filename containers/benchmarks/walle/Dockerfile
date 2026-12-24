@@ -47,6 +47,10 @@ LABEL eval.benchmark.url="https://github.com/MoonshotAI/walle"
 LABEL eval.benchmark.license="MIT"
 LABEL eval.benchmark.released="true"
 
+# The license and attribution of the data this image carries
+# (benchmarks/RULES.md 30b), root-only: the agent needs neither (rule 5).
+COPY --chmod=0600 LICENSE ATTRIBUTION.md /licenses/
+
 # ── apt: ca-certificates for the build-time HTTPS fetch (network-resilient,
 # mirrors benchmark-base-external) ────────────────────────────────────────
 RUN set -e; ok=0; \

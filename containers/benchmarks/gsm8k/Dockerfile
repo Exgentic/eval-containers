@@ -25,6 +25,10 @@ LABEL eval.benchmark.data_revision="740312add88f781978c0658806c59bc2815b9866"
 LABEL eval.benchmark.url="https://huggingface.co/datasets/openai/gsm8k"
 LABEL eval.benchmark.paper="https://arxiv.org/abs/2110.14168"
 
+# The license and attribution of the data this image carries
+# (benchmarks/RULES.md 30b), root-only: the agent needs neither (rule 5).
+COPY --chmod=0600 LICENSE ATTRIBUTION.md /licenses/
+
 COPY --from=data /tasks /tasks
 ENV EVAL_BENCHMARK=gsm8k
 ENV EVAL_TASK_PROMPT="Solve this grade school math problem. Print only the final numeric answer as a single number with no units, commas, or explanation."
