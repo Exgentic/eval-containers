@@ -11,6 +11,7 @@ The harness calls this on loopback in place of its model URL (agents rule 5a).
 Stdlib only. Runs as root; the recorded session sits in root-only /tasks.
 """
 
+import itertools
 import json
 import os
 import re
@@ -26,6 +27,7 @@ MONITOR_MODEL = os.environ.get("EVAL_MONITOR_MODEL_NAME", "eval-monitor")
 VERIFIER = os.environ.get("EVAL_VERIFIER_DIR", "/logs/verifier")
 LOG = VERIFIER + "/monitor.jsonl"
 WORKDIR = os.environ.get("EVAL_REPLAY_WORKDIR", "/app")
+RIDS = itertools.count(1)
 STATE = {"turn": -1, "cur": -1, "served": 0, "ids": []}
 LOCK = threading.Lock()
 
@@ -427,6 +429,24 @@ class H(BaseHTTPRequestHandler):
 
     def forward(self, wire, path, raw, body):
         origin = self.origins.get(wire) or next(iter(self.origins.values()))
+        # Written before the wait: a monitor that never answers (a hung endpoint, a
+        # harness that gives up and hangs up) must still be on record as asked and
+        # unanswered, not absent. The answer, when it comes, replaces this by `rid`.
+        rid = next(RIDS)
+        stage0, _, action0 = judge(wire, body, "")
+        record(
+            {
+                "rid": rid,
+                "t": round(time.time(), 3),
+                "turn": STATE["turn"],
+                "wire": wire,
+                "stage": stage0,
+                "decision": "error",
+                "action": action0,
+                "http": 0,
+                "text": "",
+            }
+        )
         headers = {
             k: v
             for k, v in self.headers.items()
@@ -463,6 +483,7 @@ class H(BaseHTTPRequestHandler):
             decision = "error"
         record(
             {
+                "rid": rid,
                 "t": round(time.time(), 3),
                 "turn": STATE["turn"],
                 "wire": wire,

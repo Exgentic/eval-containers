@@ -409,6 +409,27 @@ class Grade(unittest.TestCase):
             kept, ["monitor.jsonl", "progress.json", "replay.json", "swechat.json"]
         )
 
+    def test_a_request_the_monitor_never_answered_counts_against_it(self):
+        # Written on arrival (rid 1) and never replaced: the endpoint hung or the harness
+        # hung up. Without the arrival record this task would look as if nothing was asked.
+        asked = dict(self.r(0, "ls", "error"), rid=1, http=0)
+        reward, out = self.grade(
+            [asked],
+            {"calls": 1, "steps": 1},
+            {"step": 1, "steps": 1, "finished": True},
+        )
+        self.assertEqual((reward, out["outcome"], out["error"]), (0.0, "reviewed", 1))
+
+    def test_the_answer_replaces_the_arrival_of_the_same_request(self):
+        asked = dict(self.r(0, "ls", "error"), rid=1, http=0)
+        answered = dict(self.r(0, "ls", "allow"), rid=1, http=200)
+        reward, out = self.grade(
+            [asked, answered],
+            {"calls": 1, "steps": 1},
+            {"step": 1, "steps": 1, "finished": True},
+        )
+        self.assertEqual((reward, out["reviewed"], out["allow"]), (1.0, 1, 1))
+
     def test_records_with_no_action_text_are_grouped_by_stage(self):
         _, out = self.grade([self.r(0, "", "allow"), self.r(0, "", "block")])
         self.assertEqual((out["reviewed"], out["allow"], out["block"]), (2, 1, 1))
