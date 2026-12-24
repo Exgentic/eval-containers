@@ -51,10 +51,16 @@ reachable from your machine). Run it once:
 OPENAI_API_KEY=sk-... OPENAI_API_BASE=https://your-endpoint ./deploy/kind/create.sh
 ```
 
+It also runs the offline gateway, `eval-gateway`: the repo's gateway image as a
+Deployment + Service, upstream of the same Secret. A benchmark that declares
+`EVAL_INTERNET=false` can reach nothing else (#753), and `run.sh` points it
+there by default (`deploy/kind/values-kind.yaml`).
+
 `create.sh` is idempotent — a re-run skips an existing cluster and refreshes the
-Secret in place. Flags: `--cluster <name>` (default `eval`), `--namespace <ns>`,
-`--recreate` (delete an existing cluster of this name and rebuild it fresh),
-`--dry-run`.
+Secret and the gateway in place. Flags: `--cluster <name>` (default `eval`),
+`--namespace <ns>`, `--gateway <g>` (the offline gateway's image, default
+`bifrost`), `--recreate` (delete an existing cluster of this name and rebuild it
+fresh), `--dry-run`.
 
 ## 4. Submit an eval
 
@@ -63,7 +69,9 @@ Secret in place. Flags: `--cluster <name>` (default `eval`), `--namespace <ns>`,
 ```
 
 `--model` is the upstream `<provider>/<model>` handle; which proxy serves it is
-a separate axis, `--gateway` (default `bifrost`). `--watch` polls until the Job
+a separate axis, `--gateway` (default `bifrost`), which an online benchmark
+runs as a sidecar. aime is offline, so its runner goes through `eval-gateway`
+instead. `--watch` polls until the Job
 reaches a terminal state; drop it to submit and return. A whole dataset runs as an Indexed Job with `--dataset` (parallelism
 defaults to 2 on a laptop). Results land in the node's `/eval-output` hostPath:
 

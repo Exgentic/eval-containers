@@ -57,3 +57,47 @@ kind_reload() {  # args: <cluster> <ref> [force]
   docker exec "$node" crictl rmi "$ref" >/dev/null 2>&1 || true
   kind load docker-image "$ref" --name "$cluster"
 }
+
+# The offline gateway (#753): the gateway image as a Deployment + Service named
+# eval-gateway, upstream of eval-secrets — the one place an offline runner may
+# reach (deploy/kind/values-kind.yaml). Its pods carry no eval-internet label,
+# so no egress policy holds them. The private CA, when create.sh stored one, is
+# mounted as run.sh mounts it into a gateway sidecar. Uses the caller's `kube`.
+apply_gateway() {  # arg: <image ref>
+  local vol="" mnt=""
+  if kube get configmap eval-upstream-ca >/dev/null 2>&1; then
+    vol='      volumes: [{ name: upstream-ca, configMap: { name: eval-upstream-ca } }]'
+    mnt='          volumeMounts: [{ name: upstream-ca, mountPath: /etc/eval-ca, readOnly: true }]'
+  fi
+  kube apply -f - <<YAML
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: eval-gateway, labels: { app: eval-gateway } }
+spec:
+  replicas: 1
+  selector: { matchLabels: { app: eval-gateway } }
+  template:
+    metadata: { labels: { app: eval-gateway } }
+    spec:
+$vol
+      containers:
+        - name: gateway
+          image: $1
+          imagePullPolicy: IfNotPresent
+          ports: [{ containerPort: 4000 }]
+          readinessProbe:
+            exec: { command: ["/opt/gateway/health"] }
+            periodSeconds: 2
+          env:
+            - { name: OPENAI_API_KEY, valueFrom: { secretKeyRef: { name: eval-secrets, key: OPENAI_API_KEY } } }
+            - { name: OPENAI_API_BASE, valueFrom: { secretKeyRef: { name: eval-secrets, key: OPENAI_API_BASE } } }
+$mnt
+---
+apiVersion: v1
+kind: Service
+metadata: { name: eval-gateway }
+spec:
+  selector: { app: eval-gateway }
+  ports: [{ port: 4000, targetPort: 4000 }]
+YAML
+}
