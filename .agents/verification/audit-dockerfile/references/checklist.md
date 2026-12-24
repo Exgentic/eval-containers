@@ -42,6 +42,10 @@ One Dockerfile is one inspection record:
   not match the directory name.
 - **Missing required label.** See `benchmarks/RULES.md` rule 21 and
   `agents/RULES.md` rule 14 for what is required per image type.
+- **Unattributed data.** The Dockerfile of a published image that carries a
+  benchmark's data does not `COPY LICENSE ATTRIBUTION.md /licenses/` in its
+  final stage, or the attribution's version or changes no longer match what the
+  Dockerfile builds (`benchmarks/RULES.md` 30b).
 - **TODO / FIXME in production.** A comment contains `TODO`, `FIXME`, or `XXX`
   as a standalone token. Exception: a comment inside a "future work" block at
   the bottom of the file, explicitly marked `# FUTURE:`.
