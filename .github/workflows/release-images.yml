@@ -575,6 +575,18 @@ jobs:
             # Only public-allowlisted per-task benchmarks (swe-bench, skills-bench, ...
             # not on the list are never enumerated, so never built or pushed).
             pertask=$(jq -c --argjson ok "$PUBLIC_JSON" 'map(select(.b as $b | $ok | index($b)))' <<< "$acc")
+            # Each task's image name (benchmarks/RULES.md 24j), computed here and
+            # carried in every item, so the build jobs read it, not derive it. Two
+            # tasks of a benchmark sharing one (24k) would publish one as the
+            # other's image, and an invalid one (24m) cannot be pushed: refused.
+            pertask=$(printf '%s\n%s' "$pertask" \
+              "$(jq -r '.[].task' <<< "$pertask" | bash containers/scripts/task-image-name.sh | jq -Rsc 'split("\n")[:-1]')" \
+              | jq -cs '.[0] as $p | .[1] as $n | [range($p | length) as $i | $p[$i] + {name: $n[$i]}]')
+            bad=$(jq -r '(group_by(.b)[] | unique_by(.task) | group_by(.name)[] | select(length > 1)
+                | "\(.[0].b): \(map(.task) | join(" and ")) share the image name \(.[0].name)"),
+              (.[] | select(.name | test("^[a-z0-9]+((\\.|_|__|-+)[a-z0-9]+)*$") | not)
+                | "\(.b): \(.task) has no valid image name")' <<< "$pertask")
+            [ -z "$bad" ] || { sed 's/^/::error::/' <<< "$bad"; exit 1; }
             # `only` names leaf targets, and a per-task benchmark is named there
             # as benchmark-<b>. Restrict the per-task list to those benchmarks
             # FIRST: without this, naming one benchmark in `only` still built (and
@@ -628,7 +640,7 @@ jobs:
               jq -r --arg b "$B" '.[] | select(.b==$b) | .task' <<< "$pertask" \
                 | bash containers/scripts/fleet-hash.sh per-task "$B" \
                 | while IFS=$'\t' read -r name h _; do
-                    task=${name##*/}; tid=$(printf '%s' "$task" | tr '[:upper:]' '[:lower:]')
+                    task=${name##*/}; tid=$(bash containers/scripts/task-image-name.sh "$task")
                     ref="${REGISTRY}/benchmarks/${B}-${tid}:latest"
                     printf '%s %s %s\n' "$ref" "$h" "$plat" >> "$T/pairs"
                     printf '%s\t%s\t%s\n' "$ref" "$B" "$task" >> "$T/map"
@@ -680,14 +692,14 @@ jobs:
               '[.[] as $b | (if ($nb | index($b)) != null then ["native"] else $as end)[] as $a
                 | {b:$b, a:$a, task:"", kind:"shared"}]')
             ptc=$(printf '%s' "$pertask_all" | jq -c --argjson as "$agents" \
-              '[.[] as $p | $as[] as $a | {b:$p.b, a:$a, task:$p.task, kind:$p.kind}]')
+              '[.[] as $p | $as[] as $a | {b:$p.b, a:$a, task:$p.task, name:$p.name, kind:$p.kind}]')
             combos=$(printf '%s\n%s' "$shared" "$ptc" | jq -cs 'add')
           fi
           # GHCR refuses a repository path over 160 characters with a bare "bad
           # request" on the manifest push, so a pair whose name is longer cannot be
           # published under any input (delivery/RULES.md 14b, 17): drop it here,
           # by name, rather than fail every release that tries it.
-          combo_path='"'"${REGISTRY#*/}"'/evals/\(.b)\(if .task == "" then "" else "-" + (.task | ascii_downcase) end)--\(.a)"'
+          combo_path='"'"${REGISTRY#*/}"'/evals/\(.b)\(if .task == "" then "" else "-" + .name end)--\(.a)"'
           jq -r ".[] | $combo_path | select(length > 160)" <<< "$combos" | while read -r n; do
             echo "::warning::not built: $n is ${#n} characters, over GHCR's 160"
           done
@@ -724,7 +736,7 @@ jobs:
             echo "channel run -> $(grep -c . "$behind") published combo(s) behind their input hash"
             combos=$(printf '%s\n%s' "$combos" "$all_combos" | jq -cs --rawfile behind "$behind" '
               ($behind | split("\n") | map(select(length>0)) | INDEX(.)) as $b
-              | (.[0] + [ .[1][] | select($b[(if .task == "" then .b else .b + "-" + (.task | ascii_downcase) end)
+              | (.[0] + [ .[1][] | select($b[(if .task == "" then .b else .b + "-" + .name end)
                                           + "--" + .a] != null) ])
               | unique_by([.b, .a, .task])')
           fi
@@ -765,7 +777,9 @@ jobs:
           for B in $(printf '%s' "$pt_items" | jq -r '[.[].b] | unique[]'); do
             printf '%s' "$pt_items" | jq -r --arg b "$B" '[.[] | select(.b == $b).task] | unique[]' \
               | bash containers/scripts/fleet-hash.sh per-task "$B" \
-              | awk -F'\t' '{split($1, p, "/"); print "benchmarks/" p[2] "-" tolower(p[3]) "\t" $2}' >> hashes.tsv
+              | while IFS=$'\t' read -r name h _; do
+                  printf 'benchmarks/%s-%s\t%s\n' "$B" "$(bash containers/scripts/task-image-name.sh "${name##*/}")" "$h"
+                done >> hashes.tsv
           done
           echo "combo + image hashes: $(wc -l < hashes.tsv) rows"
 
@@ -1099,8 +1113,7 @@ jobs:
           }
           fails=0
           while read -r it; do
-            IFS=$'\t' read -r B TASK KIND < <(jq -r '[.b,.task,.kind]|@tsv' <<< "$it")
-            tid=$(printf '%s' "$TASK" | tr '[:upper:]' '[:lower:]')
+            IFS=$'\t' read -r B TASK KIND tid < <(jq -r '[.b,.task,.kind,.name]|@tsv' <<< "$it")
             ref="${REGISTRY}/benchmarks/${B}-${tid}:${TAG}"
             cache="${REGISTRY}/buildcache/${B}-${tid}-${ARCH}"
             if [ "$DRY" = "true" ]; then echo "dry-run: $ref ($KIND)"; continue; fi
@@ -1285,8 +1298,7 @@ jobs:
             echo "${REGISTRY}/${ctx#containers/}" >> /tmp/refs.txt
           done
           # Per-task items live in the shards artifact, not the job output (#478).
-          jq -r '.pertask[]?|.items[]?|"\(.b)\t\(.task)"' shards.json | while IFS=$'\t' read -r B TASK; do
-            tid=$(printf '%s' "$TASK" | tr '[:upper:]' '[:lower:]')
+          jq -r '.pertask[]?|.items[]?|"\(.b)\t\(.name)"' shards.json | while IFS=$'\t' read -r B tid; do
             echo "${REGISTRY}/benchmarks/${B}-${tid}" >> /tmp/refs.txt
             # its separate verifier image (same build inputs, same hash) merges the same way
             if [ -f "containers/benchmarks/${B}/Dockerfile.verifier" ]; then echo "${REGISTRY}/evals/${B}-${tid}--verifier" >> /tmp/refs.txt; fi
@@ -1744,8 +1756,7 @@ jobs:
           }
           fails=0
           while read -r it; do
-            IFS=$'\t' read -r B A TASK < <(jq -r '[.b,.a,.task]|@tsv' <<< "$it")
-            tid=$(printf '%s' "$TASK" | tr '[:upper:]' '[:lower:]')
+            IFS=$'\t' read -r B A tid < <(jq -r '[.b,.a,.name]|@tsv' <<< "$it")
             eb="${B}-${tid}"
             parents "benchmarks/${eb}" "agents/${A}" || { fails=$((fails+1)); continue; }
             # A task whose per-task base is arch-pinned upstream (per-task job's
@@ -1861,8 +1872,7 @@ jobs:
           # exactly what the serial loop produced (and still cannot be lost to a
           # subshell, which is what the process substitution here used to guard).
           stitch_one() {
-            local B=$1 A=$2 TASK=$3 tid ref srcs a suffix got exp missing want rc
-            tid=$(printf '%s' "$TASK" | tr '[:upper:]' '[:lower:]')
+            local B=$1 A=$2 tid=$3 ref srcs a suffix got exp missing want rc
             for suffix in "" $([ "$STANDALONE" != "true" ] || echo -standalone); do
               ref="${REGISTRY}/evals/${B}-${tid}--${A}${suffix}"
               # Only per-arch tags recording this combo's expected hash join it
@@ -1917,10 +1927,10 @@ jobs:
           }
           export -f stitch_one
           export REGISTRY TAG STANDALONE
-          # One line per field so xargs -n3 regroups them; a task id never
-          # contains whitespace (fleet-hash.sh refuses one that does).
+          # One line per field so xargs -n3 regroups them; a task image name never
+          # contains whitespace (fleet-hash.sh refuses a task id that does).
           # shellcheck disable=SC2016  # $1/$2/$3 belong to the xargs-spawned bash, not this shell
-          jq -r '.[]|"\(.b)\n\(.a)\n\(.task)"' items.json \
+          jq -r '.[]|"\(.b)\n\(.a)\n\(.name)"' items.json \
             | xargs -r -P "$par" -n 3 bash -c 'stitch_one "$1" "$2" "$3"' _ > stitch.log
           merged=$(grep -c '^merged ' stitch.log || true)
           skipped=$(grep -c '^skipped ' stitch.log || true)

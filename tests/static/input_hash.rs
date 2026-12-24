@@ -534,6 +534,22 @@ fn real_repo_hashes_every_target() {
         p0.0, ct0["evals/aime-t-0--claude-code-standalone"].0,
         "per-task standalone must differ from its lean variant"
     );
+    // …and a long id is named by its task image name (benchmarks/RULES.md 24j).
+    let long = rows(&fleet_hash(
+        &root,
+        &[
+            "combo",
+            "aime",
+            "claude-code",
+            &format!("T-{}_Z", "x".repeat(77)),
+        ],
+    ));
+    let cut = format!("evals/aime-t-{}--claude-code", "x".repeat(77));
+    assert!(
+        long.contains_key(&cut),
+        "a per-task combo must be named by its task image name, not {:?}",
+        long.keys()
+    );
 
     // Per-task: sensitive to the task id, sharing the benchmark's components.
     let t0 = rows(&fleet_hash(
