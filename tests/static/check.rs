@@ -5362,38 +5362,140 @@ fn combos_build_from_their_parents_hash_tags() {
     // tag) is exercised for real in tests/static/fleet_tag.rs.
 }
 
-/// GHCR refuses a repository path over 160 characters (a bare "bad request" on
-/// the manifest push), so `enumerate` drops every combo whose
-/// `<org>/evals/<benchmark>[-<task>]--<agent>` path is longer. A new task or
-/// lineup agent that pushes another combo over the limit must be seen at review,
-/// not discovered as a silent skip: the in-repo per-task lists (tasks.txt /
-/// publish.txt; the upstream-listed benchmarks are read online) are checked
-/// against the lineup, and the combos over the limit must be exactly these.
-#[test]
-fn combos_over_ghcrs_name_limit_are_dropped_and_known() {
-    const LIMIT: usize = 160;
-    let path = |org: &str, b: &str, task: &str, a: &str| {
-        if task.is_empty() {
-            format!("{org}/evals/{b}--{a}")
-        } else {
-            format!("{org}/evals/{b}-{}--{a}", task.to_lowercase())
+/// The task image name of each id, from the one script that computes it
+/// (benchmarks/RULES.md 24j): one name per id, in order.
+fn task_image_names(ids: &[String]) -> Vec<String> {
+    let out = std::process::Command::new("bash")
+        .arg(repo_root().join("containers/scripts/task-image-name.sh"))
+        .args(ids)
+        .output()
+        .expect("run containers/scripts/task-image-name.sh");
+    assert!(out.status.success(), "task-image-name.sh failed");
+    let names: Vec<String> = String::from_utf8(out.stdout)
+        .expect("utf8")
+        .lines()
+        .map(String::from)
+        .collect();
+    assert_eq!(
+        names.len(),
+        ids.len(),
+        "task-image-name.sh must print one name per id"
+    );
+    names
+}
+
+/// A valid repository path component under the OCI Distribution Specification
+/// (benchmarks/RULES.md 24m): `[a-z0-9]+((\.|_|__|-+)[a-z0-9]+)*`.
+fn valid_path_component(n: &str) -> bool {
+    let alnum = |c: u8| c.is_ascii_lowercase() || c.is_ascii_digit();
+    let b = n.as_bytes();
+    if b.is_empty() || !alnum(b[0]) || !alnum(b[b.len() - 1]) {
+        return false;
+    }
+    let mut i = 0;
+    while i < b.len() {
+        if alnum(b[i]) {
+            i += 1;
+            continue;
         }
-    };
-    // The measure itself: 160 fits, 161 does not.
-    assert_eq!(path("o", &"b".repeat(149), "", "a").len(), LIMIT);
-    assert!(path("o", &"b".repeat(150), "", "a").len() > LIMIT);
+        let s = i;
+        while !alnum(b[i]) {
+            i += 1;
+        }
+        let sep = &n[s..i];
+        if !(sep == "." || sep == "_" || sep == "__" || sep.bytes().all(|c| c == b'-')) {
+            return false;
+        }
+    }
+    true
+}
+
+#[test]
+fn valid_path_component_follows_the_oci_grammar() {
+    for ok in ["a", "a0", "a.b", "a_b", "a__b", "a---b", "a-b.c_d"] {
+        assert!(valid_path_component(ok), "{ok} is valid");
+    }
+    for bad in ["", "A", "-a", "a-", "a..b", "a___b", "a._b", "a/b", "a:b"] {
+        assert!(!valid_path_component(bad), "{bad} is not valid");
+    }
+}
+
+/// GHCR refuses a repository path over 160 characters with a bare "bad request"
+/// on the manifest push (compose/RULES.md 4a), so a per-task image is named by
+/// its task image name (benchmarks/RULES.md 24j), which one script computes. That
+/// script matches the shared table every implementation is checked against;
+/// every in-repo task list (tasks.txt / publish.txt; the upstream-listed
+/// benchmarks are read online, and `enumerate` checks those) gives distinct
+/// (24k), valid (24m) names; every combo the lineup makes of the public ones
+/// fits, standalone included; and `enumerate` names through that script alone,
+/// refuses a list breaking 24k or 24m, and still drops (with a warning) any
+/// combo over the limit.
+#[test]
+fn per_task_image_names_fit_ghcr_and_stay_distinct() {
+    const LIMIT: usize = 160;
+    let table = fs::read_to_string(repo_root().join("tests/static/task-image-names.tsv"))
+        .expect("read tests/static/task-image-names.tsv");
+    let (ids, want): (Vec<String>, Vec<String>) = table
+        .lines()
+        .filter(|l| !l.is_empty() && !l.starts_with('#'))
+        .map(|l| {
+            let (id, name) = l.split_once('\t').expect("a row is <task id><TAB><name>");
+            (id.to_string(), name.to_string())
+        })
+        .unzip();
+    assert_eq!(
+        task_image_names(&ids),
+        want,
+        "task-image-name.sh disagrees with tests/static/task-image-names.tsv"
+    );
 
     let wf = fs::read_to_string(repo_root().join(".github/workflows/release-images.yml"))
         .expect("read .github/workflows/release-images.yml");
+    let fh = fs::read_to_string(repo_root().join("containers/scripts/fleet-hash.sh"))
+        .expect("read containers/scripts/fleet-hash.sh");
+    for (file, text) in [("release-images.yml", &wf), ("fleet-hash.sh", &fh)] {
+        assert!(
+            text.contains("task-image-name.sh"),
+            "{file} must name per-task images through task-image-name.sh"
+        );
+        for pat in [
+            "ascii_downcase",
+            "tr '[:upper:]' '[:lower:]'",
+            "tolower(",
+            ".translate(",
+        ] {
+            assert!(
+                !text.contains(pat),
+                "{file} lowercases with `{pat}`: a per-task image's name comes from \
+                 containers/scripts/task-image-name.sh only (benchmarks/RULES.md 24j)"
+            );
+        }
+    }
     let enumerate = wf
         .split("\n  enumerate:\n")
         .nth(1)
         .and_then(|s| s.split("\n  combos:").next())
         .expect("no `enumerate` job in release-images.yml");
-    assert!(
-        enumerate.contains("select(length > 160)") && enumerate.contains("| length) <= 160)]"),
-        "`enumerate` must drop (and warn on) every combo whose name is over GHCR's 160 characters"
-    );
+    for (needle, what) in [
+        (
+            "select(length > 160)",
+            "warn on every combo over GHCR's 160 characters",
+        ),
+        (
+            "| length) <= 160)]",
+            "drop every combo over GHCR's 160 characters",
+        ),
+        (
+            "share the image name",
+            "refuse two tasks of a benchmark sharing a name (24k)",
+        ),
+        (
+            "has no valid image name",
+            "refuse a name that is not a valid path component (24m)",
+        ),
+    ] {
+        assert!(enumerate.contains(needle), "`enumerate` must {what}");
+    }
 
     let org = wf
         .lines()
@@ -5416,8 +5518,7 @@ fn combos_over_ghcrs_name_limit_are_dropped_and_known() {
 
     // The `for B in <b>:<kind> ...; do` loops, each reading the next tasks.txt or publish.txt.
     let lines: Vec<&str> = enumerate.lines().collect();
-    let mut over = std::collections::BTreeSet::new();
-    let mut loops = 0;
+    let (mut over, mut lists) = (std::collections::BTreeSet::new(), 0);
     for (i, l) in lines.iter().enumerate() {
         let Some(list) = l
             .trim()
@@ -5433,42 +5534,49 @@ fn combos_over_ghcrs_name_limit_are_dropped_and_known() {
         }) else {
             continue;
         };
-        loops += 1;
         for b in list
             .split_whitespace()
             .filter_map(|bk| bk.split(':').next())
         {
-            if !public.contains(&b) {
-                continue;
-            }
-            let ids =
+            let Ok(text) =
                 fs::read_to_string(repo_root().join(format!("containers/benchmarks/{b}/{file}")))
-                    .unwrap_or_default();
-            for t in ids.lines().filter(|t| !t.is_empty() && !t.starts_with('#')) {
-                for a in &lineup {
-                    let p = path(org, b, t, a);
-                    if p.len() > LIMIT {
-                        over.insert(p);
+            else {
+                continue;
+            };
+            lists += 1;
+            let ids: Vec<String> = text
+                .lines()
+                .filter(|t| !t.is_empty() && !t.starts_with('#'))
+                .map(String::from)
+                .collect();
+            let mut seen = BTreeMap::new();
+            for (id, n) in ids.iter().zip(task_image_names(&ids)) {
+                assert!(
+                    valid_path_component(&n),
+                    "{b}: {id} has no valid task image name ({n}; benchmarks/RULES.md 24m)"
+                );
+                if let Some(other) = seen.insert(n.clone(), id) {
+                    assert_eq!(
+                        other, id,
+                        "{b}: {other} and {id} share the task image name {n} (24k)"
+                    );
+                }
+                if public.contains(&b) {
+                    for a in &lineup {
+                        let p = format!("{org}/evals/{b}-{n}--{a}-standalone");
+                        if p.len() > LIMIT {
+                            over.insert(p);
+                        }
                     }
                 }
             }
         }
     }
+    assert!(lists >= 2, "found no per-task task lists in `enumerate`");
     assert!(
-        loops >= 2,
-        "found no per-task task-list loops in `enumerate`"
-    );
-    let known: std::collections::BTreeSet<String> = [
-        "instance_qutebrowser__qutebrowser-01d1d1494411380d97cac14614a829d3a69cecaf-v2ef375ac784985212b1805e1d0431dc8f1b3c171",
-        "instance_qutebrowser__qutebrowser-e57b6e0eeeb656eb2c84d6547d5a0a7333ecee85-v2ef375ac784985212b1805e1d0431dc8f1b3c171",
-    ]
-    .iter()
-    .map(|t| path(org, "swe-bench-pro", t, "mini-swe-agent"))
-    .collect();
-    assert_eq!(
-        over, known,
-        "the combos over GHCR's {LIMIT}-character limit changed. A new one is never \
-         built: shorten its task or agent name, or add it here to accept the skip"
+        over.is_empty(),
+        "over GHCR's {LIMIT}-character limit, so never published: {over:#?}. A benchmark \
+         and an agent name share 51 characters (with `-standalone`)"
     );
 }
 

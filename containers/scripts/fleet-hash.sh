@@ -33,7 +33,8 @@ set -euo pipefail
 shopt -s nullglob
 
 REF="${REF:-HEAD}"
-REPO_ROOT="${REPO_ROOT:-$(cd "$(dirname "$0")/../.." && pwd)}"
+HERE="$(cd "$(dirname "$0")" && pwd)"
+REPO_ROOT="${REPO_ROOT:-$(cd "$HERE/../.." && pwd)}"
 cd "$REPO_ROOT"
 
 die() { echo "fleet-hash: $*" >&2; exit 2; }
@@ -217,6 +218,9 @@ combo)
   { [ $# -eq 1 ] || { [ $# -ge 3 ] && [ $# -le 4 ] && [ -n "$2" ] && [ -n "$3" ]; }; } \
     || die "usage: fleet-hash.sh combo <benchmark> <agent> [task]  (or triples on stdin)"
   if [ $# -ge 3 ]; then printf '%s %s %s\n' "$2" "$3" "${4:-}" > "$M/triples"; else cat > "$M/triples"; fi
+  # A per-task combo is named by its task image name (benchmarks/RULES.md 24j),
+  # from the one script that computes it, line for line with the triples.
+  awk '{ print $3 }' "$M/triples" | bash "$HERE/task-image-name.sh" > "$M/names"
   # The combination Dockerfiles COPY from runner/ and entrypoint/ inside the
   # containers/core context, so those trees are combo inputs alongside the
   # Dockerfile + bake-file blobs and the parents' closures.
@@ -253,14 +257,13 @@ def sha_file(path):
     return hashlib.sha256(open(path, "rb").read()).hexdigest()
 def sha_str(s):                              # printf '%s' ... | sha256sum
     return hashlib.sha256(s.encode()).hexdigest()
-lower = str.maketrans("ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz")  # tr '[:upper:]' '[:lower:]'
 E = os.environ
 eval_ctx = [l.rstrip("\n") for l in open(f"{M}/eval.ctx") if l != "\n"]
 ctxh, sactxh = sha_file(f"{M}/eval.ctx"), sha_file(f"{M}/sa.ctx")
 parents = [full(E["GOSU_T"]), full(E["EDGE_T"])]
 sa_parents = [full(E["OTEL_T"]), full(E["PC_T"]), full(E["MODEL_T"])]
 pairs = {}
-for line in open(f"{M}/triples"):
+for line, name in zip(open(f"{M}/triples"), open(f"{M}/names")):
     parts = line.split()
     if not parts: continue
     b, a, task = parts[0], parts[1], (parts[2] if len(parts) > 2 else "")
@@ -275,7 +278,7 @@ for line in open(f"{M}/triples"):
     ef, ebh, sf, sbh = pairs[(b, a)]
     eb = b
     if task:
-        eb = f"{b}-{task.translate(lower)}"
+        eb = f"{b}-{name.rstrip(chr(10))}"
         ef, sf = sha_str(f"{ef} {task}"), sha_str(f"{sf} {task}")
     print(f"evals/{eb}--{a}\t{ef}\t{ctxh}\t{ebh}\t-")
     print(f"evals/{eb}--{a}-standalone\t{sf}\t{sactxh}\t{sbh}\t-")
