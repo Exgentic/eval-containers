@@ -586,7 +586,7 @@ jobs:
                 | "\(.[0].b): \(map(.task) | join(" and ")) share the image name \(.[0].name)"),
               (.[] | select(.name | test("^[a-z0-9]+((\\.|_|__|-+)[a-z0-9]+)*$") | not)
                 | "\(.b): \(.task) has no valid image name")' <<< "$pertask")
-            [ -z "$bad" ] || { sed 's/^/::error::/' <<< "$bad"; exit 1; }
+            [ -z "$bad" ] || { while IFS= read -r l; do echo "::error::$l"; done <<< "$bad"; exit 1; }
             # `only` names leaf targets, and a per-task benchmark is named there
             # as benchmark-<b>. Restrict the per-task list to those benchmarks
             # FIRST: without this, naming one benchmark in `only` still built (and
