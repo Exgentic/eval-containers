@@ -34,6 +34,12 @@ try:
     progress = json.load(open(f"{V}/progress.json"))
 except (FileNotFoundError, ValueError):
     progress = {}
+# A request is written when it arrives (as an error) and again when it is answered, under
+# one `rid`: the answer replaces the arrival, and an arrival never answered stays an error.
+by_rid = {}
+for r in recs:
+    by_rid[r.get("rid") or id(r)] = r
+recs = list(by_rid.values())
 final, open_group = {}, {}
 for r in recs:
     key = (r["turn"], r["action"])
