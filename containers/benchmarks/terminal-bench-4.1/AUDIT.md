@@ -11,12 +11,46 @@ commit: c0dcd8ca
 
 | Check | Status | Evidence |
 |-------|:------:|----------|
-| building | ✓ | 47 of 52 candidate tasks build (runner image + verifier image) via `build.sh`; the 5 that do not (cad-model, formal-crypto, takens-embedding-lean, vba-userform-port, vpp-loss-divergence) are in `excluded.txt` |
+| building | ✓ | all 52 candidate tasks build (runner image + verifier image) via `build.sh`; the 5 that failed in the first arm64-emulated sweep build on native amd64 (see "Held-back tasks, diagnosed") |
 | running | ✓ | claude-code + Haiku 5.5 passed `coq-block-bound` on kind (reward 1, fixture `terminal-bench-4.1-coq-block-bound-claude-code`); on the exgentic cluster real agent runs (gemini-cli with Haiku 5.5 and Gemini 3.1 Pro) reached the verifier and were graded from the agent's actual output (6 tasks, all scored 0 by genuine task failures; none passed) |
 | isolation | ✓ | verifier runs in its own container as a native sidecar; agent (uid 1002) cannot read `/verifier-io` (mode 700, root) or `/proc/<pid>/root` of the verifier; tests and gold are not in the runner image; a redefinition of `match_count` was caught by the verifier on `coq-block-bound` |
-| oracle | ✓ | sweep: gold = 1 and no-op = 0 on 41 of 52 tasks; on the cluster no-op = 0, gold = 1 in one pod through the chart-rendered Job (verifier loops, so several requests per pod work) |
+| oracle | ✓ | gold = 1 and no-op = 0 on 51 of 52 tasks (41 in the first sweep, 10 more on amd64 after the fixes below); the 52nd, `protein-autointerp-disulfide`, has an upstream gold that scores 0 (below); on the cluster no-op = 0, gold = 1 in one pod through the chart-rendered Job (verifier loops, so several requests per pod work) |
 | traces-reviewed | ✓ | the model calls of 12 real runs (6 Haiku, 6 Gemini 3.1 Pro) were read turn by turn; failures traced to the agent (gave up, wrong answer, crashed filter, cheat caught) or, for Haiku through the OpenAI-wire gateway, to empty replies that end a gemini-cli session — a harness limit, not a benchmark defect |
 | replicate-official | ? | no known-model reproduction of a published score |
+
+## Held-back tasks, diagnosed (2026-12-27)
+
+The first sweep ran on an arm64 host emulating amd64 and held back 11 tasks. They were
+re-run on native amd64 (GitHub-hosted `ubuntu-latest`, one job per task: `build.sh`, a
+no-op grade, then the oracle `solution.sh` grade, same two-container topology as the
+chart). Classes: (a) arm64-emulation artifact, (b) transient network flake, (c) a bug in
+our adaptation, (d) upstream broken. Logs: runner/verifier output of every job was kept
+(not in the repo).
+
+| Task | Class | Root cause | Fix | amd64 no-op / gold |
+|------|:-----:|------------|-----|:------------------:|
+| cad-model | a | `cascadio` has no linux/arm64 wheel (`uv sync --locked` in the verifier image) | none needed | 0 / 1 |
+| formal-crypto | a | build log ends at the sweep's own 3000 s alarm (`Alarm clock`) during the emulated build, not a build error | none needed | 0 / 1 |
+| takens-embedding-lean | b | `failed to solve: Unavailable: error reading from server: EOF` while the mathlib cache downloaded | none needed (retry; the gold grade takes about 4 min in the verifier) | 0 / 1 |
+| vba-userform-port | c | (1) `task.toml` artifact `{source, exclude=[...]}` made `build.sh` abort ("needs a sidecar topology"): it is a plain path with excludes, not a sidecar artifact; (2) its verifier writes only `reward.json`, while `/grade.sh` read only `reward.txt` and scored 0 although the verifier printed `Reward: 1.0` | `build.sh` writes `{source, exclude}` as a path plus `excludes.txt`; `/grade.sh` tars with the excludes and falls back to `reward.json` | 0 / 1 |
+| vpp-loss-divergence | c | same `{source, exclude}` artifacts (three site-packages directories); also the agent is uid 1002 and those directories are root-owned | as above, and the overlay makes declared artifact paths group-writable (agent is gid 0) | 0 / 1 |
+| gsea-proteomics | a or c (not reproduced) | gold 0 in the emulated sweep (its logs are empty), gold 1 on amd64. The image has no git, so the gold came from the per-directory GitHub API walk: a 403 rate limit on the sweep host's IP is the leading suspect (inferred; seen on a CI IP for `cad-model`) | the one-call fetch below | 0 / 1 |
+| ks-solver-cpp | a or c (not reproduced) | same as `gsea-proteomics`: gold 0 in the emulated sweep with empty logs, gold 1 on amd64; emulation or the API rate limit (inferred) | the one-call fetch below | 0 / 1 |
+| wdm-design | c | the task image's git is too old for `--filter` (`fatal: --filter can only be used when extensions.partialClone is set`), so `solution.sh` fetched nothing | `solution.sh` falls back to python3, node, curl | 0 / 1 |
+| react-lead-form | c | `node:20-slim` has neither git nor python3, so `solution.sh` could not fetch the gold | node fallback in `solution.sh` | 0 / 1 |
+| distributed-dedup | c | the image has only curl (no git, python3 or node); the fetch failed | curl fallback in `solution.sh` | 0 / 1 |
+| protein-autointerp-disulfide | d | upstream's `solve.py` downloads `https://files.rcsb.org/download/12GC.pdb`, which answers 404 (the entry is only served as mmCIF); gold exits 1 at that download. Checked: the same URL 404s from a laptop, `12GC.cif` is 200 | none, implemented as is (policy: true upstream) | 0 / **0** |
+
+Two harness faults hit more than one task and are fixed in `solution.sh`: the gold fetch
+walked `api.github.com/contents` directory by directory and ran into the unauthenticated
+403 rate limit on a shared CI IP (seen on `cad-model`), and it needed git or python3 in
+the task image. It now makes one tree call plus raw downloads, with git, python3, node
+and curl fallbacks.
+
+Verified: every row above except where marked "inferred", from the amd64 runs
+(reward lines and `test.log` of each grade). Not verified: that no agent-run differences
+remain for these 10 tasks (only the oracle was run, no real agent), and the old `ks-solver-cpp` /
+`gsea-proteomics` failures were not reproduced (cause inferred, see rows).
 
 ## Safety — can the run harm us or cheat?
 
