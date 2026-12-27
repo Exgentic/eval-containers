@@ -213,8 +213,11 @@ def main() -> None:
         llm_kwargs["max_input_tokens"] = window
     # EVAL_MODEL_IMAGE_INPUT=false is the LLM's disable_vision, openhands' own
     # setting for it: the SDK then leaves every image out of its requests, as it
-    # does for a model litellm doesn't know to take images. It has no setting that
-    # turns images on for such a model, so true changes nothing.
+    # does for a model litellm doesn't know to take images. Its one setting that
+    # turns images on for such a model, model_canonical_name, makes the SDK take
+    # the model for the one it names throughout: it would send that model's
+    # max_output_tokens (see above) and use its prompt caching and Responses API.
+    # So true changes nothing.
     if os.environ.get("EVAL_MODEL_IMAGE_INPUT") == "false":
         llm_kwargs["disable_vision"] = True
     llm = LLM(**llm_kwargs)

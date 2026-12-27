@@ -3386,11 +3386,12 @@ else cat "$HOME/.cline/data/globalState.json"; fi"#;
     }
 
     // cline, told only this, writes its own default info, with no window (which
-    // it takes as 128000); told a window too, the info carries both.
+    // it takes as 128000) and no temperature (an info's 0 would send none, where
+    // shipped sends 0); told a window too, the info carries both.
     let s = config("cline", "cline", cline, None, Some("false"));
     let default = |images: bool| {
         json!({"maxTokens": -1, "supportsImages": images, "supportsPromptCache": false,
-            "isR1FormatRequired": false, "inputPrice": 0, "outputPrice": 0, "temperature": 0})
+            "isR1FormatRequired": false, "inputPrice": 0, "outputPrice": 0})
     };
     assert_eq!(s["actModeOpenAiModelInfo"], default(false), "{s}");
     assert_eq!(s["planModeOpenAiModelInfo"], default(false), "{s}");
@@ -3418,7 +3419,8 @@ else cat "$HOME/.cline/data/globalState.json"; fi"#;
 /// for their packages. open-interpreter's `llm.supports_vision` is the answer told,
 /// and stays None, litellm's guess, when not told. openhands' LLM gets
 /// `disable_vision` told false, and its arguments are as shipped told true or
-/// nothing: the SDK has no setting that turns images on.
+/// nothing: the SDK's one setting that turns images on, `model_canonical_name`,
+/// would take the model for another one throughout.
 #[test]
 fn python_agents_told_whether_the_model_takes_images_declare_it() {
     let sb = std::env::temp_dir().join(format!("ec-python-images-{}", std::process::id()));
@@ -3651,8 +3653,8 @@ else cat "$HOME/.cline/data/globalState.json"; fi"#;
             s[mode],
             serde_json::json!({"maxTokens": -1, "contextWindow": 131_072, "supportsImages": true,
                 "supportsPromptCache": false, "isR1FormatRequired": false,
-                "inputPrice": 0, "outputPrice": 0, "temperature": 0}),
-            "{mode}: cline's default info with the real window"
+                "inputPrice": 0, "outputPrice": 0}),
+            "{mode}: cline's default info, less its temperature, with the real window"
         );
     }
     let stub = r#"if [ "$1" = auth ]; then

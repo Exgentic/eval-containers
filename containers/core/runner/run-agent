@@ -48,9 +48,10 @@ if [ -n "${EVAL_MODEL_CONTEXT_WINDOW:-}" ]; then
   fi
 fi
 
-# EVAL_MODEL_IMAGE_INPUT says whether the model takes images: told false, an agent
-# with a per-model setting for it declares the model text-only there. Unset, and
-# for an agent with no such setting, the agent sends what it always has.
+# EVAL_MODEL_IMAGE_INPUT says whether the model takes images: an agent with its own
+# setting for it declares the answer there, so told true, some send images they
+# would not otherwise (each agent's README says what it does). Unset, and for an
+# agent with no such setting, the agent sends what it always has.
 case "${EVAL_MODEL_IMAGE_INPUT:-}" in
   ''|true|false) ;;
   *) echo "run-agent: EVAL_MODEL_IMAGE_INPUT must be true or false, not '$EVAL_MODEL_IMAGE_INPUT'" >&2

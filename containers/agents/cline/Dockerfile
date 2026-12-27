@@ -41,11 +41,13 @@ cline auth -p openai -k "$OPENAI_API_KEY" -m "${MODEL:-default}" -b "$OPENAI_BAS
 # an image with "Current model does not support image input" and offers no browser
 # tool, rather than send images the model refuses (HTTP 400). Told only that, the
 # default info is written without a window, which cline takes as 128000.
+# The default info leaves out its temperature 0: cline sends no temperature for an
+# info's 0, and 0 when there is no info (as shipped), so it still sends 0.
 if [ -n "${EVAL_MODEL_CONTEXT_WINDOW:-}${EVAL_MODEL_IMAGE_INPUT:-}" ]; then
   /opt/agent/node/bin/node -e 'const [f, w, images] = process.argv.slice(1), s = require(f);
 for (const k of ["actModeOpenAiModelInfo", "planModeOpenAiModelInfo"]) {
   s[k] = s[k] || {maxTokens: -1, supportsImages: true, supportsPromptCache: false, isR1FormatRequired: false,
-    inputPrice: 0, outputPrice: 0, temperature: 0};
+    inputPrice: 0, outputPrice: 0};
   if (w && s[k].contextWindow === undefined) s[k].contextWindow = +w;
   else if (w) console.error(`cline: ${k}.contextWindow already set, kept`);
   if (images) s[k].supportsImages = images === "true";

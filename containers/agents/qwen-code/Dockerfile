@@ -45,7 +45,9 @@ fi
 # know): told true, {"image":true}, and qwen's read_file hands the model the images
 # it opens; told false, {"image":false}, and it answers "This model does not support
 # image input". Told either, the object replaces qwen's guess whole, so a name qwen
-# takes to accept PDFs, audio or video (gemini-*, claude-*) no longer sends those.
+# takes to accept PDFs, audio or video (gemini-*, claude-*; for video, qwen3.5-plus,
+# qwen3.6-plus, coder-model, qwen-vl-*, qwen3-vl-* and kimi-k2.5) no longer sends
+# those.
 case "${EVAL_MODEL_IMAGE_INPUT:-}" in
   true|false) GC="${GC:+$GC,}\"modalities\":{\"image\":$EVAL_MODEL_IMAGE_INPUT}" ;;
 esac
