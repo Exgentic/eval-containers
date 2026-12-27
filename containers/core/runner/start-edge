@@ -86,7 +86,7 @@ fi
 # gateway's. Every caller's agent/harness reads these.
 # The edge's own port (EDGE_LISTEN, default :4100). A task whose services need 4100 in the
 # shared pod network (terminal-bench-4.1 nextjs-performance's warehouse API) moves it.
-_start_edge_port="${EDGE_LISTEN##*:}"; _start_edge_port="${_start_edge_port:-4100}"
+_start_edge_port="${EDGE_LISTEN:-:4100}"; _start_edge_port="${_start_edge_port##*:}"; _start_edge_port="${_start_edge_port:-4100}"
 export ANTHROPIC_BASE_URL="http://127.0.0.1:${_start_edge_port}/anthropic"
 export OPENAI_BASE_URL="http://127.0.0.1:${_start_edge_port}/openai/v1"
 export GOOGLE_GEMINI_BASE_URL="http://127.0.0.1:${_start_edge_port}/genai"
