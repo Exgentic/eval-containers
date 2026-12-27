@@ -27,8 +27,9 @@ evaluated cannot edit the record of what it did.
 
 - **compose / container** — runner and gateway are separate units; the runner's
   environment carries `sk-proxy`, the gateway carries the real key.
-- **job (k8s)** — same split, plus a `NetworkPolicy` on the runner so it can
-  only reach the gateway. The real key comes from the cluster `eval-secrets`
+- **job (k8s)** — same split. Offline, the agent also runs in a network namespace
+  of its own that reaches only the edge (benchmarks rule 24d); the chart renders
+  no `NetworkPolicy`. The real key comes from the cluster `eval-secrets`
   Secret (see [Deploy on Kubernetes](../guides/deploy-on-kubernetes.md)).
 
 ## Models are provider-agnostic

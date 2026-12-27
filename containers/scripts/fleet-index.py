@@ -27,7 +27,10 @@ being exact is wall-clock on a runner, once a cycle, for everyone.
 
 Usage: fleet-index.py > index.json
 Env: REGISTRY (default ghcr.io/exgentic), GH_TOKEN, CATALOG_JOBS (default 32),
-     CATALOG_AGENTS (the agent lineup; defaults to every agent in the tree).
+     CATALOG_AGENTS (the agent lineup; defaults to every agent in the tree),
+     CATALOG_BENCHMARKS (index only these benchmarks: their images, combos and
+     labels, and nothing shared — a private repository's index,
+     benchmarks/RULES.md 30a; defaults to the whole tree).
 
 Self-contained on purpose: it needs no artifact from a release, so the same
 script answers on a schedule — which is what catches a deleted image or a push
@@ -61,6 +64,9 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 CONTAINERS = os.path.normpath(os.path.join(HERE, ".."))
 # Every kind the fleet publishes as an image of its own.
 KINDS = ("core", "gateways", "models", "agents", "benchmarks")
+# A private repository indexes its own benchmarks only: the public index already
+# lists every shared component, and this one must not repeat them.
+ONLY = os.environ.get("CATALOG_BENCHMARKS", "").split()
 
 
 def die(msg: str) -> None:
@@ -88,6 +94,19 @@ def components(kind: str) -> list[str]:
         for d in os.listdir(root)
         if not d.startswith("_") and os.path.isfile(os.path.join(root, d, "Dockerfile"))
     )
+
+
+def listed(kind: str) -> list[str]:
+    """The components of `kind` this index covers: all of them, or with
+    CATALOG_BENCHMARKS only those benchmarks and no other kind."""
+    if not ONLY:
+        return components(kind)
+    if kind != "benchmarks":
+        return []
+    unknown = sorted(set(ONLY) - set(components("benchmarks")))
+    if unknown:
+        die(f"CATALOG_BENCHMARKS names no benchmark directory: {' '.join(unknown)}")
+    return sorted(set(ONLY))
 
 
 def per_task(name: str) -> bool:
@@ -226,8 +245,8 @@ def task_ids(family: str) -> list[str]:
 def candidates(tasks: dict[str, list[str]], agents: list[str]) -> list[str]:
     """Every artifact name this tree can publish. Proved against the registry
     below — naming one here claims nothing."""
-    names = [f"{kind}/{name}" for kind in KINDS for name in components(kind)]
-    for family in components("benchmarks"):
+    names = [f"{kind}/{name}" for kind in KINDS for name in listed(kind)]
+    for family in listed("benchmarks"):
         if not os.path.isfile(
             os.path.join(CONTAINERS, "benchmarks", family, "compose.yaml")
         ):
@@ -324,7 +343,7 @@ def sweep(repos: list[str], gh: str, fn):
 
 def main() -> None:
     agents = os.environ.get("CATALOG_AGENTS", "").split() or components("agents")
-    tasks = {f: task_ids(f) for f in components("benchmarks") if per_task(f)}
+    tasks = {f: task_ids(f) for f in listed("benchmarks") if per_task(f)}
 
     names = candidates(tasks, agents)
     images = {n: t for n, t in sweep(names, gh_token(), tags_of) if t}
@@ -334,7 +353,7 @@ def main() -> None:
     declared = {
         f"{kind}/{c}": labels(kind, c)
         for kind in ("benchmarks", "agents", "models")
-        for c in components(kind)
+        for c in listed(kind)
     }
     # Not filtered to what `images` holds: a per-task benchmark publishes no
     # `benchmarks/<family>` image of its own — only `benchmarks/<family>-<task>`

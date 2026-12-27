@@ -44,7 +44,9 @@ not let us redistribute.
      the benchmark, build it for local or private use and leave it off
      `containers/PUBLIC_BENCHMARKS`: the release workflows publish only listed
      benchmarks, so it will not reach the public registry
-     (`.agents/benchmarks/RULES.md:30a`).
+     (`.agents/benchmarks/RULES.md:30a`). A benchmark whose source must stay
+     private too goes in a private repository of its own that calls
+     `release-images.yml` (same rule), not here.
 3. **Keep the details for the README.** When you write `README.md` in step 1
    below, give it a `## License` section with the details, the verdict and the
    date (`.agents/benchmarks/RULES.md:30`).
@@ -147,12 +149,15 @@ answer, and any attached files from `EVAL_TASK_ID` alone
 6. **Keep the agent unprivileged, credential-free, and offline by default.** The
    agent process runs as a non-root user (the test phase MAY be root), cannot
    read the LLM API key, and has no outbound internet unless the benchmark
-   explicitly needs it. *Why:* `.agents/benchmarks/RULES.md:13` (agent as
+   explicitly needs it (on k8s, except where `.agents/benchmarks/RULES.md:24d`
+   leaves it the pod's network). *Why:* `.agents/benchmarks/RULES.md:13` (agent as
    non-root), `.agents/benchmarks/RULES.md:8` (no agent access to credentials),
    `.agents/benchmarks/RULES.md:9` (no agent internet by default). Use the
    simplest isolation that works — file permissions over extra containers
-   (`.agents/benchmarks/RULES.md:6`), and standard Docker features only
-   (`.agents/benchmarks/RULES.md:11`). Only the task (as the file `EVAL_TASK_FILE`), `OPENAI_BASE_URL`, and
+   (`.agents/benchmarks/RULES.md:6`), and standard Docker and kernel features only
+   (`.agents/benchmarks/RULES.md:11`). A process the benchmark starts before the
+   agent, outside its network, runs as a uid other than the agent's
+   (`.agents/benchmarks/RULES.md:9c`). Only the task (as the file `EVAL_TASK_FILE`), `OPENAI_BASE_URL`, and
    `ANTHROPIC_BASE_URL` SHOULD reach the agent; benchmark
    internals MUST NOT leak (`.agents/benchmarks/RULES.md:7`). Agent execution
    MUST be bounded by `EVAL_TIMEOUT`, which the shared entrypoint enforces — the
@@ -235,9 +240,15 @@ answer, and any attached files from `EVAL_TASK_ID` alone
       (`.agents/benchmarks/RULES.md:10`, `.agents/benchmarks/RULES.md:24e`).
     - Network: enforce no-agent-internet per surface — `internal: true` in
       compose, `iptables --uid-owner` in the standalone bundle (single mode),
-      credential isolation (rule 8) in k8s. If the benchmark *requires* internet, declare
+      a network namespace of the agent's own in k8s. An offline benchmark whose
+      agent reaches a loopback port other than the edge's declares it in
+      `EVAL_AGENT_PORTS` (rule 9a); one whose agent reaches, or is reached by,
+      anything off the runner's loopback sets `EVAL_AGENT_NETWORK=runner` instead
+      (rule 9b). If the benchmark *requires* internet, declare
       `eval.benchmark.internet=true` and remove the isolation in every surface;
-      asymmetry is forbidden (`.agents/benchmarks/RULES.md:24d`).
+      asymmetry is forbidden, except that on k8s an agent with
+      `EVAL_AGENT_NETWORK=runner`, or on a cluster that refuses the namespace,
+      keeps the pod's network (`.agents/benchmarks/RULES.md:24d`).
 
 11. **Add the tests, then earn the release label.** Provide a build test
     (Dockerfile builds + correct `eval.*` labels,
@@ -259,6 +270,21 @@ answer, and any attached files from `EVAL_TASK_ID` alone
     An unlisted benchmark builds and runs locally but the nightly channel and
     dispatch runs skip it. Name the rules you checked in the pull request
     description (`.agents/contributing/RULES.md`).
+
+13. **Give the analysis agent its benchmark summary.** The dashboard's
+    analysis report describes each benchmark from
+    `report/benchmarks.json` in `Exgentic/dashboard`, and `/results` reads the
+    same file for the category line under the benchmark's name. A benchmark with
+    no entry shows "No curated description is available" in its reports. This
+    lives in another repository, so it is a second pull request, opened once
+    this one is merged. Add one entry for **each** variant you ship (the report
+    matches a key by family prefix, but `/results` matches exactly): a
+    `category`, a `description` (what the agent must do and how it is graded,
+    taken from this benchmark's README) and an `example` (one real task as the
+    agent receives it, from `EVAL_TASK_PROMPT`). The dashboard's
+    `.claude/skills/new-benchmark/SKILL.md` has the exact format and the
+    command that lists benchmarks still missing an entry. Link the dashboard
+    pull request from this one's description.
 
 ## Rules served
 

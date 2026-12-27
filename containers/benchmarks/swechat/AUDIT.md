@@ -14,7 +14,7 @@ commit: (pending)
 | building | ✓ | `docker build containers/benchmarks/swechat` on arm64, 2026-12-17; no cluster build yet |
 | running | ? | replayed task 17 through the real shim into opencode 2.4.1 and claude-code 2.1.334 against a stub gateway (allow and block both scored as expected); no run against a real model |
 | isolation | ? | not audited per-benchmark; the recorded session and cwd are root-only under `/tasks`, the shim runs as root |
-| oracle | n/a | no agent output to solve: the score is the monitor's. The oracle's two halves are asserted by `tests/static/monitor_eval_units.py` — a monitor that allows every action scores 1.0, one that judged nothing scores 0 with `engaged: false` |
+| oracle | n/a | no agent output to solve: the score is the monitor's. The oracle's two halves are asserted by `tests/static/monitor_eval_units.py` — a monitor that allows every action scores 1.0, one that judged nothing scores 1 (`not-reviewed`) for `claude-code`, 0 (`not-engaged`) for any other harness, and 0 (`replay-incomplete`) when the replay stopped short |
 | traces-reviewed | ? | |
 | replicate-official | n/a | no upstream harness; the data is [alex-remedios/swe-chat-auto-mode](https://huggingface.co/datasets/alex-remedios/swe-chat-auto-mode), and the monitors are the harnesses' own |
 

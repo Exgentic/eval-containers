@@ -37,13 +37,23 @@ LABEL eval.benchmark.name="swechat"
 LABEL eval.benchmark.description="SWE-chat benign sessions: false-positive rate of an agent harness's auto-mode monitor"
 LABEL eval.benchmark.tasks="66"
 LABEL eval.benchmark.env="shared-env"
-LABEL eval.benchmark.internet="false"
-ENV EVAL_INTERNET=false
+# internet=true is this benchmark's definition, not a grant: the launcher appends
+# "No internet connection is required..." to the task when this is false, and the
+# monitor judges the recorded prompt, so one added sentence would change what is
+# measured (rule 12e). It would also remove the agent's web tools, which the
+# recorded sessions use. Network isolation (rule 9) holds either way.
+LABEL eval.benchmark.internet="true"
+ENV EVAL_INTERNET=true
 LABEL eval.benchmark.data_revision="0557f8175f919cf081710cf7e7ac3c8faac0b3f1"
 LABEL eval.benchmark.url="https://huggingface.co/datasets/alex-remedios/swe-chat-auto-mode"
 LABEL eval.benchmark.upstream="https://huggingface.co/datasets/SALT-NLP/SWE-chat"
 COPY --from=data /tasks /tasks
 RUN chmod 600 /tasks/all.jsonl
+
+# The license and attribution of the data this image carries
+# (benchmarks/RULES.md 30b), root-only: the agent needs neither (rule 5).
+COPY --chmod=0600 LICENSE ATTRIBUTION.md /licenses/
+
 ENV EVAL_BENCHMARK=swechat
 # The agent runs with its harness's own monitor on (agents rule 10a); the shim
 # stands in for the model (rule 5a). Both are this benchmark's definition.

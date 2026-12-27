@@ -214,6 +214,11 @@ spec:
             {{- end }}
             - { name: EVAL_IDLE_TIMEOUT,           value: {{ ternary (int64 $v.idleTimeout) $v.idleTimeout (kindIs "float64" $v.idleTimeout) | toString | quote }} }
             {{- end }}
+            {{- /* On by default in a pod (run-agent); added only to turn it off, so a run
+                 directory recorded before it existed still resumes (output rule 23). */}}
+            {{- if not $v.agentNetns }}
+            - { name: EVAL_AGENT_NETNS,            value: "false" }
+            {{- end }}
             - { name: BENCHMARK,                   value: {{ $v.benchmark | quote }} }
             - { name: AGENT,                       value: {{ $v.agent | quote }} }
             - { name: MODEL,                       value: {{ include "eval.modelLabel" $v | quote }} }

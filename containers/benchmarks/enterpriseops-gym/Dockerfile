@@ -31,6 +31,9 @@ LABEL eval.benchmark.tasks="649"
 LABEL eval.benchmark.env="shared-env"
 LABEL eval.benchmark.internet="false"
 ENV EVAL_INTERNET=false
+# The agent's tools are the MCP sidecars it reaches by name (calendar, email, …),
+# so it keeps the runner's network (benchmarks rule 9).
+ENV EVAL_AGENT_NETWORK=runner
 LABEL eval.benchmark.url="https://github.com/ServiceNow/EnterpriseOps-Gym"
 LABEL eval.benchmark.paper="https://arxiv.org/abs/2603.13594"
 LABEL eval.benchmark.dataset="https://huggingface.co/datasets/ServiceNow-AI/EnterpriseOps-Gym"

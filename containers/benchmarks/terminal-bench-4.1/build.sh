@@ -83,13 +83,18 @@ import shlex, sys, tomllib
 toml_path, out, vdockerfile = sys.argv[1:]
 t = tomllib.load(open(toml_path, "rb"))
 v = t.get("verifier", {})
-# paths the verifier reads from the agent; {source, service} entries are sidecar
-# state (multi-service tasks, excluded.txt) and cannot be copied from one runner
-arts = []
+# paths the verifier reads from the agent. An entry is a path, or {source, exclude=[...]}
+# (a path minus tar-style name patterns, e.g. node_modules); {source, service} entries are
+# sidecar state (multi-service tasks, excluded.txt) and cannot be copied from one runner.
+arts, excl = [], []
 for a in t.get("artifacts", []):
     if isinstance(a, str): arts.append(a)
+    elif "service" not in a and "source" in a:
+        arts.append(a["source"])
+        excl += [f"{a['source'].rstrip('/')}\t{x}\n" for x in a.get("exclude", [])]
     else: raise SystemExit(f"service artifact {a!r}: task needs a sidecar topology")
 open(f"{out}/artifacts.txt", "w").write("".join(a + "\n" for a in arts))
+open(f"{out}/excludes.txt", "w").write("".join(excl))
 open(f"{out}/verifier_timeout", "w").write(str(int(v.get("timeout_sec", 600))))
 # collect commands without a `service` run in the agent container before artifacts
 # are copied out (shadow-relay builds /tmp/agent.patch this way)
