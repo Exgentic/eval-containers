@@ -17,6 +17,10 @@ LABEL eval.benchmark.env="shared-env"
 LABEL eval.platforms="linux/amd64"
 LABEL eval.benchmark.internet="false"
 ENV EVAL_INTERNET=false
+# The agent and the desktop sidecar reach each other both ways (screenshots and
+# actions on :5000, files the desktop fetches back from the agent), so the agent
+# keeps the runner's network (benchmarks rule 9).
+ENV EVAL_AGENT_NETWORK=runner
 ENV EVAL_BENCHMARK=osworld-verified-offline
 
 # The tasks keep the order they have in osworld-verified, so a task's number

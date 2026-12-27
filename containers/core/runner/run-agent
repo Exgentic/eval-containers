@@ -5,7 +5,8 @@
 #   - compose/k8s lean base:   the runner sequence in /usr/local/bin/run runs this.
 #
 # Contract enforced here:
-#   - non-root: `gosu agent` drops to the unprivileged agent uid (rule 13);
+#   - non-root: `gosu agent` drops to the unprivileged agent uid (rule 13),
+#     or agentns, which does the same in a network of the agent's own (rule 9);
 #   - bounded:  `timeout -k 30 $TIMEOUT` caps the agent's wall-clock (rule 14),
 #     and the idle bound ends an agent that has stopped calling the model (14a).
 #     `-k 30` force-kills (SIGKILL) 30s after the initial SIGTERM if the agent
@@ -49,9 +50,9 @@ fi
 
 # Warn (not fail) if EVAL_INTERNET=false but the agent's entrypoint doesn't
 # reference it (agents/RULES.md 20). Unlike EVAL_AGENT_REASONING_EFFORT above,
-# this is NOT the isolation boundary: benchmarks rule 9 already blocks raw
-# internet access (WebFetch-style calls included) unconditionally, on every
-# surface, for every benchmark, regardless of this agent's support. An agent
+# this is NOT the isolation boundary: benchmarks rule 9 blocks raw internet access
+# (WebFetch-style calls included) wherever it holds (rule 24d), regardless of
+# this agent's support. An agent
 # that doesn't deny its own web tools just risks a call bound to fail (rule 19)
 # and, for the LLM provider's own server-side web-search specifically, misses
 # the one client-side mitigation for the channel network isolation can't
@@ -67,7 +68,7 @@ fi
 native=false; [ -f /opt/agent/native ] && native=true
 
 if [ "$native" = false ] && [ "${EVAL_INTERNET:-}" = "false" ] && ! grep -q EVAL_INTERNET /run.sh; then
-  echo "run-agent: EVAL_INTERNET=false but agent '${EVAL_AGENT:-?}' does not support denying its web tools — continuing (network isolation still applies, rule 9)" >&2
+  echo "run-agent: EVAL_INTERNET=false but agent '${EVAL_AGENT:-?}' does not support denying its web tools — continuing (network isolation does not depend on it, rule 9)" >&2
 fi
 
 # EVAL_AGENT_PERMISSIONS=auto runs the harness with its own monitor on in place of the
@@ -146,13 +147,56 @@ elif [ ! -f "${EDGE_ACTIVITY:-}" ]; then
 fi
 
 install -d -m 0700 /run/runner
+
+# Offline, the agent runs in a network of its own (benchmarks/RULES.md 9, 24d):
+# loopback alone, on which agentns bridges each port of the edge the base URLs
+# above name (the replay shim's, when it has repointed them) and each port the
+# benchmark declares in EVAL_AGENT_PORTS, to the same port on the runner's loopback.
+# It is on in a Kubernetes pod, where nothing else stops the agent's egress, unless
+# EVAL_AGENT_NETNS=false (the chart's agentNetns); elsewhere only EVAL_AGENT_NETNS=true
+# asks for it. A benchmark whose sidecars or services reach the agent by name
+# keeps it on the runner's network (EVAL_AGENT_NETWORK=runner). Where the pod cannot
+# give it the namespace (a seccomp profile denying unshare, a base URL off loopback),
+# the agent stays where it was, with a warning, and the mark write-result records
+# says which network it had. Any other failure to start it there (a bad
+# EVAL_AGENT_PORTS, a full namespace quota) errors the attempt instead: run on the
+# runner's network, an offline agent would have the internet.
+drop=(gosu agent)
+rm -f /run/runner/netns
+if [ "${EVAL_AGENT_NETNS:-${KUBERNETES_SERVICE_HOST:+true}}" = true ] && [ "$native" = false ] \
+   && [ "${EVAL_INTERNET:-}" = false ] && [ "${EVAL_AGENT_NETWORK:-}" != runner ]; then
+  ports=()
+  for p in ${EVAL_AGENT_PORTS:-}; do ports+=(-p "$p"); done
+  for url in "${OPENAI_BASE_URL:-}" "${ANTHROPIC_BASE_URL:-}" "${GOOGLE_GEMINI_BASE_URL:-}"; do
+    if [[ "$url" =~ ^http://(localhost|127\.0\.0\.1):([0-9]+)(/|$) ]]; then
+      ports+=(-p "${BASH_REMATCH[2]}")
+    elif [ -n "$url" ]; then
+      ports=(); why="base URL $url is not a port on the runner's loopback"; break
+    fi
+  done
+  if [ "${#ports[@]}" -eq 0 ]; then
+    echo "run-agent: ${why:-no base URL to bridge} — the agent keeps the runner's network" >&2
+  elif why=$(/usr/local/sbin/agentns "${ports[@]}" -u agent -- true 2>&1); then
+    drop=(/usr/local/sbin/agentns "${ports[@]}" -u agent --)
+    : > /run/runner/netns
+    # The reap's uid, resolved now: the agent may write the passwd file.
+    agent_uid=$(id -u agent)
+  elif [ $? -eq 77 ]; then
+    echo "run-agent: no network of its own for the agent (${why#agentns: }) — it keeps the runner's" >&2
+  else
+    echo "run-agent: cannot start the agent in a network of its own (${why#agentns: })" >&2
+    printf 70 > /output/agent/.exit-code
+    exit 70
+  fi
+fi
+
 # In the background, so the idle bound can watch it.
 started=$(date +%s)
 if [ "$native" = true ]; then
   timeout -k 30 "${TIMEOUT:-300}" \
     /run.sh > /output/agent/stdout.log 2> /output/agent/stderr.log &
 else
-  timeout -k 30 "${TIMEOUT:-300}" gosu agent env -i \
+  timeout -k 30 "${TIMEOUT:-300}" "${drop[@]}" env -i \
     PATH=/usr/local/bin:/usr/local/sbin:/usr/sbin:/usr/bin:/sbin:/bin \
     HOME=/home/agent USER=agent LANG=C.UTF-8 \
     EVAL_TASK_FILE="${EVAL_TASK_FILE:-}" MODEL="${MODEL:-}" TIMEOUT="${TIMEOUT:-300}" \
@@ -196,6 +240,11 @@ while [ "$idle" -gt 0 ] && sleep 1 && kill -0 "$agent_pid" 2>/dev/null; do
 done
 rc=0
 wait "$agent_pid" || rc=$?
+# What a KILL left running as the agent (agentns kills it on a clean exit too).
+# Left running, it could change what is graded, so a failed reap errors the attempt.
+if [ -f /run/runner/netns ]; then
+  /usr/local/sbin/agentns reap -u "$agent_uid" || rc=70
+fi
 printf '%s' "$rc" > /output/agent/.exit-code
 # The record goes to the agent's directory as the agent, so a link there can
 # only point where the agent could write already (14g).

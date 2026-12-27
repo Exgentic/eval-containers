@@ -6,7 +6,7 @@ Terminal-Bench 4.1 (Harbor) — terminal tasks, built from upstream source.
 
 | Field | Value |
 |-------|-------|
-| Tasks | 66 upstream (`tasks/<task>` at `v4.1.0`); 41 published — `excluded.txt` drops 25 (3 GPU, 11 multi-service, 5 failed to build, 6 gold scored 0 in the sweep) |
+| Tasks | 66 upstream (`tasks/<task>` at `v4.1.0`); 52 published — `excluded.txt` drops 14 (3 GPU, 11 multi-service) |
 | Environment | per-task |
 | Internet required | per task: true, except `batched-eval-parity` and `lake-temp-glm` (`allow_internet = false` → `EVAL_INTERNET=false` for the agent; the verifier is labeled `eval.verifier.internet` from its own `[verifier.environment].allow_internet`) |
 | Released | yes (replay fixture: `terminal-bench-4.1-coq-block-bound-claude-code`) |
@@ -52,8 +52,10 @@ starts; `/.meta` is root-only; the gold is never baked.
 
 `solution.sh` fetches the task's whole upstream `solution/` dir (every `solve.sh` uses
 sibling files, via `$SOLUTION_DIR` or `/solution`) at the pinned ref into `/solution`
-and runs it. Task envs often lack git and a CA store, so `build.sh` bakes a CA bundle at
-`/.meta/ca-bundle.crt` (root-only) for it.
+and runs it. Task envs often lack a CA store, so `build.sh` bakes a CA bundle at
+`/.meta/ca-bundle.crt` (root-only) for it. The fetch tries git, then python3, node and curl
+(some task images have only one of them; an old git lacks partial clone), and spends one
+GitHub API call per run, not one per directory, to stay under the unauthenticated rate limit.
 
 ```bash
 eval-containers oracle terminal-bench-4.1 --task-id bun-sourcemap-leak --local
@@ -61,9 +63,13 @@ eval-containers oracle terminal-bench-4.1 --task-id bun-sourcemap-leak --local
 
 ## Status / open items
 
-- **Sweep (kind, linux/arm64 host emulating the amd64 task images)**: all 52 candidate
-  tasks built and ran the oracle. 41 passed (gold = 1, no-op = 0); 11 are in
-  `excluded.txt` (5 failed to build, 6 gold scored 0) pending a re-run on native amd64.
+- **Sweep**: the first sweep (kind, linux/arm64 host emulating the amd64 task images)
+  held back 11 tasks (5 failed to build, 6 gold scored 0). Re-run on native amd64
+  (GitHub-hosted runners), they build; 10 of 11 grade gold = 1 / no-op = 0. The 11th,
+  `protein-autointerp-disulfide`, builds and a no-op scores 0, but upstream's own gold scores 0
+  (it downloads a PDB file that RCSB no longer serves); it is published as is, see
+  `AUDIT.md` ("Held-back tasks, diagnosed"). Of the 52 published tasks only these
+  were re-verified on amd64 after the fixes; the other 41 passed the original sweep.
 - **Verified on the exgentic OpenShift cluster** (internal registry, `anyuid-sa`, native
   verifier sidecar, shared `emptyDir`): no-op = 0 and gold = 1 in the chart-rendered
   Job; the agent (uid 1002) cannot read `/verifier-io`; the verifier still grades after
