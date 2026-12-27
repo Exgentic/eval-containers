@@ -82,6 +82,9 @@ COPY instruction.md /task/instruction.md
 # Grader config (declared artifacts, collect commands, verifier timeout), root-only.
 COPY meta /.meta
 RUN chown -R root:root /.meta && chmod -R go-rwx /.meta
+# Tasks are authored for agent=root, and some declare artifacts outside the workspace (vpp-loss-divergence
+# edits files in site-packages). The agent is uid 1002 / gid 0, so let gid 0 write those paths.
+RUN while IFS= read -r p; do [ -e "$p" ] && chmod -R g+w "$p" || true; done < /.meta/artifacts.txt
 
 # Grader (runs as root after the agent). Reproduces Harbor's separate-verifier
 # sequence: run service-less [[verifier.collect]] commands here, tar the declared
@@ -118,9 +121,16 @@ paths=()
 while IFS= read -r p; do
   p="${p%/}"; [ -n "$p" ] && [ -e "$p" ] && paths+=("${p#/}")
 done < /.meta/artifacts.txt
+# {source, exclude} artifacts: name patterns left out of that source, at any depth
+# (tar's * matches "/", so SRC/*/PAT covers every level below SRC)
+excl=()
+while IFS=$'\t' read -r src pat; do
+  [ -n "$src" ] && [ -n "$pat" ] || continue
+  pat="${pat#./}"; excl+=("--exclude=${src#/}/$pat" "--exclude=${src#/}/*/$pat")
+done < /.meta/excludes.txt
 # a repeat grade must never read the previous verdict: clear it before the new request
 rm -rf "$IO/done" "$IO/go" "$IO/out"; mkdir -p "$IO/out"
-if [ "${#paths[@]}" -gt 0 ]; then tar -C / -cpf "$IO/in.tar" "${paths[@]}"; else : > "$IO/in.tar"; fi
+if [ "${#paths[@]}" -gt 0 ]; then tar -C / "${excl[@]}" -cpf "$IO/in.tar" "${paths[@]}"; else : > "$IO/in.tar"; fi
 T="$(cat /.meta/verifier_timeout)"
 echo "$T" > "$IO/timeout"
 touch "$IO/go"
