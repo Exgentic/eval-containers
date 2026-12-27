@@ -86,8 +86,6 @@ render bun-sourcemap-leak | grep -q "name: sc-\|hostAliases" && bad "a single-se
 # another benchmark renders none
 helm template t "$CHART" --set benchmark=gsm8k --set task=0 --set ephemeral=true --set model=openai/x | grep -q "name: sc-" \
   && bad "gsm8k renders pod sidecars"
-# excluded.txt no longer lists a task that has services
-for task in $tasks; do grep -qx "$task" "$ROOT/containers/benchmarks/$B/excluded.txt" && bad "$task is both supported and excluded"; done
 
 [ "$fail" -eq 0 ] || { echo "pod-sidecars: $fail failure(s)"; exit 1; }
 echo "pod-sidecars: $n multi-service tasks render as upstream's compose describes"

@@ -6,7 +6,7 @@ Terminal-Bench 4.1 (Harbor) — terminal tasks, built from upstream source.
 
 | Field | Value |
 |-------|-------|
-| Tasks | 66 upstream (`tasks/<task>` at `v4.1.0`); 52 published — `excluded.txt` drops 14 (3 GPU, 11 multi-service) |
+| Tasks | 66 upstream (`tasks/<task>` at `v4.1.0`); 62 published — `excluded.txt` drops 4 (3 GPU, `legacy-utility-triage` held back, see `AUDIT.md`) |
 | Environment | per-task |
 | Internet required | per task: true, except `batched-eval-parity` and `lake-temp-glm` (`allow_internet = false` → `EVAL_INTERNET=false` for the agent; the verifier is labeled `eval.verifier.internet` from its own `[verifier.environment].allow_internet`) |
 | Released | yes (replay fixture: `terminal-bench-4.1-coq-block-bound-claude-code`) |

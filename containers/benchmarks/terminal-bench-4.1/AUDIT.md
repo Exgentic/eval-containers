@@ -18,6 +18,35 @@ commit: c0dcd8ca
 | traces-reviewed | ✓ | the model calls of 12 real runs (6 Haiku, 6 Gemini 3.1 Pro) were read turn by turn; failures traced to the agent (gave up, wrong answer, crashed filter, cheat caught) or, for Haiku through the OpenAI-wire gateway, to empty replies that end a gemini-cli session — a harness limit, not a benchmark defect |
 | replicate-official | ? | no known-model reproduction of a published score |
 
+## Multi-service tasks (pod-local sidecars, 2026-12-27)
+
+The 11 tasks whose `docker-compose.yaml` declares more than `main` run on the chart's
+`podSidecars` (design in README, "Multi-service tasks"). Evidence is a kind cluster on an
+arm64 Docker VM (native arm64 images unless noted), chart-rendered Job, runner = the task
+image plus a thin gosu/agent layer (not the published combination image). "Reach" = the
+agent (uid 1002) opened every service by its compose hostname. A no-op grade < 1 and an
+oracle (`solution.sh`) grade of 1 define "proven".
+
+| Task | Services | No-op / gold (kind) | Notes |
+|------|----------|:-------------------:|-------|
+| freight-dispatch-shift | event-feed | 0 / 1 | reach ok |
+| heat-pump-warranty | 6 services | 0 / 1 | gold needs a quiet node (tesseract has a 20 s timeout) |
+| intrastat-meldung | 5 services | 0 / 1 | |
+| ctr-optimization | api | 0 / 1 | `127.0.0.1:5000` as in upstream |
+| kv-live-surgery | loadgen | 0 / 1 | agent uid 1002 ptraces the server; gold runs as root and needs `SYS_PTRACE` in the platform `allowedCapabilities` |
+| nextjs-performance | warehouse-api | 0 / 1 | the edge moves to `:4199` (`EDGE_LISTEN`, `start-edge`): not exercised, no edge in the harness |
+| payments-pipeline-fix | kafka, customer, seeder | 0 / 1 | |
+| live-database-cutover | mysql, postgres, redis, customer | 0 / 1 | |
+| medical-claims-processing | playwright-mcp, workspace | 0 / 1 | services reachable; upstream's Playwright MCP server is not wired to the agent (no per-task MCP injection), the workspace HTTP API is |
+| cumulative-layout-shift | barber-shop-data-backend | 0 / 1 | the verifier's `next dev` start has a 30 s limit; on kind it only passed after the node's open-file limit was lowered from 2^30 (the verifier's tooling spins closing fds), so a runtime that hands out 2^30 can fail this task (grade -1 or 0 before, not a sidecar defect) |
+| legacy-utility-triage | legacy-app, legacy-workstation | 0 / **0** | held back: services start and are reachable, but the gold GUI driver (`vncdo`, 15 s per action) fails on the amd64-emulated workstation ("did not create signed action record"); arm64 native is not usable (x11vnc spins at 2^30 open files, and again natively on arm64). Needs a native amd64 run |
+
+Not verified: the real published runner/verifier images on a platform cluster, the
+compose surface for the two edge/CLI cases (`kv-live-surgery` is k8s only, see README), more
+than one grade per pod (a pod is graded once), and the 27 service images' multi-arch merge
+(`release-images.yml` changes were rendered, not executed). The collect agent caps the open-file limit at 1048576
+and runs a service as its image's `USER`; both came from these runs.
+
 ## Held-back tasks, diagnosed (2026-12-27)
 
 The first sweep ran on an arm64 host emulating amd64 and held back 11 tasks. They were
