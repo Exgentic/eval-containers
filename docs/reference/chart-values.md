@@ -36,6 +36,7 @@ in the chart. Per-run axes arrive via `--set` (or the CLI). See
 | `modelContextWindow` | `""` | `--model-context-window` |
 | `modelImageInput` | `""` | `--model-image-input` — `"true"` or `"false"`; empty is not known |
 | `agentEnv` | `[]` | env vars the agent process receives, as `[{name, value}]` (`runnerExtraEnv` stops at the runner container) |
+| `agentNetns` | `true` | offline, run the agent in a network of its own, which reaches only the edge (benchmarks rule 9); `false` leaves it the pod's |
 
 ## Knobs a benchmark may override
 
