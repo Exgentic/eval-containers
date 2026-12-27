@@ -116,7 +116,7 @@ case "$a" in
   *) bad "agent/result.json has no exit_code — a crashed run would be indistinguishable from a clean one (got: ${a:-<empty>})" ;;
 esac
 
-# What the run was launched with. The Job that knew is collected within the hour,
+# What the run was launched with. The Job that knew is collected 15 min after it ends,
 # so a rerun can only replay a custom prompt if the run recorded it itself.
 r=$(onnode cat "$OUT/$SUB/$RUN/0/agent/launch.json" 2>/dev/null)
 case "$r" in

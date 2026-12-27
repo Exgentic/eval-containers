@@ -49,7 +49,11 @@ spec:
   {{- else }}
   backoffLimit: 0
   {{- end }}
-  ttlSecondsAfterFinished: 3600
+  {{- /* 15 min. A finished pod keeps its image in use until the pod is deleted,
+         so the kubelet cannot clean that image up, and a per-task benchmark
+         pulls one image per task. Not less: a consumer may read a dead pod's
+         termination reason (OOMKilled, evicted) a few minutes after it ends. */}}
+  ttlSecondsAfterFinished: 900
   template:
     metadata:
       labels:
@@ -273,7 +277,7 @@ spec:
                    results (core/runner/write-result → /output/agent/launch.json).
                    A rerun has to replay what the original was given — a custom
                    prompt above all, since a rerun without it is not comparable —
-                   and the Job that knows is garbage-collected within the hour.
+                   and the Job that knows is garbage-collected 15 min after it finishes.
                    Recorded by the chart, so every launcher's runs carry it and
                    not just the ones whose launcher remembered to write a note. */}}
             - { name: EVAL_LAUNCH, value: {{ toJson . | quote }} }
