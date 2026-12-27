@@ -17,17 +17,19 @@ task="${TBENCH_TASK:-${EVAL_TASK_ID:?TBENCH_TASK/EVAL_TASK_ID not set}}"
 repo=harbor-framework/terminal-bench
 rm -rf /solution
 
-if command -v git >/dev/null 2>&1; then
-  tmp="$(mktemp -d)"
-  export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
-  git -C "$tmp" init -q
-  git -C "$tmp" remote add origin "https://github.com/$repo.git"
-  git -C "$tmp" fetch -q --depth 1 --filter=blob:none origin "$ref"
-  git -C "$tmp" sparse-checkout set "tasks/$task/solution"
-  git -C "$tmp" -c advice.detachedHead=false checkout -q FETCH_HEAD
-  mv "$tmp/tasks/$task/solution" /solution
+fetch_git() (
+  # one && chain: -e is ignored when a function runs as an `if` condition
+  tmp="$(mktemp -d)" && export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 &&
+  git -C "$tmp" init -q &&
+  git -C "$tmp" remote add origin "https://github.com/$repo.git" &&
+  git -C "$tmp" fetch -q --depth 1 --filter=blob:none origin "$ref" &&
+  git -C "$tmp" sparse-checkout set "tasks/$task/solution" &&
+  git -C "$tmp" -c advice.detachedHead=false checkout -q FETCH_HEAD &&
+  mv "$tmp/tasks/$task/solution" /solution &&
   rm -rf "$tmp"
-elif command -v python3 >/dev/null 2>&1; then
+)
+fetch_py() (
+
   python3 - "$repo" "$ref" "$task" <<'PY'
 import json, os, ssl, sys, time, urllib.request
 repo, ref, task = sys.argv[1:]
@@ -56,8 +58,14 @@ for e in tree["tree"]:
         open(dest, "wb").write(get(f"https://raw.githubusercontent.com/{repo}/{ref}/tasks/{task}/solution/{e['path']}"))
         if e.get("mode") == "100755": os.chmod(dest, 0o755)
 PY
+)
+# git first; an old git in the task image may lack partial-clone support (--filter), so a
+# failed git fetch falls through to the python fetch.
+if command -v git >/dev/null 2>&1 && fetch_git; then :
 else
-  echo "solution.sh: need git or python3 to fetch /solution" >&2; exit 1
+  rm -rf /solution
+  if command -v python3 >/dev/null 2>&1 && fetch_py; then :
+  else echo "solution.sh: could not fetch /solution (need a working git or python3)" >&2; exit 1; fi
 fi
 
 cd "$(cat /.eval-workdir)"

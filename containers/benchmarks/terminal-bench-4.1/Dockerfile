@@ -142,6 +142,11 @@ until [ -f "$IO/done" ]; do
   sleep 2
 done
 cp -a "$IO/out/." /logs/verifier/ 2>/dev/null || true
+# Harbor accepts reward.txt or reward.json ({"reward": x}); vba-userform-port writes only the latter
+if [ ! -f /logs/verifier/reward.txt ] && [ -f /logs/verifier/reward.json ]; then
+  v="$(tr -d '\n' < /logs/verifier/reward.json | sed -n 's/.*"reward"[[:space:]]*:[[:space:]]*\(-\{0,1\}[0-9][0-9.eE+-]*\).*/\1/p')"
+  [ -n "$v" ] && echo "$v" > /logs/verifier/reward.txt
+fi
 if [ ! -f /logs/verifier/reward.txt ]; then
   if [ ! -f "$IO/done" ]; then
     echo -1 > /logs/verifier/reward.txt
