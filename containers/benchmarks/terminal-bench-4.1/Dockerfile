@@ -117,6 +117,9 @@ fi
 if [ -s /.meta/collect.sh ]; then
   gosu agent bash -c "$(cat /.meta/collect.sh)" > /logs/collect.log 2>&1 || true
 fi
+# A task with services (sidecars/): collect from them, then end them and main, as
+# Harbor does before the verifier's fresh container starts.
+[ -f /.meta/task-collect.sh ] && . /.meta/task-collect.sh
 paths=()
 while IFS= read -r p; do
   p="${p%/}"; [ -n "$p" ] && [ -e "$p" ] && paths+=("${p#/}")
@@ -150,6 +153,10 @@ fi
 if [ ! -f /logs/verifier/reward.txt ]; then
   if [ ! -f "$IO/done" ]; then
     echo -1 > /logs/verifier/reward.txt
+  elif [ -f /logs/collect.failed ]; then
+    # a service never handed over its state (sidecars/task-collect.sh): the verifier's
+    # input is incomplete, which says nothing about the agent's work
+    echo "verifier did not run: collecting from a service failed (see collect.log)" > /logs/verifier/error; echo -1 > /logs/verifier/reward.txt
   elif [ "$(cat "$IO/out/test.rc" 2>/dev/null)" = 124 ]; then
     # the verifier hit its own time limit: not a verdict on the agent's work
     echo "verifier did not run: timed out" > /logs/verifier/error; echo -1 > /logs/verifier/reward.txt
@@ -168,6 +175,7 @@ GRADE
 RUN printf '%s\n' \
   '#!/bin/bash' \
   '[ -d /verifier-io ] && chmod 700 /verifier-io 2>/dev/null' \
+  '[ -f /.meta/task-start.sh ] && . /.meta/task-start.sh' \
   'if [ -z "$TASK" ] && [ -f /task/instruction.md ]; then export TASK="$(cat /task/instruction.md)"; fi' \
   'exec "$@"' > /entrypoint.sh && chmod +x /entrypoint.sh
 

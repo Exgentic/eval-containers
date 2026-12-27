@@ -1125,8 +1125,14 @@ jobs:
             # carries the hash too: a verifier push that failed once leaves the runner at
             # H, and checking the runner alone would never rebuild the pair.
             HASVER=false; [ -f "containers/benchmarks/$B/Dockerfile.verifier" ] && HASVER=true
+            # A multi-service task also ships one image per service (evals/<b>-<task>--<service>);
+            # it is fresh only when all of them carry the hash too.
+            SCIMGS=$(bash containers/scripts/pod-sidecar-images.sh "$B" "$TASK")
+            SCFRESH=true
+            for sc in $SCIMGS; do bash containers/scripts/fleet-status.sh check "${REGISTRY}/evals/${sc}:latest-${ARCH}" "$H" >/dev/null || SCFRESH=false; done
             if bash containers/scripts/fleet-status.sh check "${REGISTRY}/benchmarks/${B}-${tid}:latest-${ARCH}" "$H" >/dev/null \
-               && { [ "$HASVER" = false ] || bash containers/scripts/fleet-status.sh check "${REGISTRY}/evals/${B}-${tid}--verifier:latest-${ARCH}" "$H" >/dev/null; }; then
+               && { [ "$HASVER" = false ] || bash containers/scripts/fleet-status.sh check "${REGISTRY}/evals/${B}-${tid}--verifier:latest-${ARCH}" "$H" >/dev/null; } \
+               && [ "$SCFRESH" = true ]; then
               if [ "$TAG" = "latest-${ARCH}" ]; then echo "fresh: $ref (unchanged; kept)"
               elif docker buildx imagetools create --tag "$ref" "${REGISTRY}/benchmarks/${B}-${tid}:latest-${ARCH}"; then
                 echo "carried forward: $ref <- :latest-${ARCH}"
@@ -1136,6 +1142,10 @@ jobs:
                   docker buildx imagetools create --tag "${REGISTRY}/evals/${B}-${tid}--verifier:${TAG}" "${REGISTRY}/evals/${B}-${tid}--verifier:latest-${ARCH}" \
                     || { echo "::error::verifier retag failed: ${B}-${tid}"; fails=$((fails+1)); }
                 fi
+                for sc in $SCIMGS; do
+                  docker buildx imagetools create --tag "${REGISTRY}/evals/${sc}:${TAG}" "${REGISTRY}/evals/${sc}:latest-${ARCH}" \
+                    || { echo "::error::service image retag failed: ${sc}"; fails=$((fails+1)); }
+                done
               else
                 echo "::error::retag failed: $ref"; fails=$((fails+1))
               fi
@@ -1163,6 +1173,15 @@ jobs:
                       echo "::error::build.sh did not produce the verifier image $vref"; fails=$((fails+1))
                     fi
                   fi
+                  # The task's own service images (multi-service tasks), also before the runner.
+                  for sc in $SCIMGS; do
+                    sref="${REGISTRY}/evals/${sc}:${TAG}"
+                    if docker image inspect "$sref" >/dev/null 2>&1; then
+                      retry docker push "$sref" || { echo "::error::push failed: $sref"; fails=$((fails+1)); }
+                    else
+                      echo "::error::build.sh did not produce the service image $sref"; fails=$((fails+1))
+                    fi
+                  done
                   retry docker push "$ref" || { echo "::error::push failed: $ref"; fails=$((fails+1)); }
                 else
                   echo "::warning::$ref built $built != $ARCH (upstream arch-pinned) — skipping push; merge keeps it single-arch"
@@ -1264,6 +1283,7 @@ jobs:
           # Collect every image ref the per-arch jobs pushed: bases (core+gateways
           # dirs), leaves (target→path), per-task (benchmarks/<b>-<tid>).
           : > /tmp/refs.txt
+          : > /tmp/screfs.txt
           # A caller merges only its own images: the bases
           # and gateways are this repository's (benchmarks/RULES.md 30a).
           if [ "${SHARED:-}" != false ]; then
@@ -1290,6 +1310,8 @@ jobs:
             echo "${REGISTRY}/benchmarks/${B}-${tid}" >> /tmp/refs.txt
             # its separate verifier image (same build inputs, same hash) merges the same way
             if [ -f "containers/benchmarks/${B}/Dockerfile.verifier" ]; then echo "${REGISTRY}/evals/${B}-${tid}--verifier" >> /tmp/refs.txt; fi
+            # and a multi-service task's service images
+            for sc in $(bash containers/scripts/pod-sidecar-images.sh "$B" "$TASK"); do echo "${REGISTRY}/evals/${sc}" | tee -a /tmp/screfs.txt >> /tmp/refs.txt; done
           done
           sort -u /tmp/refs.txt -o /tmp/refs.txt
           echo "Merging $(wc -l < /tmp/refs.txt) image refs into :${TAG} manifest lists"
@@ -1307,6 +1329,10 @@ jobs:
             # evals/<b>-<task>--verifier is built from the same inputs as benchmarks/<b>-<task>
             if [ -z "$want" ] && [[ "$ref" == "${REGISTRY}/evals/"*"--verifier" ]]; then
               vk="${ref#"${REGISTRY}"/evals/}"; want="${HASH[benchmarks/${vk%--verifier}]:-}"
+            fi
+            # a multi-service task's service images (evals/<b>-<task>--<service>) share it too
+            if [ -z "$want" ] && grep -qxF "$ref" /tmp/screfs.txt 2>/dev/null; then
+              vk="${ref#"${REGISTRY}"/evals/}"; want="${HASH[benchmarks/${vk%%--*}]:-}"
             fi
             printf '%s\n%s\n' "$ref" "${want:--}"
           done < /tmp/refs.txt > /tmp/work.txt

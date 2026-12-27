@@ -171,6 +171,8 @@ impl Stack {
         }
         if let Some(t) = task {
             stack.env.push(("EVAL_TASK_ID", t.into()));
+            // the task's own services (a compose profile named by the task id)
+            stack.env.push(("COMPOSE_PROFILES", t.into()));
         }
         let listed = stack.compose(&["config", "--services"]).output().ok()?;
         stack.sidecars = sidecars(&String::from_utf8_lossy(&listed.stdout));

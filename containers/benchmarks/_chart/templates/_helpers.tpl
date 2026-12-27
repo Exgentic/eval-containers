@@ -221,6 +221,65 @@ emptyDir: {}
 {{- if .verifier.imageRef }}{{ .verifier.imageRef }}{{ else if .flatImages }}{{ .registry }}/{{ include "eval.flat" $ba }}{{ .imageSuffix }}:{{ .runnerTag }}{{ else }}{{ .registry }}/evals/{{ $ba }}:{{ .runnerTag }}{{ end -}}
 {{- end -}}
 
+{{/* eval.podSidecarImage — one service of a multi-service task (values `podSidecars`),
+     named like the verifier image with the service in place of `verifier`:
+     evals/<benchmark>-<task>--<service>. Takes (dict "v" <values> "name" <service>). */}}
+{{- define "eval.podSidecarImage" -}}
+{{- $ba := printf "%s-%s--%s" .v.benchmark .v.task .name | lower -}}
+{{- if .v.flatImages }}{{ .v.registry }}/{{ include "eval.flat" $ba }}{{ .v.imageSuffix }}:{{ .v.runnerTag }}{{ else }}{{ .v.registry }}/evals/{{ $ba }}:{{ .v.runnerTag }}{{ end -}}
+{{- end -}}
+
+{{/* eval.podSidecar — the container spec of one service. Takes
+     (dict "v" <values> "name" <service> "sc" <entry> "native" <bool>). `native` puts a
+     restartPolicy: Always and the compose healthcheck as a startupProbe, which is what
+     holds the next container (and finally the runner) until the service is healthy. */}}
+{{- define "eval.podSidecar" -}}
+{{- $v := .v }}{{- $sc := .sc }}
+- name: sc-{{ .name }}
+  {{- if .native }}
+  restartPolicy: Always
+  {{- end }}
+  image: {{ include "eval.podSidecarImage" (dict "v" $v "name" .name) }}
+  imagePullPolicy: {{ $v.imagePullPolicy | default "IfNotPresent" }}
+  {{- if $sc.args }}
+  args: {{ toJson $sc.args }}
+  {{- end }}
+  {{- $env := $sc.env | default list }}
+  {{- /* a regular container (not a native sidecar) has to end for the Job to complete */}}
+  {{- if and (not .native) (eq $sc.kind "sidecar") }}{{ $env = append $env (dict "name" "TBENCH_EXIT_ON_STOP" "value" "1") }}{{ end }}
+  {{- with $env }}
+  env:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+  {{- if eq $sc.kind "sidecar" }}
+  # The collect agent (sidecars/collect-agent.sh) writes into the shared volume, and
+  # runs the collect commands as upstream's `docker exec` did: as root.
+  securityContext:
+    runAsUser: 0
+  {{- end }}
+  {{- $res := deepCopy $v.podSidecars.resources }}
+  {{- with index ($v.podSidecars.resourcesByService | default dict) .name }}{{ $res = mergeOverwrite $res . }}{{ end }}
+  {{- if $sc.cpus }}{{ $_ := set $res.limits "cpu" (toString $sc.cpus) }}{{ $_ := set $res.requests "cpu" (toString $sc.cpus) }}{{ end }}
+  resources:
+    {{- toYaml $res | nindent 4 }}
+  {{- if and .native $sc.probe }}
+  startupProbe:
+    exec: { command: {{ toJson $sc.probe.command }} }
+    periodSeconds: {{ $sc.probe.periodSeconds }}
+    timeoutSeconds: {{ $sc.probe.timeoutSeconds }}
+    failureThreshold: {{ $sc.probe.failureThreshold }}
+  {{- end }}
+  {{- if or (eq $sc.kind "sidecar") $sc.shmSize }}
+  volumeMounts:
+    {{- if eq $sc.kind "sidecar" }}
+    - { name: sidecar-io, mountPath: /sidecar-io }
+    {{- end }}
+    {{- if $sc.shmSize }}
+    - { name: shm-{{ .name }}, mountPath: /dev/shm }
+    {{- end }}
+  {{- end }}
+{{- end -}}
+
 {{/* eval.outputRoot — where this run writes.
 
      The prefix is the caller's. runs/<benchmark>/<agent>/<model> is the shape the

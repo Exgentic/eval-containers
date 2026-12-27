@@ -13,6 +13,8 @@ while true; do
   while [ ! -f "$IO/go" ]; do sleep 1; done
   rm -f "$IO/go"
   if [ -s "$IO/in.tar" ]; then tar -xpf "$IO/in.tar" --no-same-owner -C / ; fi
+  # state collected from the task's service containers, one tar each
+  for t in "$IO"/in.*.tar; do [ -s "$t" ] && tar -xpf "$t" --no-same-owner -C / ; done
   timeout "$(cat "$IO/timeout" 2>/dev/null || echo 600)" bash /tests/test.sh > "$IO/out/test.log" 2>&1
   echo "$?" > "$IO/out/test.rc"
   cp -a /logs/verifier/. "$IO/out/" 2>/dev/null || true

@@ -5,6 +5,13 @@
        without a map. (benchmarks/RULES.md 24h.) */ -}}
 {{- $taskmap := $.Files.Get (printf "task-profiles/%s.json" $v.benchmark) | default "{}" | fromJson -}}
 {{- $active := index $taskmap (toString $v.task) | default list -}}
+{{- /* Pod-local services of a multi-service task (values `podSidecars`): this task's
+       entry of the benchmark's generated pod-sidecars/<benchmark>.json, or empty. */ -}}
+{{- $ps := dict -}}
+{{- if $v.podSidecars.enabled -}}
+{{- $psAll := $.Files.Get (printf "pod-sidecars/%s.json" $v.benchmark) | default "{}" | fromJson -}}
+{{- $ps = index $psAll (toString $v.task) | default dict -}}
+{{- end -}}
 {{- if and ($v.perTask | default false) $v.datasetSize -}}
 {{- fail "per-task benchmarks bake one eval image per task and cannot use a dataset (Indexed) Job — run one Job per task (omit datasetSize)" -}}
 {{- end -}}
@@ -63,6 +70,13 @@ spec:
       activeDeadlineSeconds: {{ $v.activeDeadlineSeconds | default (add (int $v.timeout) (int $v.deadlineGrace)) }}
       restartPolicy: Never
       shareProcessNamespace: true
+      {{- if $ps }}
+      # compose service names (and `main`, the task container) resolve to this pod's
+      # loopback, as upstream's own host-network fallbacks assume
+      hostAliases:
+        - ip: "127.0.0.1"
+          hostnames: {{ toJson $ps.hosts }}
+      {{- end }}
       {{- with $v.serviceAccountName }}
       serviceAccountName: {{ . }}
       {{- end }}
@@ -165,7 +179,23 @@ spec:
           {{- end }}
         {{- end }}
 
+        {{- /* This task's services, in dependency order. A service that depends on
+               `main` (kv-live-surgery's load generator) cannot hold the runner back,
+               so it runs as a regular container and the runner waits for its port. */}}
+        {{- range $name := ($ps.order | default list) }}
+        {{- $sc := index $ps.services $name }}
+        {{- if not $sc.afterMain }}
+        {{- include "eval.podSidecar" (dict "v" $v "name" $name "sc" $sc "native" (eq $sc.kind "sidecar")) | nindent 8 }}
+        {{- end }}
+        {{- end }}
+
       containers:
+        {{- range $name := ($ps.order | default list) }}
+        {{- $sc := index $ps.services $name }}
+        {{- if $sc.afterMain }}
+        {{- include "eval.podSidecar" (dict "v" $v "name" $name "sc" $sc "native" false) | nindent 8 }}
+        {{- end }}
+        {{- end }}
         - name: runner
           image: {{ include "eval.runnerImage" $v }}
           imagePullPolicy: {{ $v.imagePullPolicy | default "IfNotPresent" }}
@@ -316,6 +346,9 @@ spec:
             {{- if $v.verifier.enabled }}
             - { name: verifier-io, mountPath: /verifier-io }
             {{- end }}
+            {{- if $ps }}
+            - { name: sidecar-io, mountPath: /sidecar-io }
+            {{- end }}
             {{- with $v.runnerExtraVolumeMounts }}
             {{- toYaml . | nindent 12 }}
             {{- end }}
@@ -334,6 +367,15 @@ spec:
         {{- if $v.verifier.enabled }}
         # Artifacts in, verdict out. Disk-backed: a 50Gi workspace artifact must fit.
         - { name: verifier-io, emptyDir: {} }
+        {{- end }}
+        {{- if $ps }}
+        # Collection requests/answers between the runner's /grade.sh and the services.
+        - { name: sidecar-io, emptyDir: {} }
+        {{- range $name, $sc := $ps.services }}
+        {{- if $sc.shmSize }}
+        - { name: shm-{{ $name }}, emptyDir: { medium: Memory, sizeLimit: {{ $sc.shmSize }} } }
+        {{- end }}
+        {{- end }}
         {{- end }}
         {{- with $v.extraVolumes }}
         {{- toYaml . | nindent 8 }}

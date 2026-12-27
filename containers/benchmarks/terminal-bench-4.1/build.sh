@@ -81,15 +81,15 @@ toml_path, out, vdockerfile = sys.argv[1:]
 t = tomllib.load(open(toml_path, "rb"))
 v = t.get("verifier", {})
 # paths the verifier reads from the agent. An entry is a path, or {source, exclude=[...]}
-# (a path minus tar-style name patterns, e.g. node_modules); {source, service} entries are
-# sidecar state (multi-service tasks, excluded.txt) and cannot be copied from one runner.
+# (a path minus tar-style name patterns, e.g. node_modules); {source, service} entries of a
+# sidecar are collected there (sidecars/gen.py), those of `main` are the runner's own.
 arts, excl = [], []
 for a in t.get("artifacts", []):
     if isinstance(a, str): arts.append(a)
-    elif "service" not in a and "source" in a:
+    elif a.get("service") in (None, "main") and "source" in a:
         arts.append(a["source"])
         excl += [f"{a['source'].rstrip('/')}\t{x}\n" for x in a.get("exclude", [])]
-    else: raise SystemExit(f"service artifact {a!r}: task needs a sidecar topology")
+    # else: state of a service container, collected in the sidecar (sidecars/gen.py)
 open(f"{out}/artifacts.txt", "w").write("".join(a + "\n" for a in arts))
 open(f"{out}/excludes.txt", "w").write("".join(excl))
 open(f"{out}/verifier_timeout", "w").write(str(int(v.get("timeout_sec", 600))))
@@ -113,6 +113,11 @@ venv = v.get("environment") or {}
 with open(vdockerfile, "a") as f:
     f.write('LABEL eval.verifier.internet="%s"\n' % ("false" if venv.get("allow_internet") is False else "true"))
 PY
+# Multi-service tasks (environment/docker-compose.yaml declares more than `main`):
+# build each service's image next to the task's and write the runner-side hand-off
+# files into /.meta. A task with one service is untouched.
+ensure_env
+python3 -I "${HERE}/sidecars/gen.py" build "${TASKDIR}" "${TASK}" "${_vrepo}" "${_tag}" "${ENVIMG}" "${CTX}/meta"
 # A CA bundle for the oracle (solution.sh fetches the gold over TLS; task envs often
 # ship none). Public data, root-only in /.meta. Prefer the verifier image's own.
 docker run --rm --entrypoint cat "${VERIMG}" /etc/ssl/certs/ca-certificates.crt > "${CTX}/meta/ca-bundle.crt" 2>/dev/null \

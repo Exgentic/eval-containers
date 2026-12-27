@@ -271,3 +271,23 @@ verifier:
 # so `helm template --set task=<id>` alone selects them (benchmarks/RULES.md 24h).
 # Empty for benchmarks without a catalog/map.
 sidecars: {}
+# Pod-local service containers for a multi-service task (terminal-bench-4.1: the 11 tasks
+# whose upstream docker-compose.yaml declares databases, Kafka, mock customer APIs, ...).
+# Off unless a preset enables it. When on, the chart reads
+# `<chart>/pod-sidecars/<benchmark>.json` (generated from upstream's compose files by the
+# benchmark's sidecars/regen.sh), picks the entry for the task id, and adds to the Job
+# pod: one native sidecar per service (restartPolicy Always, started in dependency
+# order, each held by its compose healthcheck as a startupProbe, so the runner starts
+# only when all are healthy), run-to-completion services as plain init containers,
+# services that depend on `main` as regular containers, `hostAliases` mapping every
+# service name (and `main`) to 127.0.0.1, and the `sidecar-io` volume the grader uses to
+# collect from them. Each run gets its own copies, so state never leaks between runs
+# (unlike the shared catalog in `sidecars` above, which is for stateless sites).
+podSidecars:
+  enabled: false
+  # Per container; a service's own compose `cpus` caps its limit.
+  resources:
+    requests: { cpu: 100m, memory: 256Mi, ephemeral-storage: 1Gi }
+    limits:   { cpu: "2",  memory: 4Gi,   ephemeral-storage: 10Gi }
+  # Per service name, merged over `resources` (e.g. a JVM broker that wants more).
+  resourcesByService: {}

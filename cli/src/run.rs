@@ -486,7 +486,15 @@ fn run_compose(
     // The compose files interpolate the task directory from these; they are
     // not container env (EVAL_OUTPUT_DIR inside a container would mean
     // something else to the litellm gateway).
-    let envs: Vec<(&str, String)> = envs.iter().chain(run.envs.iter()).cloned().collect();
+    let mut envs: Vec<(&str, String)> = envs.iter().chain(run.envs.iter()).cloned().collect();
+    // A benchmark whose tasks bring their own services (terminal-bench-4.1) puts them
+    // in a compose profile named by the task id, so the task's own stack comes up and
+    // no other. A benchmark without such profiles ignores it.
+    if std::env::var_os("COMPOSE_PROFILES").is_none() {
+        if let Some((_, task)) = envs.iter().find(|(k, _)| *k == "EVAL_TASK_ID").cloned() {
+            envs.push(("COMPOSE_PROFILES", task));
+        }
+    }
     let envs = envs.as_slice();
     let compose_ref = if local {
         format!("./containers/benchmarks/{benchmark}/compose.yaml")
