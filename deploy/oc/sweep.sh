@@ -64,4 +64,6 @@ done
 log "=== submitted $SUBMITTED jobs ==="
 log "status: ./oc/status.sh --sweep-id $SWEEP_ID"
 log "fetch : ./oc/fetch.sh  --sweep-id $SWEEP_ID"
+log "        (both read the Jobs, deleted 15 min after they end; then fetch by"
+log "         --benchmark/--agent/--model: every run of that combination)"
 log "clean : oc delete jobs -n $NAMESPACE -l sweep-id=$SWEEP_ID"
