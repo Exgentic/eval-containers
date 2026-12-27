@@ -168,6 +168,18 @@ done
   { echo "FAIL runnerExtraEnv: a name both set renders twice"; fail=$((fail + 1)); }
 env_probe null >/dev/null || { echo "FAIL runnerExtraEnv: a null caller list does not render"; fail=$((fail + 1)); }
 
+# 4e. whether the model takes images reaches the agent as given, `--set`'s boolean
+# false included, and not at all when unset.
+image_input() { helm template image-input "$CHART" --set benchmark="${names[0]}" --set ephemeral=true \
+  "$@" 2>/dev/null | grep -o 'name: EVAL_MODEL_IMAGE_INPUT, value: "[^"]*"' | sed 's/.*value: "\(.*\)"/\1/'; }
+for given in "--set=modelImageInput=false false" "--set-string=modelImageInput=false false" \
+  "--set=modelImageInput=true true" "--set-string=modelImageInput= " "--set=ephemeral=true "; do
+  flag=${given% *} want=${given##* }
+  got=$(image_input "$flag")
+  [ "$got" = "$want" ] ||
+    { echo "FAIL modelImageInput: $flag rendered EVAL_MODEL_IMAGE_INPUT=\"$got\", not \"$want\""; fail=$((fail + 1)); }
+done
+
 # 5. the pod backstop must track --timeout, not a fixed constant: a larger
 # --timeout must not be killed early by a stale activeDeadlineSeconds (the
 # derivation regression — see containers/benchmarks/_chart/values.yaml).

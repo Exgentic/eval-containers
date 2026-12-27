@@ -57,9 +57,13 @@ fi
 # A custom model without `input` is text-only to pi: its read tool then replaces
 # every image with "tool image omitted: model does not support images", so on
 # OSWorld the agent never sees a screenshot. Declared, the image goes to the model
-# as Claude Code sends it.
+# as Claude Code sends it. Told the model takes none (EVAL_MODEL_IMAGE_INPUT=false),
+# input is ["text"], so pi sends that placeholder instead of an image the model
+# would refuse (HTTP 400).
+INPUT='"text","image"'
+[ "${EVAL_MODEL_IMAGE_INPUT:-}" = false ] && INPUT='"text"'
 cat > "$PI_CODING_AGENT_DIR/models.json" <<CONF
-{"providers":{"eval-containers":{"baseUrl":"${OPENAI_BASE_URL:-http://model:4000/openai/v1}","api":"openai-completions","apiKey":"${OPENAI_API_KEY:-sk-proxy}","models":[{"id":"${MODEL}","name":"${MODEL}","input":["text","image"],"maxTokens":${CAP}${CTX}}]}}}
+{"providers":{"eval-containers":{"baseUrl":"${OPENAI_BASE_URL:-http://model:4000/openai/v1}","api":"openai-completions","apiKey":"${OPENAI_API_KEY:-sk-proxy}","models":[{"id":"${MODEL}","name":"${MODEL}","input":[${INPUT}],"maxTokens":${CAP}${CTX}}]}}}
 CONF
 # pi's bash tool has no default timeout: a command the model starts without one
 # that never returns (a watch-mode test runner, a deadlocked script) blocks the

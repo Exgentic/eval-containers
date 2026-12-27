@@ -37,6 +37,10 @@ reasoningEffort: ""
 # The model's context window in tokens; empty → each agent assumes its own. A
 # supporting agent sizes its output cap and compaction to fit it (agents rule 26).
 modelContextWindow: ""
+# Whether the model takes image input, "true" or "false"; empty → not known, and
+# every agent sends what it always has. Told "false", an agent with a per-model
+# setting for it declares the model text-only there.
+modelImageInput: ""
 # Env vars for the agent process itself ([{name, value}], e.g.
 # CLAUDE_CODE_MAX_OUTPUT_TOKENS). runnerExtraEnv reaches the runner container
 # only — run-agent's `env -i` drops it — so these are also named in

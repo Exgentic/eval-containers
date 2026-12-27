@@ -242,6 +242,12 @@ spec:
                    float and would render "1.048576e+06", which run-agent refuses. */}}
             - { name: EVAL_MODEL_CONTEXT_WINDOW, value: {{ . | int64 | quote }} }
             {{- end }}
+            {{- /* `if`, not `with`: `--set modelImageInput=false` arrives as a boolean,
+                   which `with` would drop. Only when set, so a run directory recorded
+                   before it still resumes. */}}
+            {{- if and (not (kindIs "invalid" $v.modelImageInput)) (ne (toString $v.modelImageInput) "") }}
+            - { name: EVAL_MODEL_IMAGE_INPUT, value: {{ toString $v.modelImageInput | quote }} }
+            {{- end }}
             {{- with $v.agentEnv }}
             {{- toYaml . | nindent 12 }}
             - name: EVAL_AGENT_ENV

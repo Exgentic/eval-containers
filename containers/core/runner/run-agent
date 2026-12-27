@@ -47,6 +47,15 @@ if [ -n "${EVAL_MODEL_CONTEXT_WINDOW:-}" ]; then
   fi
 fi
 
+# EVAL_MODEL_IMAGE_INPUT says whether the model takes images: told false, an agent
+# with a per-model setting for it declares the model text-only there. Unset, and
+# for an agent with no such setting, the agent sends what it always has.
+case "${EVAL_MODEL_IMAGE_INPUT:-}" in
+  ''|true|false) ;;
+  *) echo "run-agent: EVAL_MODEL_IMAGE_INPUT must be true or false, not '$EVAL_MODEL_IMAGE_INPUT'" >&2
+     exit 2 ;;
+esac
+
 # Warn (not fail) if EVAL_INTERNET=false but the agent's entrypoint doesn't
 # reference it (agents/RULES.md 20). Unlike EVAL_AGENT_REASONING_EFFORT above,
 # this is NOT the isolation boundary: benchmarks rule 9 already blocks raw
@@ -159,6 +168,7 @@ else
     EVAL_AGENT_REASONING_EFFORT="${EVAL_AGENT_REASONING_EFFORT:-}" \
     EVAL_INTERNET="${EVAL_INTERNET:-}" \
     EVAL_MODEL_CONTEXT_WINDOW="${EVAL_MODEL_CONTEXT_WINDOW:-}" \
+    EVAL_MODEL_IMAGE_INPUT="${EVAL_MODEL_IMAGE_INPUT:-}" \
     EVAL_AGENT_PERMISSIONS="${EVAL_AGENT_PERMISSIONS:-}" \
     OPENAI_BASE_URL="${OPENAI_BASE_URL:-}" OPENAI_API_KEY=sk-proxy \
     ANTHROPIC_BASE_URL="${ANTHROPIC_BASE_URL:-}" ANTHROPIC_API_KEY=sk-proxy \

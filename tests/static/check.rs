@@ -1200,6 +1200,67 @@ fn model_context_window_wired_through_to_agents() {
     );
 }
 
+/// `EVAL_MODEL_IMAGE_INPUT`, whether the model takes images: run-agent forwards it
+/// and refuses anything but true, false or unset; compose passes it only when the
+/// shell sets it, so a run directory recorded before it still resumes (output rule
+/// 23); the chart's value and the CLI's flag are documented. tests/static/helm.sweep.sh
+/// renders the chart's.
+#[test]
+fn model_image_input_wired_through_to_agents() {
+    let read = |p: &str| {
+        fs::read_to_string(repo_root().join(p)).unwrap_or_else(|e| panic!("read {p}: {e}"))
+    };
+    let run_agent = read("containers/core/runner/run-agent");
+    assert!(
+        run_agent.contains(r#"EVAL_MODEL_IMAGE_INPUT="${EVAL_MODEL_IMAGE_INPUT:-}""#),
+        "run-agent's `env -i` allow-list must pass EVAL_MODEL_IMAGE_INPUT or the agent can't read it"
+    );
+    let start = run_agent
+        .find("case \"${EVAL_MODEL_IMAGE_INPUT:-}\" in\n")
+        .expect("run-agent must check EVAL_MODEL_IMAGE_INPUT");
+    let check = &run_agent[start..start + run_agent[start..].find("esac\n").unwrap() + 4];
+    for (value, code) in [
+        (None, 0),
+        (Some(""), 0),
+        (Some("true"), 0),
+        (Some("false"), 0),
+        (Some("False"), 2),
+        (Some("yes"), 2),
+        (Some("1"), 2),
+    ] {
+        let mut cmd = std::process::Command::new("bash");
+        cmd.args(["-c", check]).env_remove("EVAL_MODEL_IMAGE_INPUT");
+        if let Some(v) = value {
+            cmd.env("EVAL_MODEL_IMAGE_INPUT", v);
+        }
+        assert_eq!(
+            cmd.output().unwrap().status.code(),
+            Some(code),
+            "run-agent given EVAL_MODEL_IMAGE_INPUT={value:?}"
+        );
+    }
+    assert!(
+        read("containers/compose/runner.yaml").contains("      EVAL_MODEL_IMAGE_INPUT:\n"),
+        "compose runner.yaml must pass EVAL_MODEL_IMAGE_INPUT only when the shell sets it"
+    );
+    assert!(
+        read("containers/benchmarks/_chart/values.yaml").contains("modelImageInput: \"\""),
+        "_chart/values.yaml must ship `modelImageInput: \"\"` — not known, every agent as shipped"
+    );
+    let cli = read("cli/src/run.rs");
+    assert!(
+        cli.contains(r#"envs.push(("EVAL_MODEL_IMAGE_INPUT", v.to_string()))"#)
+            && cli.contains("modelImageInput={i}"),
+        "--model-image-input must reach both the container (EVAL_MODEL_IMAGE_INPUT) and the chart (modelImageInput)"
+    );
+    assert!(
+        read("docs/reference/env-vars.md").contains("| `EVAL_MODEL_IMAGE_INPUT` |")
+            && read("docs/reference/cli.md").contains(r"| `--model-image-input <true\|false>` |")
+            && read("docs/reference/chart-values.md").contains("| `modelImageInput` |"),
+        "EVAL_MODEL_IMAGE_INPUT, --model-image-input and modelImageInput must be documented"
+    );
+}
+
 /// Run a claude-code `/run.sh` fragment in bash with every variable it reads
 /// cleared first, so the developer's own Claude Code settings can't leak in;
 /// `env` adds back what a case needs.
@@ -2902,6 +2963,116 @@ fn codex_runs_as_shipped_when_every_catalog_model_fits() {
             .any(|l| l == "model_context_window=600000"),
         "an unreadable catalog must leave the window told"
     );
+}
+
+/// Told the model takes no images (`EVAL_MODEL_IMAGE_INPUT=false`), an agent with a
+/// per-model setting for it declares the model text-only there: pi's `input` is
+/// ["text"], opencode's `modalities.input` is ["text"], codex (which has no such
+/// setting) turns its view_image tool off, and mini-swe-agent inlines no image.
+/// Told true, or not told, each writes exactly what it ships with.
+#[test]
+fn agents_told_a_text_only_model_declare_it() {
+    let told = |v: Option<&'static str>| v.map(|v| ("EVAL_MODEL_IMAGE_INPUT", v));
+    let output = |agent: &str, binary: &str, stub: &str, v: Option<&'static str>| {
+        let out = run_with_stub_env(agent, binary, stub, None, told(v));
+        assert!(
+            out.status.success(),
+            "{agent}, EVAL_MODEL_IMAGE_INPUT={v:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8(out.stdout).unwrap()
+    };
+    let json = |s: &str| serde_json::from_str::<serde_json::Value>(s).expect("config is JSON");
+    for (agent, binary, stub) in [
+        ("pi", "pi", r#"cat "$PI_CODING_AGENT_DIR/models.json""#),
+        (
+            "opencode",
+            "opencode",
+            r#"cat "$HOME/.config/opencode/opencode.json""#,
+        ),
+        ("codex", "codex", CODEX_STUB),
+    ] {
+        let shipped = output(agent, binary, stub, None);
+        for v in ["", "true"] {
+            assert_eq!(
+                output(agent, binary, stub, Some(v)),
+                shipped,
+                "{agent}: EVAL_MODEL_IMAGE_INPUT={v:?} must change nothing"
+            );
+        }
+        let text_only = output(agent, binary, stub, Some("false"));
+        match agent {
+            "pi" => {
+                let input =
+                    |s: &str| json(s)["providers"]["eval-containers"]["models"][0]["input"].clone();
+                assert_eq!(input(&shipped), serde_json::json!(["text", "image"]));
+                assert_eq!(input(&text_only), serde_json::json!(["text"]));
+            }
+            "opencode" => {
+                let model = |s: &str| json(s)["provider"]["eval-containers"]["models"]["m"].clone();
+                assert!(model(&shipped).get("modalities").is_none(), "{shipped}");
+                assert_eq!(
+                    model(&text_only)["modalities"],
+                    serde_json::json!({"input": ["text"]})
+                );
+            }
+            _ => {
+                assert!(!shipped.contains("view_image"), "{shipped}");
+                assert!(
+                    text_only.contains("\n-c\nfeatures.view_image=false\n"),
+                    "{text_only}"
+                );
+            }
+        }
+    }
+
+    // mini-swe-agent: attach-images.py, with a stand-in for PyYAML's safe_dump.
+    let df = fs::read_to_string(repo_root().join("containers/agents/mini-swe-agent/Dockerfile"))
+        .unwrap();
+    let start = df
+        .find("cat > /opt/agent/attach-images.py <<'P'\n")
+        .unwrap();
+    let script = &df[df[start..].find('\n').unwrap() + start + 1..];
+    let script = &script[..script.find("\nP\n").unwrap()];
+    let sb = std::env::temp_dir().join(format!("ec-mini-images-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&sb);
+    fs::create_dir_all(&sb).unwrap();
+    fs::write(sb.join("attach.py"), script).unwrap();
+    fs::write(sb.join("yaml.py"), "import json\nsafe_dump = json.dump\n").unwrap();
+    fs::write(sb.join("shot.png"), b"\x89PNG").unwrap();
+    let task = format!("Fix the layout in {}.", sb.join("shot.png").display());
+    fs::write(sb.join("task"), &task).unwrap();
+    let config = |v: Option<&str>| {
+        let mut cmd = std::process::Command::new("python3");
+        cmd.arg(sb.join("attach.py"))
+            .arg(sb.join("task.yaml"))
+            .env_clear()
+            .env("PATH", "/usr/bin:/bin")
+            .env("PYTHONPATH", &sb)
+            .env("EVAL_TASK_FILE", sb.join("task"));
+        if let Some(v) = v {
+            cmd.env("EVAL_MODEL_IMAGE_INPUT", v);
+        }
+        let out = cmd.output().expect("python3");
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        json(&fs::read_to_string(sb.join("task.yaml")).unwrap())
+    };
+    let shipped = config(None);
+    let text_only = config(Some("false"));
+    let told_true = config(Some("true"));
+    let _ = fs::remove_dir_all(&sb);
+    assert!(
+        shipped["run"]["task"].as_str().unwrap().contains(
+            "<MSWEA_MULTIMODAL_CONTENT><CONTENT_TYPE>image_url</CONTENT_TYPE>data:image/png;base64,"
+        ) && shipped["model"]["multimodal_regex"].is_string(),
+        "{shipped}"
+    );
+    assert_eq!(told_true, shipped);
+    assert_eq!(text_only, serde_json::json!({"run": {"task": task}}));
 }
 
 /// gemini-cli fits the window it is told with its own compression (agents/RULES.md
