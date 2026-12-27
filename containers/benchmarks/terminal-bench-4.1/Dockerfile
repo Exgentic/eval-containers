@@ -17,7 +17,7 @@ USER root
 LABEL eval.type="benchmark"
 LABEL eval.benchmark.name="terminal-bench-4.1"
 LABEL eval.benchmark.description="Harbor Terminal-Bench 4.1: hard terminal tasks, each graded by its own separate verifier container."
-LABEL eval.benchmark.tasks="41"
+LABEL eval.benchmark.tasks="52"
 LABEL eval.benchmark.env="per-task"
 # Agent internet policy from task.toml [environment].allow_internet (default true).
 # No published v4.1.0 task sets it false: batched-eval-parity and lake-temp-glm set
