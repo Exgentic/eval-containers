@@ -302,12 +302,13 @@ def build_images(task_dir, task, repo, tag, workdir, collect_seq, svc_arts):
             "".join(p + "\n" for p in svc_arts.get(n, [])))
         ep = inspect(base, "{{json .Config.Entrypoint}}") or []
         cmd = inspect(base, "{{json .Config.Cmd}}") or []
+        run_as = inspect(base, "{{json .Config.User}}") or ""
         df = [
             f"FROM {base}",
             "COPY --chmod=755 collect-agent /usr/local/bin/tbench-collect-agent",
             "COPY collect/ /usr/local/share/tbench/collect/",
             f"ENV TBENCH_SERVICE={n}",
-        ] + [
+        ] + ([f"ENV TBENCH_RUN_AS={run_as}"] if run_as not in ("", "0", "root") else []) + [
             # the service's own environment travels with the image (the compose
             # file and the chart carry only what differs), so fixture values
             # from the upstream compose are not duplicated in this repo's compose.yaml

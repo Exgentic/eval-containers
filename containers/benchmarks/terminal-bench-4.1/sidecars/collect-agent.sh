@@ -17,7 +17,17 @@ IO=/sidecar-io
 SVC="${TBENCH_SERVICE:?}"
 D=/usr/local/share/tbench
 if [ ! -d "$IO" ]; then exec "$@"; fi
+# Some runtimes (containerd defaults) hand out ~2^30 open files; programs that close every fd
+# up to the limit (x11vnc, ...) then spin for minutes. Cap at the common 1048576.
+_n="$(ulimit -n 2>/dev/null)"
+case "$_n" in ''|unlimited) ;; *) [ "$_n" -gt 1048576 ] && ulimit -n 1048576 2>/dev/null ;; esac
 
+# The image's own USER (recorded at build time) runs the service; the agent itself
+# stays root so it can reach /sidecar-io.
+if [ -n "${TBENCH_RUN_AS:-}" ] && [ "$(id -u)" = 0 ] && command -v runuser >/dev/null 2>&1; then
+  RUNHOME="$(getent passwd "$TBENCH_RUN_AS" | cut -d: -f6)"
+  set -- runuser -u "$TBENCH_RUN_AS" -- env "HOME=${RUNHOME:-/}" "$@"
+fi
 if command -v setsid >/dev/null 2>&1; then setsid "$@" & else "$@" & fi
 pid=$!
 mkdir -p "$IO" 2>/dev/null
