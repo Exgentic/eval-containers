@@ -142,6 +142,27 @@ RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get upgrade -y
 EOF
     ;;
 esac
+# break-filter-js-from-html installs chromium on python:3.13-slim-bookworm with
+# recommends, which pulls in samba's libraries for printer discovery
+# (chromium-common -> system-config-printer -> python3-smbc -> libsmbclient ->
+# samba-libs -> libldb2). The admission scanner matches samba's critical CVEs
+# against libldb2's own version (2:2.6.2+samba4.17.12, below every samba 4 fix),
+# so even the current bookworm package is blocked and no upgrade clears it.
+# Nothing the task runs needs samba, so purge it last; headless chromium and
+# chromedriver are unaffected. Fail if the base moves or the purge stops applying.
+case "${TASK}" in
+  break-filter-js-from-html)
+    grep -q '^FROM python:3\.13-slim-bookworm$' "${ENVCTX}/Dockerfile" || {
+      echo "[terminal-bench] ${TASK}: base is no longer python:3.13-slim-bookworm; revisit the samba purge" >&2; exit 1; }
+    echo "[terminal-bench] ${TASK}: purging the samba libraries chromium's recommends pull in"
+    cat >> "${ENVCTX}/Dockerfile" <<'EOF'
+RUN dpkg -s libldb2 >/dev/null 2>&1 \
+    && DEBIAN_FRONTEND=noninteractive apt-get purge -y --auto-remove libldb2 \
+    && ! dpkg -l | grep -E '^ii +(libldb2|samba-libs|libsmbclient)[: ]' \
+    && command -v chromium >/dev/null && command -v chromedriver >/dev/null
+EOF
+    ;;
+esac
 docker build -t "${ENVIMG}" "${ENVCTX}"
 
 echo "[terminal-bench] 2/2 overlaying the eval pipeline -> ${IMAGE}"
