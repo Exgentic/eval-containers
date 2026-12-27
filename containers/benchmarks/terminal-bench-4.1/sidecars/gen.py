@@ -348,23 +348,23 @@ def build_images(task_dir, task, repo, tag, workdir, collect_seq, svc_arts):
                 f"ENV {k}={json.dumps(str(v))}"
                 for k, v in (s.get("environment") or {}).items()
             ]
-            if envs:
-                ictx = os.path.join(workdir, f"sc-{n}")
-                os.makedirs(ictx, exist_ok=True)
-                open(os.path.join(ictx, "Dockerfile"), "w").write(
-                    "\n".join([f"FROM {base}"] + envs) + "\n"
+            # always a derived image: the release workflow requires every service image to
+            # carry eval.input-hash, which an unwrapped image would not
+            labels = [
+                'LABEL eval.type="benchmark-sidecar"',
+                f'LABEL eval.benchmark.name="{BENCH}"',
+                f'LABEL eval.sidecar.task="{task}"',
+                f'LABEL eval.sidecar.service="{n}"',
+            ]
+            if os.environ.get("EVAL_INPUT_HASH"):
+                labels.append(
+                    f'LABEL eval.input-hash="{os.environ["EVAL_INPUT_HASH"]}"'
                 )
-                sh(
-                    "docker",
-                    "build",
-                    "--provenance=false",
-                    "--sbom=false",
-                    "-t",
-                    ref,
-                    ictx,
-                )
-            else:
-                sh("docker", "tag", base, ref)
+            ictx = os.path.join(workdir, f"sc-{n}")
+            os.makedirs(ictx, exist_ok=True)
+            with open(os.path.join(ictx, "Dockerfile"), "w") as f:
+                f.write("\n".join([f"FROM {base}"] + envs + labels) + "\n")
+            sh("docker", "build", "--provenance=false", "--sbom=false", "-t", ref, ictx)
             print(f"[sidecars] image: {ref}", flush=True)
             continue
         ctx = os.path.join(workdir, f"sc-{n}")
