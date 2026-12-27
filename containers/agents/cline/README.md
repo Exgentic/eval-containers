@@ -21,6 +21,8 @@ The entrypoint sets the LiteLLM proxy endpoint and API key, then invokes the CLI
 
 When the launch sets `EVAL_MODEL_CONTEXT_WINDOW` ([agents rules 25–26](../../../.agents/agents/RULES.md)), the entrypoint gives cline's OpenAI model info that `contextWindow`, for both modes, and cline truncates by its own rule within it. A model info already in cline's state is kept, and a `contextWindow` already in it is not overridden; where there is none, cline's own default info is written with the window. It sends no reply cap. The derivation is in the `/run.sh` comment in the [Dockerfile](Dockerfile). Unset, nothing changes.
 
+cline takes an OpenAI-compatible model to accept images: its default model info's `supportsImages` is true, so its `read_file` tool sends the model each image it opens. When the launch says whether the model takes images (`EVAL_MODEL_IMAGE_INPUT`), the entrypoint sets `supportsImages` to that in both modes' model info. Told `false`, cline answers a read of an image with "Current model does not support image input" and offers no browser tool, instead of sending an image the model would refuse with HTTP 400. Unset, nothing changes.
+
 ## Version
 
 Pinned to `2.15.0` at image build time. Override with `EVAL_AGENT_VERSION=<version>` at build or run time per [RULES.md](../RULES.md) principle 9.

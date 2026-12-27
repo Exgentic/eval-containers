@@ -38,8 +38,8 @@ reasoningEffort: ""
 # supporting agent sizes its output cap and compaction to fit it (agents rule 26).
 modelContextWindow: ""
 # Whether the model takes image input, "true" or "false"; empty → not known, and
-# every agent sends what it always has. Told "false", an agent with a per-model
-# setting for it declares the model text-only there.
+# every agent sends what it always has. Told, an agent with its own setting for
+# it declares the answer there.
 modelImageInput: ""
 # Env vars for the agent process itself ([{name, value}], e.g.
 # CLAUDE_CODE_MAX_OUTPUT_TOKENS). runnerExtraEnv reaches the runner container

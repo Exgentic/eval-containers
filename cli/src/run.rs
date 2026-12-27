@@ -104,8 +104,8 @@ pub struct RunArgs {
     model_context_window: Option<u64>,
 
     /// Whether the model takes image input, `true` or `false` (maps to
-    /// $EVAL_MODEL_IMAGE_INPUT). Told `false`, an agent with a per-model setting for
-    /// it declares the model text-only. Unset: each agent sends what it always has.
+    /// $EVAL_MODEL_IMAGE_INPUT). An agent with its own setting for it declares the
+    /// answer there. Unset: each agent sends what it always has.
     #[arg(long)]
     model_image_input: Option<bool>,
 

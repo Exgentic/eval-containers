@@ -21,6 +21,8 @@ The entrypoint writes `$XDG_CONFIG_HOME/crush/crush.json` declaring a `eval-cont
 
 The model's `context_window` is `$EVAL_MODEL_CONTEXT_WINDOW` when the launch sets it ([agents rules 25–26](../../../.agents/agents/RULES.md)), and 128000 otherwise. A window under 40,960 fails before the first call; the derivation is in [entrypoint.sh](entrypoint.sh).
 
+crush takes a custom model to accept no images: without `supports_attachments`, its `view` tool answers an image with "This model (…) does not support image data", so it never sees one, on a vision model too. When the launch says whether the model takes images (`EVAL_MODEL_IMAGE_INPUT`), the model's `supports_attachments` is that: told `true`, crush hands the model the images it opens. Unset, the key is left out.
+
 ## Version
 
 Pinned to `0.57.0` at image build time. Override with `EVAL_AGENT_VERSION=<ref>` at build or run time — see [RULES.md](../RULES.md) principle 9.

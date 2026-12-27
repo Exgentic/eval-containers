@@ -26,6 +26,13 @@ keyed by the model id passed to `-m`. `--skip-permissions-unsafe` auto-approves
 tool calls because Docker is the sandbox (rule 10); `-o text` puts the answer on
 stdout (rule 3).
 
+Droid takes a `generic-chat-completion-api` model to accept no images
+(`noImageSupport` is true for that provider unless set) and replaces each image
+it reads with "[Image not shown: this model does not support image inputs]".
+When the launch says whether the model takes images (`EVAL_MODEL_IMAGE_INPUT`),
+the entrypoint sets `noImageSupport` to the opposite: told `true`, droid sends
+the model the images it reads. Unset, the key is left out.
+
 The npm distribution disables droid's self-updater, and the image sets
 `FACTORY_DROID_AUTO_UPDATE_ENABLED=false` as a belt-and-braces guard so the pin
 holds at runtime.

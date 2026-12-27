@@ -15,6 +15,14 @@ if [ "$CW" -lt 40960 ]; then
   echo "crush: EVAL_MODEL_CONTEXT_WINDOW=$CW is too small to hold a reply and a compacted prompt" >&2
   exit 2
 fi
+# EVAL_MODEL_IMAGE_INPUT is the model's supports_attachments, crush's own setting
+# for it (false unless told): told true, crush's view tool hands the model the
+# images it opens; told false, it answers "This model (<id>) does not support
+# image data." Unset, the key is left out.
+ATT=""
+case "${EVAL_MODEL_IMAGE_INPUT:-}" in
+  true|false) ATT=",\"supports_attachments\":$EVAL_MODEL_IMAGE_INPUT" ;;
+esac
 cat > "$XDG_CONFIG_HOME/crush/crush.json" <<CONF
 {
   "\$schema": "https://charm.land/crush.json",
@@ -23,7 +31,7 @@ cat > "$XDG_CONFIG_HOME/crush/crush.json" <<CONF
       "type": "openai-compat",
       "base_url": "${DB}",
       "api_key": "\$OPENAI_API_KEY",
-      "models": [{"id":"${DM}","name":"${DM}","context_window":${CW},"default_max_tokens":8192}]
+      "models": [{"id":"${DM}","name":"${DM}","context_window":${CW},"default_max_tokens":8192${ATT}}]
     }
   },
   "permissions": {
