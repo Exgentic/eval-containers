@@ -59,13 +59,45 @@ for e in tree["tree"]:
         if e.get("mode") == "100755": os.chmod(dest, 0o755)
 PY
 )
+fetch_node() (
+  # node-only images (no git, no python3): same tree-then-raw fetch as fetch_py
+  [ -s /.meta/ca-bundle.crt ] && export NODE_EXTRA_CA_CERTS=/.meta/ca-bundle.crt
+  node - "$repo" "$ref" "$task" <<'JS'
+const fs = require("fs"), path = require("path");
+const [repo, ref, task] = process.argv.slice(2);
+const get = async (u) => {
+  for (let i = 0; ; i++) {
+    try { const r = await fetch(u); if (!r.ok) throw new Error(r.status + " " + u); return Buffer.from(await r.arrayBuffer()); }
+    catch (e) { if (i == 3) throw e; await new Promise(r => setTimeout(r, 5000 * (i + 1))); }
+  }
+};
+(async () => {
+  const tree = JSON.parse(await get(`https://api.github.com/repos/${repo}/git/trees/${ref}:tasks/${task}/solution?recursive=1`));
+  if (tree.truncated) throw new Error("solution tree truncated");
+  fs.mkdirSync("/solution", { recursive: true });
+  for (const e of tree.tree) {
+    const dest = path.join("/solution", e.path);
+    if (e.type === "tree") fs.mkdirSync(dest, { recursive: true });
+    else if (e.type === "blob") {
+      fs.mkdirSync(path.dirname(dest), { recursive: true });
+      fs.writeFileSync(dest, await get(`https://raw.githubusercontent.com/${repo}/${ref}/tasks/${task}/solution/${e.path}`));
+      if (e.mode === "100755") fs.chmodSync(dest, 0o755);
+    }
+  }
+})().catch(e => { console.error(e); process.exit(1); });
+JS
+)
 # git first; an old git in the task image may lack partial-clone support (--filter), so a
-# failed git fetch falls through to the python fetch.
+# failed fetch falls through to python3, then node (some task images have only one of them).
 if command -v git >/dev/null 2>&1 && fetch_git; then :
 else
   rm -rf /solution
   if command -v python3 >/dev/null 2>&1 && fetch_py; then :
-  else echo "solution.sh: could not fetch /solution (need a working git or python3)" >&2; exit 1; fi
+  else
+    rm -rf /solution
+    if command -v node >/dev/null 2>&1 && fetch_node; then :
+    else echo "solution.sh: could not fetch /solution (need a working git, python3 or node)" >&2; exit 1; fi
+  fi
 fi
 
 cd "$(cat /.eval-workdir)"
