@@ -25,6 +25,11 @@
 #   ./deploy/kind/create.sh --cluster eval --namespace my-ns
 #   EVAL_UPSTREAM_CA=./corp-ca.pem OPENAI_API_KEY=... OPENAI_API_BASE=... ./deploy/kind/create.sh
 #
+# It also runs the offline gateway (#753): the repo's gateway image (--gateway,
+# default bifrost) as the eval-gateway Deployment + Service, reading the same
+# eval-secrets. An offline benchmark's runner may reach nothing else, and run.sh
+# points it there (deploy/kind/values-kind.yaml).
+#
 # --output-dir <host-path> bind-mounts a directory on your machine into the node
 # at the /eval-output hostPath (via a kind `extraMounts` config), so eval results
 # land on your host filesystem instead of only inside the node container. run.sh's
@@ -59,8 +64,18 @@ Environment (optional):
                     it to the system roots. Never baked into an image. See the
                     README § 'Private-CA upstreams'.
 
+Offline gateway:
+  The eval-gateway Deployment + Service runs the gateway image, $REGISTRY/
+  models/<gateway>:latest, upstream of eval-secrets. It is an offline
+  benchmark's only way out (deploy/kind/values-kind.yaml, which run.sh layers).
+  The image is loaded from the host when it is there, and pulled otherwise.
+
 Flags:
   --cluster <name>    kind cluster name (default: eval)
+  --gateway <g>       the offline gateway's image (default: bifrost)
+  --registry <r>      its registry (default: ghcr.io/exgentic)
+  --no-probe          skip the upstream probe, for an upstream only the cluster
+                      can reach
   --namespace <ns>    namespace for the Secret (default: the context's default)
   --output-dir <p>    bind-mount this host dir into the node at /eval-output, so
                       eval results land on your host filesystem (not just inside
@@ -78,8 +93,11 @@ EOF
 }
 
 CLUSTER="$CLUSTER_DEFAULT" NAMESPACE="" OUTPUT_DIR="eval-output" DRY_RUN=false RECREATE=false
+GATEWAY="bifrost" REGISTRY="$REGISTRY_DEFAULT" PROBE=true
 while [[ $# -gt 0 ]]; do case "$1" in
   --cluster) CLUSTER="$2"; shift 2;; --namespace) NAMESPACE="$2"; shift 2;;
+  --gateway) GATEWAY="$2"; shift 2;; --registry) REGISTRY="$2"; shift 2;;
+  --no-probe) PROBE=false; shift;;
   --output-dir) OUTPUT_DIR="$2"; shift 2;;
   --recreate) RECREATE=true; shift;;
   --dry-run) DRY_RUN=true; shift;;
@@ -437,6 +455,18 @@ if [[ -n "${EVAL_UPSTREAM_CA:-}" ]]; then
   fi
 fi
 
+# ── 3b. The offline gateway (#753) ────────────────────────────────────────────
+# After the CA, which it mounts when present.
+GATEWAY_REF="$REGISTRY/models/$GATEWAY:latest"
+if $DRY_RUN; then
+  log "[dry-run] apply Deployment + Service eval-gateway ($GATEWAY_REF) in ${NAMESPACE:-default}"
+else
+  log "=== apply the offline gateway eval-gateway ($GATEWAY_REF) in ${NAMESPACE:-default} ==="
+  docker image inspect "$GATEWAY_REF" >/dev/null 2>&1 && kind_reload "$CLUSTER" "$GATEWAY_REF"
+  apply_gateway "$GATEWAY_REF"
+  kube rollout status deployment/eval-gateway --timeout=300s
+fi
+
 # ── 4. Upstream reachability + model report (ephemeral-pod diagnostic) ────────
 # Confirm the gateway's upstream is reachable from the cluster and list the models
 # it offers; if it is not, say whether the host can reach it and point at the
@@ -454,7 +484,7 @@ fi
 # cluster is up, only the upstream is down" (3) apart from "provisioning failed" (1).
 UPSTREAM_UNUSABLE=3
 probe_status=0
-probe_and_report || probe_status=$?
+if $PROBE; then probe_and_report || probe_status=$?; else log "--no-probe: the upstream was not checked"; fi
 
 if [[ "$probe_status" -ne 0 ]]; then
   log "cluster provisioned, but the upstream above is not usable yet — fix it, then"

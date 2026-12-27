@@ -25,12 +25,14 @@ for the one-time cgroup-delegation setup.
 
 | script | what |
 |--------|------|
-| `create.sh` | provision the cluster (if absent) **and** the `eval-secrets` Secret from `OPENAI_API_KEY` + `OPENAI_API_BASE` in the environment. Run once before `run.sh`. |
+| `create.sh` | provision the cluster (if absent), the `eval-secrets` Secret from `OPENAI_API_KEY` + `OPENAI_API_BASE` in the environment, **and** the offline gateway (below). Run once before `run.sh`. |
 | `run.sh`  | build on the host → load into kind → submit **one** eval. `--dataset` (or `--dataset-size N`) → an Indexed Job over the dataset; omit it for a single-`--task` debug run. Errors if the cluster is absent. |
+| `values-kind.yaml` | the chart values `run.sh` layers by default: `eval-gateway` is the offline gateway. |
 | `_lib.sh` | shared defaults (cluster/registry/output) + the `kind_reload` (conditional load) and `job_refs` (image-ref) helpers. |
 
 `create.sh` carries `--cluster <name>` (default `eval`), `--namespace <ns>`,
-`--output-dir <p>` (host dir bind-mounted into the node at `/eval-output` so
+`--gateway <g>` (the offline gateway's image, default `bifrost`), `--registry <r>`,
+`--no-probe` (skip the upstream check), `--output-dir <p>` (host dir bind-mounted into the node at `/eval-output` so
 results land on your host filesystem — default `./eval-output`, created if
 absent; takes effect only at cluster creation, so pair with `--recreate` to
 remount), `--recreate` (delete an existing cluster of this name and rebuild it),
@@ -39,7 +41,8 @@ remount), `--recreate` (delete an existing cluster of this name and rebuild it),
 `run.sh` carries `--cluster <name>` (default `eval`), `--rebuild` (force rebuild
 + reload), `--no-build`, `--no-run` (build only), `--rerun` (delete an existing
 Job first — Jobs are immutable once run), `--output-path <p>` (node dir for
-`/output`, default `/eval-output`), `--watch`, `--dry-run`, and `--help`.
+`/output`, default `/eval-output`), `--values <f>` (an extra values file over
+`values-kind.yaml`), `--watch`, `--dry-run`, and `--help`.
 
 ## Quickstart
 
@@ -66,6 +69,18 @@ on your *host* filesystem — `cat ./eval-output/aime/codex/<model>/<run-id>/0/t
 The bind-mount is fixed at cluster creation; change `--output-dir` on an existing
 cluster by re-running with `--recreate`. Results also remain readable inside the
 node with `docker exec <cluster>-control-plane cat /eval-output/…`.
+
+## Offline benchmarks
+
+A benchmark that declares `EVAL_INTERNET=false` (aime, and most others) runs
+under an egress NetworkPolicy: its runner reaches DNS, the offline gateway and
+its own benchmark's pods, and nothing else (#753). The offline gateway is the
+`eval-gateway` Deployment + Service that `create.sh` runs: the repo's gateway
+image (`--gateway`, default `bifrost`), upstream of `eval-secrets`. `run.sh`
+layers `values-kind.yaml`, which names it, so the quick start above needs
+nothing more. A cluster created before `create.sh` ran the gateway gets it from
+a re-run. Online benchmarks are unchanged: they reach the upstream directly, or
+through a gateway sidecar with `--gateway`.
 
 ## Private-CA upstreams (e.g. a corporate-internal endpoint)
 
@@ -156,6 +171,7 @@ kind version && kubectl version --client && helm version && docker version   # a
 
 - `kind`, `kubectl`, `helm`, `docker`, and the repo CLI (`target/release/eval-containers`, auto-added to PATH) available.
 - An `eval-secrets` Secret (`OPENAI_API_KEY` + `OPENAI_API_BASE`) in the target namespace — the gateway reads it.
+- The `eval-gateway` Deployment + Service in that namespace, for an offline benchmark — `create.sh` runs it.
 - No PVC, no `anyuid` SCC, no Kueue (those are OpenShift concerns). kind ships a
   current Kubernetes, so `completionMode: Indexed` and per-index failure
   isolation (`backoffLimitPerIndex`, which `--retry` sets a retry count on) are

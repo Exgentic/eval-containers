@@ -1,7 +1,8 @@
 # mock
 
-A deterministic agent. It makes one GET at `$OPENAI_BASE_URL/v1/models` to see
-whether the endpoint it was given is reachable, reports `gateway:up|down|unprobed`
+A deterministic agent. It makes one GET at `$OPENAI_BASE_URL/models` to see
+whether the endpoint it was given answers, reports `gateway:up|down|unprobed`
+(`up` only on a 2xx: the edge answers 502 itself when its upstream does not)
 and a fixed answer on stdout, a line on stderr, and exits 0. No model call, no
 state.
 
