@@ -130,7 +130,9 @@ step 1 from a scratch checkout, so a task env can be patched before it builds
 transformers pin of `mteb-leaderboard`, `mteb-retrieve` and `hf-model-inference`
 is lifted to 5.10.4 for CVE-2026-5241, which cluster admission blocks, and the
 frozen `debian:13.0-slim` base of `winning-avg-corewars` and `build-pmars` is
-upgraded to current packages), step 2
+upgraded to current packages; `break-filter-js-from-html` and
+`filter-js-from-html` purge the samba libraries that chromium's recommends pull
+in, since cluster admission blocks their libldb2), step 2
 directly from the builder.
 
 ## Oracle
