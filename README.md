@@ -40,7 +40,8 @@ helm template eval-aime oci://ghcr.io/exgentic/charts/eval \
 ```
 
 `ephemeral=true` says this run's results are disposable — read them from
-`kubectl logs` and let them go with the pod. To keep them, name a volume instead:
+`kubectl logs` and let them go with the pod. The Job and its pod are deleted 15 min
+after the Job ends. To keep the results, name a volume instead:
 `--set outputVolume.persistentVolumeClaim.claimName=<claim>`. The chart refuses to
 run without one of the two rather than silently discarding the results.
 

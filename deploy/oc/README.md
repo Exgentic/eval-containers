@@ -50,6 +50,10 @@ eval-containers report output/                                   # PASS/FAIL, re
 ./oc/run.sh --benchmark aime --agent codex --model azure/gpt-5-mini --task 0 --watch
 ```
 
+`status.sh` and `fetch.sh --sweep-id` read the Jobs, which are deleted 15 min
+after they end. After that, fetch by `--benchmark`/`--agent`/`--model` (every
+run of that combination, not only the sweep's), which reads the PVC alone.
+
 ## Concurrency: with vs without Kueue
 
 The per-example cap inside one run is always the Job's `parallelism`. The question is the cap **across many runs**.
