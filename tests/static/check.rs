@@ -1823,25 +1823,25 @@ fn run_with_stub(
     run_with_stub_env(agent, binary, stub, window, None)
 }
 
-/// `run_with_stub`, with one more variable in the script's environment.
-fn run_with_stub_env(
+/// `run_with_stub`, with more variables in the script's environment.
+fn run_with_stub_env<'a>(
     agent: &str,
     binary: &str,
     stub: &str,
     window: Option<u64>,
-    extra: Option<(&str, &str)>,
+    extra: impl IntoIterator<Item = (&'a str, &'a str)>,
 ) -> std::process::Output {
     run_with_stub_task(agent, binary, stub, window, extra, "t")
 }
 
 /// `run_with_stub_env`, with `task` as the task: the file `$EVAL_TASK_FILE`
 /// names, as the runner hands it over (agents/RULES.md 2).
-fn run_with_stub_task(
+fn run_with_stub_task<'a>(
     agent: &str,
     binary: &str,
     stub: &str,
     window: Option<u64>,
-    extra: Option<(&str, &str)>,
+    extra: impl IntoIterator<Item = (&'a str, &'a str)>,
     task: &str,
 ) -> std::process::Output {
     let dir = repo_root().join("containers/agents").join(agent);
@@ -1922,7 +1922,7 @@ fn run_with_stub_task(
     if let Some(w) = window {
         cmd.env("EVAL_MODEL_CONTEXT_WINDOW", w.to_string());
     }
-    if let Some((k, v)) = extra {
+    for (k, v) in extra {
         cmd.env(k, v);
     }
     let out = cmd.output().expect("run bash");
@@ -2207,7 +2207,7 @@ exec {} "$@""#,
         "node openclaw",
         &stub,
         None,
-        Some(("PATH", &path)),
+        Some(("PATH", path.as_str())),
         &task,
     );
     let _ = fs::remove_dir_all(&bench);
@@ -2967,8 +2967,9 @@ fn codex_runs_as_shipped_when_every_catalog_model_fits() {
 
 /// Told the model takes no images (`EVAL_MODEL_IMAGE_INPUT=false`), an agent with a
 /// per-model setting for it declares the model text-only there: pi's `input` is
-/// ["text"], opencode's `modalities.input` is ["text"], codex (which has no such
-/// setting) turns its view_image tool off, and mini-swe-agent inlines no image.
+/// ["text"], opencode's `modalities.input` is ["text"] (its auto-mode monitor's
+/// too), codex (whose one such setting would replace its whole model catalog)
+/// turns its view_image tool off, and mini-swe-agent inlines no image.
 /// Told true, or not told, each writes exactly what it ships with.
 #[test]
 fn agents_told_a_text_only_model_declare_it() {
@@ -3024,6 +3025,37 @@ fn agents_told_a_text_only_model_declare_it() {
                 );
             }
         }
+    }
+
+    // opencode's auto-mode monitor (EVAL_AGENT_PERMISSIONS=auto) runs on the same
+    // model, so it is declared text-only beside it.
+    let models = |v: &str| {
+        let out = run_with_stub_env(
+            "opencode",
+            "opencode",
+            r#"cat "$HOME/.config/opencode/opencode.json""#,
+            None,
+            [
+                ("EVAL_AGENT_PERMISSIONS", "auto"),
+                ("EVAL_MODEL_IMAGE_INPUT", v),
+            ],
+        );
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        json(&String::from_utf8(out.stdout).unwrap())["provider"]["eval-containers"]["models"]
+            .clone()
+    };
+    let (shipped, text_only) = (models(""), models("false"));
+    for id in ["m", "eval-monitor"] {
+        assert!(shipped[id].get("modalities").is_none(), "{shipped}");
+        assert_eq!(
+            text_only[id]["modalities"],
+            serde_json::json!({"input": ["text"]}),
+            "{text_only}"
+        );
     }
 
     // mini-swe-agent: attach-images.py, with a stand-in for PyYAML's safe_dump.

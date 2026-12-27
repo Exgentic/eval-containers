@@ -26,10 +26,13 @@ I
 RUN cat > /run.sh <<'E' && chmod +x /run.sh
 #!/bin/bash
 # web_search must be the top-level key (codex ignores [tools].web_search);
-# view_image is on by default. codex has no per-model setting for image input and
-# takes a model it doesn't know to accept images, so told the model takes none
-# (EVAL_MODEL_IMAGE_INPUT=false), view_image, its one way to attach an image here,
-# is turned off rather than send the model images it refuses (HTTP 400).
+# view_image is on by default. codex takes a model it doesn't know to accept
+# images; its one per-model setting for that, `input_modalities` in a
+# model_catalog_json, would replace the whole bundled catalog. So told the model
+# takes none (EVAL_MODEL_IMAGE_INPUT=false), view_image, the tool that reads an
+# image file into the request, is turned off rather than send the model images it
+# refuses (HTTP 400). One path stays open: the model can still hand a sub-agent
+# an image in spawn_agent's `items`, and codex sends it.
 # EVAL_MODEL_CONTEXT_WINDOW (agents rules 25-26) is codex's model_context_window
 # (unless told, the model's own; 272k for a model codex doesn't know). codex lowers
 # a told window to the model's own maximum, and keeps its own compaction: at 90%

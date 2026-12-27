@@ -169,15 +169,24 @@ done
 env_probe null >/dev/null || { echo "FAIL runnerExtraEnv: a null caller list does not render"; fail=$((fail + 1)); }
 
 # 4e. whether the model takes images reaches the agent as given, `--set`'s boolean
-# false included, and not at all when unset.
-image_input() { helm template image-input "$CHART" --set benchmark="${names[0]}" --set ephemeral=true \
-  "$@" 2>/dev/null | grep -o 'name: EVAL_MODEL_IMAGE_INPUT, value: "[^"]*"' | sed 's/.*value: "\(.*\)"/\1/'; }
+# false included, not at all when unset, and anything but true or false refuses
+# to render.
+image_input() { helm template image-input "$CHART" --set benchmark="${names[0]}" --set ephemeral=true "$@" 2>&1; }
 for given in "--set=modelImageInput=false false" "--set-string=modelImageInput=false false" \
   "--set=modelImageInput=true true" "--set-string=modelImageInput= " "--set=ephemeral=true "; do
   flag=${given% *} want=${given##* }
-  got=$(image_input "$flag")
+  if ! out=$(image_input "$flag"); then
+    echo "FAIL modelImageInput: $flag does not render: $out"; fail=$((fail + 1)); continue
+  fi
+  got=$(printf '%s\n' "$out" | grep -o 'name: EVAL_MODEL_IMAGE_INPUT, value: "[^"]*"' | sed 's/.*value: "\(.*\)"/\1/')
   [ "$got" = "$want" ] ||
     { echo "FAIL modelImageInput: $flag rendered EVAL_MODEL_IMAGE_INPUT=\"$got\", not \"$want\""; fail=$((fail + 1)); }
+done
+for flag in --set=modelImageInput=0 --set-string=modelImageInput=False --set-string=modelImageInput=yes; do
+  case "$(image_input "$flag")" in
+    *"modelImageInput must be true or false"*) ;;
+    *) echo "FAIL modelImageInput: $flag rendered instead of being refused"; fail=$((fail + 1)) ;;
+  esac
 done
 
 # 5. the pod backstop must track --timeout, not a fixed constant: a larger

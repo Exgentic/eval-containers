@@ -244,8 +244,12 @@ spec:
             {{- end }}
             {{- /* `if`, not `with`: `--set modelImageInput=false` arrives as a boolean,
                    which `with` would drop. Only when set, so a run directory recorded
-                   before it still resumes. */}}
+                   before it still resumes. Anything but true or false is refused here,
+                   before the runner records it and run-agent refuses it. */}}
             {{- if and (not (kindIs "invalid" $v.modelImageInput)) (ne (toString $v.modelImageInput) "") }}
+            {{- if not (has (toString $v.modelImageInput) (list "true" "false")) }}
+            {{- fail (printf "modelImageInput must be true or false, got %q" (toString $v.modelImageInput)) }}
+            {{- end }}
             - { name: EVAL_MODEL_IMAGE_INPUT, value: {{ toString $v.modelImageInput | quote }} }
             {{- end }}
             {{- with $v.agentEnv }}
