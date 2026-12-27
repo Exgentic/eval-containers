@@ -29,24 +29,32 @@ if command -v git >/dev/null 2>&1; then
   rm -rf "$tmp"
 elif command -v python3 >/dev/null 2>&1; then
   python3 - "$repo" "$ref" "$task" <<'PY'
-import json, os, ssl, sys, urllib.request
+import json, os, ssl, sys, time, urllib.request
 repo, ref, task = sys.argv[1:]
 # Task envs often ship no CA store; build.sh bakes one at /.meta/ca-bundle.crt (root-only,
 # readable here because the oracle runs as root).
 cafile = next((p for p in ("/etc/ssl/certs/ca-certificates.crt", "/.meta/ca-bundle.crt")
     if os.path.exists(p) and os.path.getsize(p) > 0), None)
 ctx = ssl.create_default_context(cafile=cafile)
-def get(u): return urllib.request.urlopen(u, context=ctx).read()
-def walk(path, dest):
-    url = f"https://api.github.com/repos/{repo}/contents/{path}?ref={ref}"
-    for e in json.loads(get(url)):
-        p = os.path.join(dest, e["name"])
-        if e["type"] == "dir":
-            os.makedirs(p, exist_ok=True); walk(e["path"], p)
-        else:
-            open(p, "wb").write(get(e["download_url"]))
+def get(u):
+    for i in range(4):
+        try: return urllib.request.urlopen(u, context=ctx).read()
+        except Exception:
+            if i == 3: raise
+            time.sleep(5 * (i + 1))
+# ONE api.github.com call (the recursive tree of solution/), then raw.githubusercontent.com
+# per file. Walking contents/ dir by dir spends one API call per directory against the
+# unauthenticated 60/h/IP limit, which shared CI runners exhaust (HTTP 403).
+tree = json.loads(get(f"https://api.github.com/repos/{repo}/git/trees/{ref}:tasks/{task}/solution?recursive=1"))
+assert not tree.get("truncated"), "solution tree truncated"
 os.makedirs("/solution", exist_ok=True)
-walk(f"tasks/{task}/solution", "/solution")
+for e in tree["tree"]:
+    dest = os.path.join("/solution", e["path"])
+    if e["type"] == "tree": os.makedirs(dest, exist_ok=True)
+    elif e["type"] == "blob":
+        os.makedirs(os.path.dirname(dest), exist_ok=True)
+        open(dest, "wb").write(get(f"https://raw.githubusercontent.com/{repo}/{ref}/tasks/{task}/solution/{e['path']}"))
+        if e.get("mode") == "100755": os.chmod(dest, 0o755)
 PY
 else
   echo "solution.sh: need git or python3 to fetch /solution" >&2; exit 1
