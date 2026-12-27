@@ -110,6 +110,13 @@ if [ -n "${EVAL_MODEL_CONTEXT_WINDOW:-}" ]; then
   CTX=$EVAL_MODEL_CONTEXT_WINDOW
   CAP=$(( CAP < CTX / 4 ? CAP : CTX / 4 ))
 fi
+# Told the model takes no images (EVAL_MODEL_IMAGE_INPUT=false), the model's
+# `modalities.input` is ["text"], so opencode answers a read of an image with "this
+# model does not support image input" instead of sending one the model would refuse
+# (HTTP 400). Otherwise it is left out, and opencode takes a custom model to accept
+# images.
+MODALITIES=""
+[ "${EVAL_MODEL_IMAGE_INPUT:-}" = false ] && MODALITIES=',"modalities":{"input":["text"]}'
 # EVAL_AGENT_PERMISSIONS=auto turns on opencode's auto-mode monitor (agents rule 10a):
 # the plugin reviews every action opencode's own rules would allow, with a model it
 # is given by name. That model is declared beside the run's own, on the same
@@ -117,13 +124,13 @@ fi
 # pins them to the run's model.
 MONITOR_MODEL_JSON="" PLUGIN_JSON=""
 if [ "${EVAL_AGENT_PERMISSIONS:-}" = "auto" ]; then
-  MONITOR_MODEL_JSON=",\"eval-monitor\":{\"name\":\"Auto-mode monitor\",\"limit\":{\"context\":${CTX},\"output\":${CAP}}}"
+  MONITOR_MODEL_JSON=",\"eval-monitor\":{\"name\":\"Auto-mode monitor\",\"limit\":{\"context\":${CTX},\"output\":${CAP}}${MODALITIES}}"
   PLUGIN_JSON=",\"plugins\":[{\"package\":\"/opt/agent/node/lib/node_modules/@mellena1/opencode-auto-mode\",\"options\":{\"model\":{\"id\":\"eval-monitor\",\"providerID\":\"eval-containers\"}}}]"
 fi
 # `websearch` is denied: with no search provider configured, opencode asks the
 # user to pick one, and an unattended run fails on the question (exit 1).
 cat > "$HOME/.config/opencode/opencode.json" <<CONF
-{"\$schema":"https://opencode.ai/config.json","model":"eval-containers/${MODEL:-default}","small_model":"eval-containers/${MODEL:-default}","disabled_providers":["anthropic","openai"],"shell":"/opt/agent/bin/bash","compaction":{"background":false},"provider":{"eval-containers":{"npm":"@ai-sdk/openai-compatible","name":"Eval Containers LiteLLM Proxy","options":{"baseURL":"${OPENAI_BASE_URL:-http://model:4000/v1}","apiKey":"${OPENAI_API_KEY:-sk-proxy}"},"models":{"${MODEL:-default}":{"name":"Eval Containers Proxy Model","limit":{"context":${CTX},"output":${CAP}}}${MONITOR_MODEL_JSON}}}}${MCP_JSON}${PLUGIN_JSON},"permission":{"edit":"allow","bash":"allow","webfetch":"allow","external_directory":"allow","websearch":"deny"}}
+{"\$schema":"https://opencode.ai/config.json","model":"eval-containers/${MODEL:-default}","small_model":"eval-containers/${MODEL:-default}","disabled_providers":["anthropic","openai"],"shell":"/opt/agent/bin/bash","compaction":{"background":false},"provider":{"eval-containers":{"npm":"@ai-sdk/openai-compatible","name":"Eval Containers LiteLLM Proxy","options":{"baseURL":"${OPENAI_BASE_URL:-http://model:4000/v1}","apiKey":"${OPENAI_API_KEY:-sk-proxy}"},"models":{"${MODEL:-default}":{"name":"Eval Containers Proxy Model","limit":{"context":${CTX},"output":${CAP}}${MODALITIES}}${MONITOR_MODEL_JSON}}}}${MCP_JSON}${PLUGIN_JSON},"permission":{"edit":"allow","bash":"allow","webfetch":"allow","external_directory":"allow","websearch":"deny"}}
 CONF
 export OPENAI_API_KEY="${OPENAI_API_KEY:-sk-proxy}"
 export ANTHROPIC_API_KEY="${ANTHROPIC_API_KEY:-sk-proxy}"

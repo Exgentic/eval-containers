@@ -56,6 +56,9 @@ services:
       EVAL_AGENT_REASONING_EFFORT: ${EVAL_AGENT_REASONING_EFFORT:-}
       # Optional; the model's context window in tokens (empty → agent's own).
       EVAL_MODEL_CONTEXT_WINDOW: ${EVAL_MODEL_CONTEXT_WINDOW:-}
+      # Optional; whether the model takes images, true or false (unset → not
+      # known). Passed only when the shell sets it, as EVAL_IDLE_TIMEOUT.
+      EVAL_MODEL_IMAGE_INPUT:
       # EVAL_AGENT_NETNS stays unset, which outside a Kubernetes pod is off: the
       # agent's network here is `internal: true` already (benchmarks rule 24d),
       # so it shares the runner's. A pod has no such network, so there run-agent

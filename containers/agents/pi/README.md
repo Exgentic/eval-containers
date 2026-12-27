@@ -31,7 +31,10 @@ custom model is 16384, and a reasoning model that spends that thinking cuts its
 reply short. The model's `input` is `["text", "image"]`: pi takes a custom model
 without it as text-only and replaces every image its `read` tool returns with
 "(tool image omitted: model does not support images)", which leaves it blind on
-OSWorld's screenshots and SWE-bench Multimodal's images. A pi extension, `bash-timeout.js`, loaded with `-e`, gives a bash
+OSWorld's screenshots and SWE-bench Multimodal's images. When the launch says the
+model takes no images (`EVAL_MODEL_IMAGE_INPUT=false`), `input` is `["text"]`, and
+that placeholder is what the model gets instead of an image it would refuse with
+HTTP 400; `true` or unset leaves `input` as above. A pi extension, `bash-timeout.js`, loaded with `-e`, gives a bash
 call the model starts without a positive timeout one of 600 s: pi's bash tool has
 no default, so a command that never returns (a watch-mode test runner, a
 deadlocked script) otherwise holds the task until `EVAL_TIMEOUT` (#744). The bash

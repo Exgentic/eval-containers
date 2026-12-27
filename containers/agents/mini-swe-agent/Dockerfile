@@ -28,7 +28,9 @@ I
 # absolute path as a data URL, in the tag mini's multimodal_regex expands into
 # an image_url part — the way SWE-agent runs SWE-bench Multimodal — and sets
 # that regex. Keyed on the file existing, never on the benchmark
-# (agents/RULES.md rule 4).
+# (agents/RULES.md rule 4). Told the model takes no images
+# (EVAL_MODEL_IMAGE_INPUT=false), none is inlined: the task reaches the model as
+# written, paths and all, rather than with images the model refuses (HTTP 400).
 RUN cat > /opt/agent/attach-images.py <<'P'
 import base64, mimetypes, os, re, sys, yaml
 
@@ -47,7 +49,9 @@ def attach(m):
     return (f"{path} <MSWEA_MULTIMODAL_CONTENT><CONTENT_TYPE>image_url</CONTENT_TYPE>"
             f"data:{mime};base64,{data}</MSWEA_MULTIMODAL_CONTENT>")
 
-out = re.sub(r"/[^\s)\]\"'<>]+\.(?:png|jpe?g|gif|webp)\b", attach, task, flags=re.I)
+out = task
+if os.environ.get("EVAL_MODEL_IMAGE_INPUT") != "false":
+    out = re.sub(r"/[^\s)\]\"'<>]+\.(?:png|jpe?g|gif|webp)\b", attach, task, flags=re.I)
 config = {"run": {"task": out}}
 if found:
     regex = r"(?s)<MSWEA_MULTIMODAL_CONTENT><CONTENT_TYPE>(.+?)</CONTENT_TYPE>(.+?)</MSWEA_MULTIMODAL_CONTENT>"
@@ -77,7 +81,8 @@ export MSWEA_GLOBAL_CONFIG_DIR=/tmp/mini-swe-agent
 # The task is a config file (attach-images.py), so --task is left off. A task
 # that names image files gets them as images, not paths: mini sends an image
 # only inside its multimodal tag, and only with multimodal_regex set (off by
-# default).
+# default). Told the model takes none (EVAL_MODEL_IMAGE_INPUT=false), it gets the
+# paths.
 # environment.timeout=180: mini SIGKILLs a command after 30s by default, which
 # kills ordinary builds and test runs part-way (go build of helm or kgateway
 # takes longer), leaves their temp files behind, and pushes the model into

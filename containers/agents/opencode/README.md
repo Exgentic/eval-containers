@@ -32,6 +32,8 @@ It then runs `opencode run --standalone --model "eval-containers/$MODEL" < "$EVA
 
 opencode's reply cap is raised from its own 32000 to `$OPENCODE_MAX_OUTPUT_TOKENS` (128000 unless set), as the model's `limit.output`, because a reply cut at the cap three times running ends the run. When the launch sets `EVAL_MODEL_CONTEXT_WINDOW` ([agents rules 25–26](../../../.agents/agents/RULES.md)), the cap becomes min(that, window/4) and the window is the model's `limit.context`, which opencode compacts by. Told a window, opencode compacts ahead of it, which 1.x never did. Unset, `limit.context` is 0, a window opencode does not know: it compacts only when the provider rejects a call as too long. The derivation is in the `/run.sh` comment in the [Dockerfile](Dockerfile).
 
+opencode takes a custom model to accept images, and sends the model each image its `read` tool opens. When the launch says the model takes none (`EVAL_MODEL_IMAGE_INPUT=false`), the model's `modalities.input` is `["text"]`: opencode then answers such a read with "this model does not support image input" instead of sending an image the model would refuse with HTTP 400. `true` or unset leaves the config as it was.
+
 The x64 image ships opencode's baseline build, which runs on any x64 CPU; the package would otherwise pick the build for the machine that built the image.
 
 ## Version
