@@ -87,8 +87,27 @@ const get = async (u) => {
 })().catch(e => { console.error(e); process.exit(1); });
 JS
 )
+fetch_curl() (
+  # curl-only images (no git, python3 or node): the same tree-then-raw fetch, parsing the
+  # pretty-printed tree JSON with awk
+  ca=; [ -s /etc/ssl/certs/ca-certificates.crt ] || { [ -s /.meta/ca-bundle.crt ] && ca=/.meta/ca-bundle.crt; }
+  c() { curl -fsSL --retry 4 --retry-delay 5 ${ca:+--cacert "$ca"} "$@"; }
+  list="$(c "https://api.github.com/repos/$repo/git/trees/$ref:tasks/$task/solution?recursive=1")" &&
+  ! printf '%s' "$list" | grep -q '"truncated": true' &&
+  mkdir -p /solution &&
+  printf '%s\n' "$list" | awk '/^ *"path":/ { p=$0; sub(/^ *"path": *"/, "", p); sub(/",? *$/, "", p) }
+                              /^ *"type": *"tree"/ { print "d " p }
+                              /^ *"type": *"blob"/ { print "f " p }' |
+  while IFS= read -r line; do
+    kind="${line%% *}"; rel="${line#* }"
+    if [ "$kind" = d ]; then mkdir -p "/solution/$rel"
+    else mkdir -p "$(dirname "/solution/$rel")" &&
+      c -o "/solution/$rel" "https://raw.githubusercontent.com/$repo/$ref/tasks/$task/solution/$rel" || exit 1
+    fi
+  done && [ -n "$(ls -A /solution)" ]
+)
 # git first; an old git in the task image may lack partial-clone support (--filter), so a
-# failed fetch falls through to python3, then node (some task images have only one of them).
+# failed fetch falls through to python3, node, then curl (task images ship only some of them).
 if command -v git >/dev/null 2>&1 && fetch_git; then :
 else
   rm -rf /solution
@@ -96,7 +115,11 @@ else
   else
     rm -rf /solution
     if command -v node >/dev/null 2>&1 && fetch_node; then :
-    else echo "solution.sh: could not fetch /solution (need a working git, python3 or node)" >&2; exit 1; fi
+    else
+      rm -rf /solution
+      if command -v curl >/dev/null 2>&1 && fetch_curl; then :
+      else echo "solution.sh: could not fetch /solution (need a working git, python3, node or curl)" >&2; exit 1; fi
+    fi
   fi
 fi
 
