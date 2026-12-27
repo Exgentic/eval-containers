@@ -3387,7 +3387,8 @@ else cat "$HOME/.cline/data/globalState.json"; fi"#;
 
     // cline, told only this, writes its own default info, with no window (which
     // it takes as 128000) and no temperature (an info's 0 would send none, where
-    // shipped sends 0); told a window too, the info carries both.
+    // shipped sends 0); told a window too, the info is the window's, temperature
+    // 0 included, with the answer.
     let s = config("cline", "cline", cline, None, Some("false"));
     let default = |images: bool| {
         json!({"maxTokens": -1, "supportsImages": images, "supportsPromptCache": false,
@@ -3398,6 +3399,7 @@ else cat "$HOME/.cline/data/globalState.json"; fi"#;
     let s = config("cline", "cline", cline, Some(131_072), Some("false"));
     let mut both = default(false);
     both["contextWindow"] = json!(131_072);
+    both["temperature"] = json!(0);
     assert_eq!(s["actModeOpenAiModelInfo"], both, "{s}");
     assert_eq!(s["planModeOpenAiModelInfo"], both, "{s}");
     // qwen keeps both in its one generationConfig.
@@ -3653,8 +3655,8 @@ else cat "$HOME/.cline/data/globalState.json"; fi"#;
             s[mode],
             serde_json::json!({"maxTokens": -1, "contextWindow": 131_072, "supportsImages": true,
                 "supportsPromptCache": false, "isR1FormatRequired": false,
-                "inputPrice": 0, "outputPrice": 0}),
-            "{mode}: cline's default info, less its temperature, with the real window"
+                "inputPrice": 0, "outputPrice": 0, "temperature": 0}),
+            "{mode}: cline's default info with the real window"
         );
     }
     let stub = r#"if [ "$1" = auth ]; then
