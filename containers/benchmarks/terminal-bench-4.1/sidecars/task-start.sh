@@ -1,3 +1,4 @@
+# shellcheck shell=bash
 # Runner side of a multi-service task, sourced by /entrypoint.sh as root before the
 # pipeline starts. Everything it reads is in /.meta, written by sidecars/gen.py from
 # upstream's docker-compose.yaml; a task without services has none of those files.
@@ -15,7 +16,8 @@
 
 if [ -f /.meta/main-env ]; then set -a; . /.meta/main-env; set +a; fi
 if [ -s /.meta/agent-env-names ]; then
-  export EVAL_AGENT_ENV="${EVAL_AGENT_ENV:+$EVAL_AGENT_ENV }$(cat /.meta/agent-env-names)"
+  _names="$(cat /.meta/agent-env-names)"
+  export EVAL_AGENT_ENV="${EVAL_AGENT_ENV:+$EVAL_AGENT_ENV }$_names"
 fi
 
 # Service names resolve to this pod's loopback on k8s (hostAliases). Where they resolve

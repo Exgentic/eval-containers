@@ -16,6 +16,7 @@ file (and task.toml's [[verifier.collect]] / artifacts), never hand-copied:
 Standard library only; `docker compose config` normalises the upstream compose file.
 Design: see the README ("Multi-service tasks").
 """
+
 import json
 import math
 import os
@@ -24,6 +25,7 @@ import shlex
 import subprocess
 import sys
 import tempfile
+
 import tomllib
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -56,9 +58,25 @@ def compose_config(task_dir):
         # `config` accepts a main that upstream leaves to that base.
         open(ov, "w").write("services:\n  main:\n    image: tbench-main\n")
         out = subprocess.run(
-            ["docker", "compose", "-f", src, "-f", ov, "--project-directory", env_dir,
-             "-p", "tb", "config", "--format", "json"],
-            check=True, capture_output=True, text=True).stdout
+            [
+                "docker",
+                "compose",
+                "-f",
+                src,
+                "-f",
+                ov,
+                "--project-directory",
+                env_dir,
+                "-p",
+                "tb",
+                "config",
+                "--format",
+                "json",
+            ],
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout
     return json.loads(out)["services"]
 
 
@@ -93,8 +111,12 @@ def probe_of(hc):
     start = seconds(hc.get("start_period"), 0)
     # Compose: failures during start_period do not count, then `retries` do.
     threshold = max(1, math.ceil(start / period) + retries)
-    return {"command": cmd, "periodSeconds": period, "timeoutSeconds": timeout,
-            "failureThreshold": threshold}
+    return {
+        "command": cmd,
+        "periodSeconds": period,
+        "timeoutSeconds": timeout,
+        "failureThreshold": threshold,
+    }
 
 
 def ports_of(svc):
@@ -102,7 +124,13 @@ def ports_of(svc):
     for p in svc.get("expose") or []:
         ports.append(int(str(p).split("/")[0]))
     for p in svc.get("ports") or []:
-        ports.append(int(p["target"] if isinstance(p, dict) else str(p).split(":")[-1].split("/")[0]))
+        ports.append(
+            int(
+                p["target"]
+                if isinstance(p, dict)
+                else str(p).split(":")[-1].split("/")[0]
+            )
+        )
     hc = (svc.get("healthcheck") or {}).get("test") or []
     for m in re.finditer(r"(?:localhost|127\.0\.0\.1):(\d+)", " ".join(map(str, hc))):
         ports.append(int(m.group(1)))
@@ -153,13 +181,17 @@ def build_profile(task_dir, task):
     main, svcs = split_services(task_dir)
     if not svcs:
         return None
-    completed = {d for s in [main] + [v for _, v in svcs]
-                 for d, c in deps_of(s).items() if c.get("condition") == "service_completed_successfully"}
+    completed = {
+        d
+        for s in [main] + [v for _, v in svcs]
+        for d, c in deps_of(s).items()
+        if c.get("condition") == "service_completed_successfully"
+    }
     names = [n for n, _ in svcs]
     seen_ports = {}
     services = {}
     forward = []
-    netns = (main.get("network_mode") or "")
+    netns = main.get("network_mode") or ""
     netns_target = netns.split(":", 1)[1] if netns.startswith("service:") else None
     for n, s in svcs:
         if s.get("network_mode") and s["network_mode"] != "default":
@@ -169,7 +201,9 @@ def build_profile(task_dir, task):
             if p in RESERVED_PORTS:
                 die(f"{task}/{n}: port {p} is the pod's {RESERVED_PORTS[p]}")
             if p in seen_ports and seen_ports[p] != n:
-                die(f"{task}: {n} and {seen_ports[p]} both use port {p}; one pod shares a network namespace")
+                die(
+                    f"{task}: {n} and {seen_ports[p]} both use port {p}; one pod shares a network namespace"
+                )
             seen_ports[p] = n
         after_main = MAIN in deps_of(s)
         entry = {
@@ -180,8 +214,10 @@ def build_profile(task_dir, task):
             "afterMain": after_main,
             # `config` re-escapes `$` as `$$`; k8s takes the literal
             "args": [str(a).replace("$$", "$") for a in (s.get("command") or [])],
-            "env": [{"name": k, "value": str(v).replace("$$", "$")}
-                    for k, v in (s.get("environment") or {}).items()],
+            "env": [
+                {"name": k, "value": str(v).replace("$$", "$")}
+                for k, v in (s.get("environment") or {}).items()
+            ],
             "ports": ports,
             "probe": None if n in completed else probe_of(s.get("healthcheck")),
             "dependsOn": sorted(d for d in deps_of(s) if d in names),
@@ -217,8 +253,13 @@ def main_meta(task_dir, task, prof):
     for n, s in prof["services"].items():
         if s["kind"] == "sidecar" and s["afterMain"]:
             waits += [{"host": n, "port": p} for p in s["ports"][:1]]
-    return {"env": env, "hidden": hidden, "healthcheck": main.get("healthcheck"),
-            "capAdd": main.get("cap_add") or [], "wait": waits}
+    return {
+        "env": env,
+        "hidden": hidden,
+        "healthcheck": main.get("healthcheck"),
+        "capAdd": main.get("cap_add") or [],
+        "wait": waits,
+    }
 
 
 # ------------------------------------------------------------ task.toml: collect
@@ -238,7 +279,13 @@ def collect_plan(task_toml, services):
             continue  # build.sh's own service-less path (git diff patch), unchanged
         if svc != MAIN and svc not in services:
             die(f"collect names unknown service {svc!r}")
-        seq.append({"service": svc, "command": c["command"], "timeout": int(c.get("timeout_sec", 60))})
+        seq.append(
+            {
+                "service": svc,
+                "command": c["command"],
+                "timeout": int(c.get("timeout_sec", 60)),
+            }
+        )
     arts = {}
     for a in t.get("artifacts", []):
         if isinstance(a, dict) and a.get("service") not in (None, MAIN):
@@ -256,8 +303,12 @@ def sh(*args, **kw):
 
 
 def inspect(img, fmt):
-    out = subprocess.run(["docker", "image", "inspect", "--format", fmt, img],
-                         check=True, capture_output=True, text=True).stdout.strip()
+    out = subprocess.run(
+        ["docker", "image", "inspect", "--format", fmt, img],
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
     return json.loads(out)
 
 
@@ -271,8 +322,16 @@ def build_images(task_dir, task, repo, tag, workdir, collect_seq, svc_arts):
         base = f"localhost/tbench4-sc-base:{task}--{n}"
         if s.get("build"):
             b = s["build"]
-            args = ["docker", "build", "--provenance=false", "--sbom=false", "-t", base,
-                    "-f", os.path.join(b["context"], b.get("dockerfile") or "Dockerfile")]
+            args = [
+                "docker",
+                "build",
+                "--provenance=false",
+                "--sbom=false",
+                "-t",
+                base,
+                "-f",
+                os.path.join(b["context"], b.get("dockerfile") or "Dockerfile"),
+            ]
             for k, v in (b.get("args") or {}).items():
                 args += ["--build-arg", f"{k}={v}"]
             if b.get("target"):
@@ -285,42 +344,79 @@ def build_images(task_dir, task, repo, tag, workdir, collect_seq, svc_arts):
             die(f"{task}/{n}: neither build nor image")
         if n in completed:
             # run-to-completion (seeder): no collect agent, the image as built
-            sh("docker", "tag", base, ref)
+            envs = [
+                f"ENV {k}={json.dumps(str(v))}"
+                for k, v in (s.get("environment") or {}).items()
+            ]
+            if envs:
+                ictx = os.path.join(workdir, f"sc-{n}")
+                os.makedirs(ictx, exist_ok=True)
+                open(os.path.join(ictx, "Dockerfile"), "w").write(
+                    "\n".join([f"FROM {base}"] + envs) + "\n"
+                )
+                sh(
+                    "docker",
+                    "build",
+                    "--provenance=false",
+                    "--sbom=false",
+                    "-t",
+                    ref,
+                    ictx,
+                )
+            else:
+                sh("docker", "tag", base, ref)
             print(f"[sidecars] image: {ref}", flush=True)
             continue
         ctx = os.path.join(workdir, f"sc-{n}")
         os.makedirs(os.path.join(ctx, "collect"), exist_ok=True)
         for src, dst in (("collect-agent.sh", "collect-agent"),):
-            with open(os.path.join(HERE, src), "rb") as f, open(os.path.join(ctx, dst), "wb") as g:
+            with (
+                open(os.path.join(HERE, src), "rb") as f,
+                open(os.path.join(ctx, dst), "wb") as g,
+            ):
                 g.write(f.read())
         idx = 0
         for i, c in enumerate(collect_seq):
             if c["service"] == n:
-                open(os.path.join(ctx, "collect", f"{i}.sh"), "w").write(c["command"] + "\n")
+                open(os.path.join(ctx, "collect", f"{i}.sh"), "w").write(
+                    c["command"] + "\n"
+                )
                 idx += 1
         open(os.path.join(ctx, "collect", "artifacts"), "w").write(
-            "".join(p + "\n" for p in svc_arts.get(n, [])))
+            "".join(p + "\n" for p in svc_arts.get(n, []))
+        )
         ep = inspect(base, "{{json .Config.Entrypoint}}") or []
         cmd = inspect(base, "{{json .Config.Cmd}}") or []
         run_as = inspect(base, "{{json .Config.User}}") or ""
-        df = [
-            f"FROM {base}",
-            "COPY --chmod=755 collect-agent /usr/local/bin/tbench-collect-agent",
-            "COPY collect/ /usr/local/share/tbench/collect/",
-            f"ENV TBENCH_SERVICE={n}",
-        ] + ([f"ENV TBENCH_RUN_AS={run_as}"] if run_as not in ("", "0", "root") else []) + [
-            # the service's own environment travels with the image (the compose
-            # file and the chart carry only what differs), so fixture values
-            # from the upstream compose are not duplicated in this repo's compose.yaml
-            f"ENV {k}={json.dumps(str(v))}" for k, v in (s.get("environment") or {}).items()
-        ] + [
-            "ENTRYPOINT " + json.dumps(["/usr/local/bin/tbench-collect-agent"] + ep),
-            "CMD " + json.dumps(cmd),
-            f'LABEL eval.type="benchmark-sidecar"',
-            f'LABEL eval.benchmark.name="{BENCH}"',
-            f'LABEL eval.sidecar.task="{task}"',
-            f'LABEL eval.sidecar.service="{n}"',
-        ]
+        df = (
+            [
+                f"FROM {base}",
+                "COPY --chmod=755 collect-agent /usr/local/bin/tbench-collect-agent",
+                "COPY collect/ /usr/local/share/tbench/collect/",
+                f"ENV TBENCH_SERVICE={n}",
+            ]
+            + (
+                [f"ENV TBENCH_RUN_AS={run_as}"]
+                if run_as not in ("", "0", "root")
+                else []
+            )
+            + [
+                # the service's own environment travels with the image (the compose
+                # file and the chart carry only what differs), so fixture values
+                # from the upstream compose are not duplicated in this repo's compose.yaml
+                f"ENV {k}={json.dumps(str(v))}"
+                for k, v in (s.get("environment") or {}).items()
+            ]
+            + [
+                "ENTRYPOINT "
+                + json.dumps(["/usr/local/bin/tbench-collect-agent"] + ep),
+                "CMD " + json.dumps(cmd),
+                'LABEL eval.type="benchmark-sidecar"',
+                f'LABEL eval.benchmark.name="{BENCH}"',
+                f'LABEL eval.sidecar.task="{task}"',
+                f'LABEL eval.sidecar.service="{n}"',
+            ]
+        )
         if os.environ.get("EVAL_INPUT_HASH"):
             df.append(f'LABEL eval.input-hash="{os.environ["EVAL_INPUT_HASH"]}"')
         open(os.path.join(ctx, "Dockerfile"), "w").write("\n".join(df) + "\n")
@@ -338,23 +434,36 @@ def write_meta(task_dir, task, env_image, meta):
     envf = dict(mm["env"])
     envf.update(mm["hidden"])
     open(os.path.join(meta, "main-env"), "w").write(
-        "".join(f"{k}={shlex.quote(v)}\n" for k, v in envf.items()))
+        "".join(f"{k}={shlex.quote(v)}\n" for k, v in envf.items())
+    )
     open(os.path.join(meta, "agent-env-names"), "w").write(" ".join(mm["env"]) + "\n")
     ep = inspect(env_image, "{{json .Config.Entrypoint}}") or []
     if ep:
-        open(os.path.join(meta, "main-entrypoint"), "w").write(" ".join(shlex.quote(a) for a in ep) + "\n")
-        open(os.path.join(meta, "main-entrypoint-user"), "w").write(MAIN_ENTRYPOINT_USER.get(task, "root") + "\n")
+        open(os.path.join(meta, "main-entrypoint"), "w").write(
+            " ".join(shlex.quote(a) for a in ep) + "\n"
+        )
+        open(os.path.join(meta, "main-entrypoint-user"), "w").write(
+            MAIN_ENTRYPOINT_USER.get(task, "root") + "\n"
+        )
     hc = mm["healthcheck"]
     if hc and hc.get("test") and hc["test"][0] != "NONE":
         t = hc["test"]
-        cmd = t[1].replace("$$", "$") if t[0] == "CMD-SHELL" else " ".join(shlex.quote(a) for a in t[1:])
+        cmd = (
+            t[1].replace("$$", "$")
+            if t[0] == "CMD-SHELL"
+            else " ".join(shlex.quote(a) for a in t[1:])
+        )
         open(os.path.join(meta, "main-healthcheck"), "w").write(cmd + "\n")
         open(os.path.join(meta, "main-health-params"), "w").write(
             f"{int(seconds(hc.get('interval'), 30))} {int(hc.get('retries') or 3)} "
-            f"{int(seconds(hc.get('start_period'), 0))}\n")
-    open(os.path.join(meta, "wait"), "w").write("".join(f"{w['host']} {w['port']}\n" for w in mm["wait"]))
+            f"{int(seconds(hc.get('start_period'), 0))}\n"
+        )
+    open(os.path.join(meta, "wait"), "w").write(
+        "".join(f"{w['host']} {w['port']}\n" for w in mm["wait"])
+    )
     open(os.path.join(meta, "forward"), "w").write(
-        "".join(f"{f['host']} {f['port']}\n" for f in prof["forward"]))
+        "".join(f"{f['host']} {f['port']}\n" for f in prof["forward"])
+    )
     # --- collect (task-collect.sh): a sequence of runner-local and sidecar steps
     steps = []
     local_dir = os.path.join(meta, "collect.d")
@@ -368,9 +477,14 @@ def write_meta(task_dir, task, env_image, meta):
     open(os.path.join(meta, "collect.seq"), "w").write("".join(s + "\n" for s in steps))
     open(os.path.join(meta, "pack.svc"), "w").write("".join(s + "\n" for s in arts))
     stoppable = [n for n, s in prof["services"].items() if s["kind"] == "sidecar"]
-    open(os.path.join(meta, "stop.svc"), "w").write("".join(s + "\n" for s in stoppable))
+    open(os.path.join(meta, "stop.svc"), "w").write(
+        "".join(s + "\n" for s in stoppable)
+    )
     for f in ("task-start.sh", "task-collect.sh"):
-        with open(os.path.join(HERE, f), "rb") as a, open(os.path.join(meta, f), "wb") as b:
+        with (
+            open(os.path.join(HERE, f), "rb") as a,
+            open(os.path.join(meta, f), "wb") as b,
+        ):
             b.write(a.read())
     return prof, seq, arts
 
@@ -386,7 +500,15 @@ def yaml_dump(v, ind=0):
             return "{}"
         out = []
         for k, x in v.items():
-            if isinstance(x, dict) and x or (isinstance(x, list) and x and any(isinstance(i, (dict, list)) for i in x)):
+            if (
+                isinstance(x, dict)
+                and x
+                or (
+                    isinstance(x, list)
+                    and x
+                    and any(isinstance(i, (dict, list)) for i in x)
+                )
+            ):
                 out.append(f"{pad}{k}:\n{yaml_dump(x, ind + 1)}")
             else:
                 out.append(f"{pad}{k}: {yaml_dump(x, ind + 1)}")
@@ -413,15 +535,15 @@ def compose_service(task, name, s, raw):
         "profiles": [task],
         "networks": {"internal": {"aliases": [name]}},
         "volumes": ["sidecar-io:/sidecar-io"],
-        "deploy": {"resources": {"limits": {"cpus": str(s.get("cpus", 2)), "memory": "4G"}}},
+        "deploy": {
+            "resources": {"limits": {"cpus": str(s.get("cpus", 2)), "memory": "4G"}}
+        },
     }
     if s["kind"] == "sidecar":
         svc["user"] = "0"
     if raw.get("command"):
         svc["command"] = [str(a) for a in raw["command"]]
-    if raw.get("environment") and s["kind"] != "sidecar":
-        # (a long-running service's image carries its environment, see build_images)
-        svc["environment"] = {k: str(v) for k, v in raw["environment"].items()}
+    # (the service's image carries its environment, see build_images)
     if raw.get("healthcheck") and not s["afterMain"]:
         # (not for a service that depends on `main`: it is healthy only once the runner's
         # entrypoint has started the server, so `up --wait` would wait for ever; the runner
@@ -458,7 +580,9 @@ def render(tasks_root, tasks):
         _, svcs = split_services(td)
         raw = dict(svcs)
         seq, arts = collect_plan(os.path.join(td, "task.toml"), prof["services"])
-        prof["collects"] = [{"service": c["service"], "timeout": c["timeout"]} for c in seq]
+        prof["collects"] = [
+            {"service": c["service"], "timeout": c["timeout"]} for c in seq
+        ]
         prof["artifactServices"] = sorted(arts)
         chart[task] = prof
         for n, s in prof["services"].items():
@@ -475,7 +599,11 @@ def splice(path, begin, end, body):
 
 
 def cmd_render(tasks_root):
-    tasks = [l.strip() for l in open(os.path.join(HERE, "tasks.txt")) if l.strip() and not l.startswith("#")]
+    tasks = [
+        ln.strip()
+        for ln in open(os.path.join(HERE, "tasks.txt"))
+        if ln.strip() and not ln.startswith("#")
+    ]
     chart, gen = render(tasks_root, tasks)
     bench = os.path.dirname(HERE)
     cp = os.path.join(bench, "..", "_chart", "pod-sidecars", f"{BENCH}.json")
@@ -483,20 +611,36 @@ def cmd_render(tasks_root):
     open(cp, "w").write(json.dumps(chart, indent=2, sort_keys=True) + "\n")
     comp = os.path.join(bench, "compose.yaml")
     svc_body = yaml_dump({"services": gen}, 0)
-    splice(comp, "# >>> generated sidecar services (sidecars/gen.py render)",
-           "# <<< generated sidecar services", "\n".join(svc_body.split("\n")[1:]))
-    deps = {f"{t}--{n}": {"condition": s_cond(chart[t]["services"][n], chart[t]["services"]),
-                          "required": False}
-            for t in chart for n, s in chart[t]["services"].items() if not s["afterMain"]
-            }
-    splice(comp, "# >>> generated runner depends_on (sidecars/gen.py render)",
-           "# <<< generated runner depends_on",
-           "\n".join("      " + l for l in yaml_dump(deps, 0).split("\n")))
-    print(f"[sidecars] wrote {os.path.relpath(cp)} and compose.yaml ({len(gen)} services, {len(chart)} tasks)")
+    splice(
+        comp,
+        "# >>> generated sidecar services (sidecars/gen.py render)",
+        "# <<< generated sidecar services",
+        "\n".join(svc_body.split("\n")[1:]),
+    )
+    deps = {
+        f"{t}--{n}": {
+            "condition": s_cond(chart[t]["services"][n], chart[t]["services"]),
+            "required": False,
+        }
+        for t in chart
+        for n, s in chart[t]["services"].items()
+        if not s["afterMain"]
+    }
+    splice(
+        comp,
+        "# >>> generated runner depends_on (sidecars/gen.py render)",
+        "# <<< generated runner depends_on",
+        "\n".join("      " + ln for ln in yaml_dump(deps, 0).split("\n")),
+    )
+    print(
+        f"[sidecars] wrote {os.path.relpath(cp)} and compose.yaml ({len(gen)} services, {len(chart)} tasks)"
+    )
 
 
 def s_cond(s, services):
-    return "service_completed_successfully" if s["kind"] == "init" else "service_healthy"
+    return (
+        "service_completed_successfully" if s["kind"] == "init" else "service_healthy"
+    )
 
 
 def cmd_build(argv):

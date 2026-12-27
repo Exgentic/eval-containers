@@ -1,3 +1,4 @@
+# shellcheck shell=bash
 # Runner side of collection, sourced by /grade.sh (root) for a task with services.
 # Reproduces Harbor's separate-verifier hand-off for them: run the declared
 # [[verifier.collect]] commands where upstream ran them (in `main`, or in the named

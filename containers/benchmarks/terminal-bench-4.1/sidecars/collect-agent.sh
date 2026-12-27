@@ -19,7 +19,9 @@ D=/usr/local/share/tbench
 if [ ! -d "$IO" ]; then exec "$@"; fi
 # Some runtimes (containerd defaults) hand out ~2^30 open files; programs that close every fd
 # up to the limit (x11vnc, ...) then spin for minutes. Cap at the common 1048576.
+# shellcheck disable=SC3045
 _n="$(ulimit -n 2>/dev/null)"
+# shellcheck disable=SC3045
 case "$_n" in ''|unlimited) ;; *) [ "$_n" -gt 1048576 ] && ulimit -n 1048576 2>/dev/null ;; esac
 
 # The image's own USER (recorded at build time) runs the service; the agent itself
