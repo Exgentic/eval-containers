@@ -1,7 +1,7 @@
 # Terminal-Bench 4.1 (Harbor) — per-task resources come from upstream's
 # tasks/<task>/task.toml [environment] block at v4.1.0 (build.sh's REF), taken as
-# the MAXIMUM over the 52 published tasks (excluded.txt drops the 3 GPU and 11
-# multi-service tasks): one chart value serves every task, and an OOM kill
+# the MAXIMUM over the published tasks (excluded.txt drops only the 3 GPU tasks and the
+# ones still held back): one chart value serves every task, and an OOM kill
 # during the agent phase grades as reward 0, indistinguishable from a wrong answer.
 #
 #   cpus        2 (35) · 4 (11) · 8 (4)                       -> 8
@@ -44,3 +44,23 @@ resources:
     cpu: '8'
     memory: 16Gi
     ephemeral-storage: 50Gi
+# Multi-service tasks (11 of them: databases, Kafka, mock customer APIs, a browser
+# workstation). Each service runs as a container of the task's own pod, so a run gets
+# its own copy and nothing leaks between runs; see README "Multi-service tasks". The
+# runner's limits above are for `main`; each service gets the default below. Sized from
+# what the heaviest of them needs (the JVM broker, the databases, the two browsers).
+podSidecars:
+  enabled: true
+  resources:
+    requests: { cpu: 100m, memory: 256Mi, ephemeral-storage: 1Gi }
+    limits:   { cpu: '2',  memory: 4Gi,   ephemeral-storage: 10Gi }
+  resourcesByService:
+    mysql-db: { limits: { memory: 8Gi } }
+    postgres-db: { limits: { memory: 8Gi } }
+    kafka: { limits: { memory: 4Gi } }
+# SYS_PTRACE for kv-live-surgery's gold solution (root, in the runner): the task
+# hot-swaps a running server with ptrace. Added only where the platform's
+# allowedCapabilities admits it; an agent (uid 1002) gets no capability either way and
+# traces the server, which the task entrypoint starts as that same uid.
+taskCapabilities:
+  kv-live-surgery: [SYS_PTRACE]

@@ -1,0 +1,13 @@
+# Tasks whose upstream docker-compose.yaml declares services besides `main`.
+# `sidecars/regen.sh` derives the committed pod-sidecars JSON and compose.yaml blocks from them.
+ctr-optimization
+cumulative-layout-shift
+freight-dispatch-shift
+heat-pump-warranty
+intrastat-meldung
+kv-live-surgery
+legacy-utility-triage
+live-database-cutover
+medical-claims-processing
+nextjs-performance
+payments-pipeline-fix

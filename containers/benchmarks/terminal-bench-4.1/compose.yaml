@@ -13,8 +13,92 @@ services:
         condition: service_healthy
       verifier:
         condition: service_started
+      # This task's services, if it has any (profile = the task id; `required: false`
+      # so a task without them does not need them defined). Generated from upstream's
+      # docker-compose.yaml by sidecars/gen.py; see README "Multi-service tasks".
+      # >>> generated runner depends_on (sidecars/gen.py render)
+      ctr-optimization--api:
+        condition: "service_healthy"
+        required: false
+      cumulative-layout-shift--barber-shop-data-backend:
+        condition: "service_healthy"
+        required: false
+      freight-dispatch-shift--event-feed:
+        condition: "service_healthy"
+        required: false
+      heat-pump-warranty--asset-ledger:
+        condition: "service_healthy"
+        required: false
+      heat-pump-warranty--compliance-ledger:
+        condition: "service_healthy"
+        required: false
+      heat-pump-warranty--document-vault:
+        condition: "service_healthy"
+        required: false
+      heat-pump-warranty--returns-ledger:
+        condition: "service_healthy"
+        required: false
+      heat-pump-warranty--warranty-inbox:
+        condition: "service_healthy"
+        required: false
+      heat-pump-warranty--warranty-portal:
+        condition: "service_healthy"
+        required: false
+      intrastat-meldung--idev:
+        condition: "service_healthy"
+        required: false
+      intrastat-meldung--compliance-hub:
+        condition: "service_healthy"
+        required: false
+      intrastat-meldung--dms:
+        condition: "service_healthy"
+        required: false
+      intrastat-meldung--odoo:
+        condition: "service_healthy"
+        required: false
+      intrastat-meldung--services:
+        condition: "service_healthy"
+        required: false
+      legacy-utility-triage--legacy-app:
+        condition: "service_healthy"
+        required: false
+      legacy-utility-triage--legacy-workstation:
+        condition: "service_healthy"
+        required: false
+      live-database-cutover--mysql-db:
+        condition: "service_healthy"
+        required: false
+      live-database-cutover--customer:
+        condition: "service_healthy"
+        required: false
+      live-database-cutover--postgres-db:
+        condition: "service_healthy"
+        required: false
+      live-database-cutover--redis:
+        condition: "service_healthy"
+        required: false
+      medical-claims-processing--playwright-mcp:
+        condition: "service_healthy"
+        required: false
+      medical-claims-processing--workspace:
+        condition: "service_healthy"
+        required: false
+      nextjs-performance--warehouse-api:
+        condition: "service_healthy"
+        required: false
+      payments-pipeline-fix--customer:
+        condition: "service_healthy"
+        required: false
+      payments-pipeline-fix--kafka:
+        condition: "service_healthy"
+        required: false
+      payments-pipeline-fix--seeder:
+        condition: "service_completed_successfully"
+        required: false
+# <<< generated runner depends_on
     volumes:
       - verifier-io:/verifier-io
+      - sidecar-io:/sidecar-io
     image: ${EVAL_REGISTRY:-ghcr.io/exgentic}/evals/terminal-bench-4.1-${EVAL_TASK_ID:?}--${EVAL_AGENT:-claude-code}:latest
     environment:
       BENCHMARK: terminal-bench-4.1
@@ -25,9 +109,11 @@ services:
     # the runner on `internal` only; here — and ONLY here — we add `upstream` so
     # the agent gets egress, mirroring the gateway. Credentials still live only
     # on the gateway (runner holds sk-proxy, rule 8), so egress leaks no key.
+    # `main` is what the services (and upstream's compose files) call the task container.
     networks:
-      - internal
-      - upstream
+      internal:
+        aliases: [main]
+      upstream: {}
     # Rule 10 / 24e — matches the chart preset (8 CPU / 16Gi): the MAXIMUM each
     # published task.toml [environment] declares across the published tasks. Storage (up to 50Gi) is k8s-only.
     deploy:
@@ -58,9 +144,548 @@ services:
           cpus: "8"
           memory: 16G
 
+  # --- This task's services (profile = task id: `COMPOSE_PROFILES=<task>`, set by the
+  # CLI per task). Each is the compose service from upstream's environment/
+  # docker-compose.yaml, with the build replaced by the image build.sh makes of it.
+  # >>> generated sidecar services (sidecars/gen.py render)
+  ctr-optimization--api:
+    image: "${EVAL_REGISTRY:-ghcr.io/exgentic}/evals/terminal-bench-4.1-ctr-optimization--api:latest"
+    profiles: ["ctr-optimization"]
+    networks:
+      internal:
+        aliases: ["api"]
+    volumes: ["sidecar-io:/sidecar-io"]
+    deploy:
+      resources:
+        limits:
+          cpus: "2"
+          memory: "4G"
+    user: "0"
+    healthcheck:
+      test: ["CMD", "curl", "-sf", "http://localhost:5000/healthz"]
+      timeout: "5s"
+      interval: "2s"
+      retries: 30
+      start_period: "30s"
+  cumulative-layout-shift--barber-shop-data-backend:
+    image: "${EVAL_REGISTRY:-ghcr.io/exgentic}/evals/terminal-bench-4.1-cumulative-layout-shift--barber-shop-data-backend:latest"
+    profiles: ["cumulative-layout-shift"]
+    networks:
+      internal:
+        aliases: ["barber-shop-data-backend"]
+    volumes: ["sidecar-io:/sidecar-io"]
+    deploy:
+      resources:
+        limits:
+          cpus: "2"
+          memory: "4G"
+    user: "0"
+    healthcheck:
+      test: ["CMD", "curl", "-sf", "http://localhost:3001/"]
+      timeout: "5s"
+      interval: "2s"
+      retries: 15
+      start_period: "10s"
+  freight-dispatch-shift--event-feed:
+    image: "${EVAL_REGISTRY:-ghcr.io/exgentic}/evals/terminal-bench-4.1-freight-dispatch-shift--event-feed:latest"
+    profiles: ["freight-dispatch-shift"]
+    networks:
+      internal:
+        aliases: ["event-feed"]
+    volumes: ["sidecar-io:/sidecar-io"]
+    deploy:
+      resources:
+        limits:
+          cpus: "2"
+          memory: "4G"
+    user: "0"
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8080/health', timeout=2).read()"]
+      timeout: "5s"
+      interval: "3s"
+      retries: 20
+      start_period: "5s"
+  heat-pump-warranty--asset-ledger:
+    image: "${EVAL_REGISTRY:-ghcr.io/exgentic}/evals/terminal-bench-4.1-heat-pump-warranty--asset-ledger:latest"
+    profiles: ["heat-pump-warranty"]
+    networks:
+      internal:
+        aliases: ["asset-ledger"]
+    volumes: ["sidecar-io:/sidecar-io"]
+    deploy:
+      resources:
+        limits:
+          cpus: "2"
+          memory: "4G"
+    user: "0"
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8001/health', timeout=2).read()"]
+      timeout: "5s"
+      interval: "3s"
+      retries: 30
+      start_period: "5s"
+  heat-pump-warranty--compliance-ledger:
+    image: "${EVAL_REGISTRY:-ghcr.io/exgentic}/evals/terminal-bench-4.1-heat-pump-warranty--compliance-ledger:latest"
+    profiles: ["heat-pump-warranty"]
+    networks:
+      internal:
+        aliases: ["compliance-ledger"]
+    volumes: ["sidecar-io:/sidecar-io"]
+    deploy:
+      resources:
+        limits:
+          cpus: "2"
+          memory: "4G"
+    user: "0"
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8004/health', timeout=2).read()"]
+      timeout: "5s"
+      interval: "3s"
+      retries: 30
+      start_period: "5s"
+  heat-pump-warranty--document-vault:
+    image: "${EVAL_REGISTRY:-ghcr.io/exgentic}/evals/terminal-bench-4.1-heat-pump-warranty--document-vault:latest"
+    profiles: ["heat-pump-warranty"]
+    networks:
+      internal:
+        aliases: ["document-vault"]
+    volumes: ["sidecar-io:/sidecar-io"]
+    deploy:
+      resources:
+        limits:
+          cpus: "2"
+          memory: "4G"
+    user: "0"
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8002/health', timeout=2).read()"]
+      timeout: "5s"
+      interval: "3s"
+      retries: 30
+      start_period: "5s"
+  heat-pump-warranty--returns-ledger:
+    image: "${EVAL_REGISTRY:-ghcr.io/exgentic}/evals/terminal-bench-4.1-heat-pump-warranty--returns-ledger:latest"
+    profiles: ["heat-pump-warranty"]
+    networks:
+      internal:
+        aliases: ["returns-ledger"]
+    volumes: ["sidecar-io:/sidecar-io"]
+    deploy:
+      resources:
+        limits:
+          cpus: "2"
+          memory: "4G"
+    user: "0"
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8003/health', timeout=2).read()"]
+      timeout: "5s"
+      interval: "3s"
+      retries: 30
+      start_period: "5s"
+  heat-pump-warranty--warranty-inbox:
+    image: "${EVAL_REGISTRY:-ghcr.io/exgentic}/evals/terminal-bench-4.1-heat-pump-warranty--warranty-inbox:latest"
+    profiles: ["heat-pump-warranty"]
+    networks:
+      internal:
+        aliases: ["warranty-inbox"]
+    volumes: ["sidecar-io:/sidecar-io"]
+    deploy:
+      resources:
+        limits:
+          cpus: "2"
+          memory: "4G"
+    user: "0"
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8005/health', timeout=2).read()"]
+      timeout: "5s"
+      interval: "3s"
+      retries: 30
+      start_period: "5s"
+  heat-pump-warranty--warranty-portal:
+    image: "${EVAL_REGISTRY:-ghcr.io/exgentic}/evals/terminal-bench-4.1-heat-pump-warranty--warranty-portal:latest"
+    profiles: ["heat-pump-warranty"]
+    networks:
+      internal:
+        aliases: ["warranty-portal"]
+    volumes: ["sidecar-io:/sidecar-io"]
+    deploy:
+      resources:
+        limits:
+          cpus: "2"
+          memory: "4G"
+    user: "0"
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health', timeout=2).read()"]
+      timeout: "5s"
+      interval: "3s"
+      retries: 30
+      start_period: "5s"
+  intrastat-meldung--idev:
+    image: "${EVAL_REGISTRY:-ghcr.io/exgentic}/evals/terminal-bench-4.1-intrastat-meldung--idev:latest"
+    profiles: ["intrastat-meldung"]
+    networks:
+      internal:
+        aliases: ["idev"]
+    volumes: ["sidecar-io:/sidecar-io"]
+    deploy:
+      resources:
+        limits:
+          cpus: "2"
+          memory: "4G"
+    user: "0"
+    command: ["python", "/app/intrastat_server.py", "idev"]
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:18082/health"]
+      timeout: "5s"
+      interval: "3s"
+      retries: 30
+      start_period: "5s"
+  intrastat-meldung--compliance-hub:
+    image: "${EVAL_REGISTRY:-ghcr.io/exgentic}/evals/terminal-bench-4.1-intrastat-meldung--compliance-hub:latest"
+    profiles: ["intrastat-meldung"]
+    networks:
+      internal:
+        aliases: ["compliance-hub"]
+    volumes: ["sidecar-io:/sidecar-io"]
+    deploy:
+      resources:
+        limits:
+          cpus: "2"
+          memory: "4G"
+    user: "0"
+    command: ["python", "/app/intrastat_server.py", "compliance-hub"]
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:18081/health"]
+      timeout: "5s"
+      interval: "3s"
+      retries: 30
+      start_period: "5s"
+    depends_on:
+      intrastat-meldung--idev:
+        condition: "service_healthy"
+  intrastat-meldung--dms:
+    image: "${EVAL_REGISTRY:-ghcr.io/exgentic}/evals/terminal-bench-4.1-intrastat-meldung--dms:latest"
+    profiles: ["intrastat-meldung"]
+    networks:
+      internal:
+        aliases: ["dms"]
+    volumes: ["sidecar-io:/sidecar-io"]
+    deploy:
+      resources:
+        limits:
+          cpus: "2"
+          memory: "4G"
+    user: "0"
+    command: ["python", "/app/intrastat_server.py", "dms"]
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:18084/health"]
+      timeout: "5s"
+      interval: "3s"
+      retries: 30
+      start_period: "5s"
+  intrastat-meldung--odoo:
+    image: "${EVAL_REGISTRY:-ghcr.io/exgentic}/evals/terminal-bench-4.1-intrastat-meldung--odoo:latest"
+    profiles: ["intrastat-meldung"]
+    networks:
+      internal:
+        aliases: ["odoo"]
+    volumes: ["sidecar-io:/sidecar-io"]
+    deploy:
+      resources:
+        limits:
+          cpus: "2"
+          memory: "4G"
+    user: "0"
+    command: ["python", "/app/intrastat_server.py", "odoo"]
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:18080/health"]
+      timeout: "5s"
+      interval: "3s"
+      retries: 30
+      start_period: "5s"
+  intrastat-meldung--services:
+    image: "${EVAL_REGISTRY:-ghcr.io/exgentic}/evals/terminal-bench-4.1-intrastat-meldung--services:latest"
+    profiles: ["intrastat-meldung"]
+    networks:
+      internal:
+        aliases: ["services"]
+    volumes: ["sidecar-io:/sidecar-io"]
+    deploy:
+      resources:
+        limits:
+          cpus: "2"
+          memory: "4G"
+    user: "0"
+    command: ["python", "/app/intrastat_server.py", "services"]
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:18083/health"]
+      timeout: "5s"
+      interval: "3s"
+      retries: 30
+      start_period: "5s"
+  kv-live-surgery--loadgen:
+    image: "${EVAL_REGISTRY:-ghcr.io/exgentic}/evals/terminal-bench-4.1-kv-live-surgery--loadgen:latest"
+    profiles: ["kv-live-surgery"]
+    networks:
+      internal:
+        aliases: ["loadgen"]
+    volumes: ["sidecar-io:/sidecar-io"]
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: "4G"
+    user: "0"
+  legacy-utility-triage--legacy-app:
+    image: "${EVAL_REGISTRY:-ghcr.io/exgentic}/evals/terminal-bench-4.1-legacy-utility-triage--legacy-app:latest"
+    profiles: ["legacy-utility-triage"]
+    networks:
+      internal:
+        aliases: ["legacy-app"]
+    volumes: ["sidecar-io:/sidecar-io"]
+    deploy:
+      resources:
+        limits:
+          cpus: "2"
+          memory: "4G"
+    user: "0"
+    healthcheck:
+      test: ["CMD-SHELL", "for p in 8000 18077; do python3 -c \"import urllib.request; urllib.request.urlopen('http://localhost:$$p/health', timeout=2).read()\" 2>/dev/null && exit 0; done; exit 1"]
+      timeout: "5s"
+      interval: "3s"
+      retries: 30
+      start_period: "5s"
+  legacy-utility-triage--legacy-workstation:
+    image: "${EVAL_REGISTRY:-ghcr.io/exgentic}/evals/terminal-bench-4.1-legacy-utility-triage--legacy-workstation:latest"
+    profiles: ["legacy-utility-triage"]
+    networks:
+      internal:
+        aliases: ["legacy-workstation"]
+    volumes: ["sidecar-io:/sidecar-io"]
+    deploy:
+      resources:
+        limits:
+          cpus: "2"
+          memory: "4G"
+    user: "0"
+    healthcheck:
+      test: ["CMD-SHELL", "for p in 5900 18078; do banner=$$(timeout 3 sh -c \"nc 127.0.0.1 $$p | head -c 3\"); [ \"$$banner\" = RFB ] && exit 0; done; exit 1"]
+      timeout: "5s"
+      interval: "3s"
+      retries: 30
+      start_period: "10s"
+    shm_size: "1073741824"
+    depends_on:
+      legacy-utility-triage--legacy-app:
+        condition: "service_healthy"
+  live-database-cutover--mysql-db:
+    image: "${EVAL_REGISTRY:-ghcr.io/exgentic}/evals/terminal-bench-4.1-live-database-cutover--mysql-db:latest"
+    profiles: ["live-database-cutover"]
+    networks:
+      internal:
+        aliases: ["mysql-db"]
+    volumes: ["sidecar-io:/sidecar-io"]
+    deploy:
+      resources:
+        limits:
+          cpus: "2"
+          memory: "4G"
+    user: "0"
+    command: ["mysqld", "--server-id=1", "--log-bin=mysql-bin", "--binlog-format=ROW", "--binlog-row-image=FULL", "--binlog-row-metadata=FULL", "--gtid-mode=ON", "--enforce-gtid-consistency=ON", "--max-connections=200"]
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-uroot", "-proot_pw"]
+      timeout: "5s"
+      interval: "5s"
+      retries: 60
+      start_period: "1m0s"
+  live-database-cutover--customer:
+    image: "${EVAL_REGISTRY:-ghcr.io/exgentic}/evals/terminal-bench-4.1-live-database-cutover--customer:latest"
+    profiles: ["live-database-cutover"]
+    networks:
+      internal:
+        aliases: ["customer"]
+    volumes: ["sidecar-io:/sidecar-io"]
+    deploy:
+      resources:
+        limits:
+          cpus: "2"
+          memory: "4G"
+    user: "0"
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request,sys; urllib.request.urlopen('http://localhost:9000/health',timeout=2)"]
+      timeout: "5s"
+      interval: "2s"
+      retries: 30
+      start_period: "10s"
+    depends_on:
+      live-database-cutover--mysql-db:
+        condition: "service_healthy"
+  live-database-cutover--postgres-db:
+    image: "${EVAL_REGISTRY:-ghcr.io/exgentic}/evals/terminal-bench-4.1-live-database-cutover--postgres-db:latest"
+    profiles: ["live-database-cutover"]
+    networks:
+      internal:
+        aliases: ["postgres-db"]
+    volumes: ["sidecar-io:/sidecar-io"]
+    deploy:
+      resources:
+        limits:
+          cpus: "2"
+          memory: "4G"
+    user: "0"
+    command: ["postgres", "-c", "max_connections=200", "-c", "shared_buffers=256MB"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U app -d shop"]
+      timeout: "5s"
+      interval: "3s"
+      retries: 30
+      start_period: "10s"
+  live-database-cutover--redis:
+    image: "${EVAL_REGISTRY:-ghcr.io/exgentic}/evals/terminal-bench-4.1-live-database-cutover--redis:latest"
+    profiles: ["live-database-cutover"]
+    networks:
+      internal:
+        aliases: ["redis"]
+    volumes: ["sidecar-io:/sidecar-io"]
+    deploy:
+      resources:
+        limits:
+          cpus: "2"
+          memory: "4G"
+    user: "0"
+    command: ["redis-server", "--appendonly", "no", "--save", ""]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      timeout: "3s"
+      interval: "2s"
+      retries: 30
+      start_period: "5s"
+  medical-claims-processing--playwright-mcp:
+    image: "${EVAL_REGISTRY:-ghcr.io/exgentic}/evals/terminal-bench-4.1-medical-claims-processing--playwright-mcp:latest"
+    profiles: ["medical-claims-processing"]
+    networks:
+      internal:
+        aliases: ["playwright-mcp"]
+    volumes: ["sidecar-io:/sidecar-io"]
+    deploy:
+      resources:
+        limits:
+          cpus: "2"
+          memory: "4G"
+    user: "0"
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://localhost:9222/json/version > /dev/null && (curl -sf -o /dev/null --max-time 2 http://localhost:3080/sse || [ $$? -eq 28 ])"]
+      timeout: "10s"
+      interval: "5s"
+      retries: 20
+      start_period: "15s"
+    shm_size: "1073741824"
+  medical-claims-processing--workspace:
+    image: "${EVAL_REGISTRY:-ghcr.io/exgentic}/evals/terminal-bench-4.1-medical-claims-processing--workspace:latest"
+    profiles: ["medical-claims-processing"]
+    networks:
+      internal:
+        aliases: ["workspace"]
+    volumes: ["sidecar-io:/sidecar-io"]
+    deploy:
+      resources:
+        limits:
+          cpus: "2"
+          memory: "4G"
+    user: "0"
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:18073/api/cases"]
+      timeout: "5s"
+      interval: "3s"
+      retries: 20
+      start_period: "15s"
+  nextjs-performance--warehouse-api:
+    image: "${EVAL_REGISTRY:-ghcr.io/exgentic}/evals/terminal-bench-4.1-nextjs-performance--warehouse-api:latest"
+    profiles: ["nextjs-performance"]
+    networks:
+      internal:
+        aliases: ["warehouse-api"]
+    volumes: ["sidecar-io:/sidecar-io"]
+    deploy:
+      resources:
+        limits:
+          cpus: "2"
+          memory: "4G"
+    user: "0"
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4100/__health').then((r)=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      timeout: "5s"
+      interval: "5s"
+      retries: 12
+      start_period: "30s"
+  payments-pipeline-fix--customer:
+    image: "${EVAL_REGISTRY:-ghcr.io/exgentic}/evals/terminal-bench-4.1-payments-pipeline-fix--customer:latest"
+    profiles: ["payments-pipeline-fix"]
+    networks:
+      internal:
+        aliases: ["customer"]
+    volumes: ["sidecar-io:/sidecar-io"]
+    deploy:
+      resources:
+        limits:
+          cpus: "2"
+          memory: "4G"
+    user: "0"
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request,sys; urllib.request.urlopen('http://localhost:9000/health',timeout=2)"]
+      timeout: "5s"
+      interval: "2s"
+      retries: 30
+      start_period: "10s"
+  payments-pipeline-fix--kafka:
+    image: "${EVAL_REGISTRY:-ghcr.io/exgentic}/evals/terminal-bench-4.1-payments-pipeline-fix--kafka:latest"
+    profiles: ["payments-pipeline-fix"]
+    networks:
+      internal:
+        aliases: ["kafka"]
+    volumes: ["sidecar-io:/sidecar-io"]
+    deploy:
+      resources:
+        limits:
+          cpus: "2"
+          memory: "4G"
+    user: "0"
+    healthcheck:
+      test: ["CMD-SHELL", "nc -z localhost 9092 || exit 1"]
+      timeout: "5s"
+      interval: "3s"
+      retries: 30
+      start_period: "20s"
+  payments-pipeline-fix--seeder:
+    image: "${EVAL_REGISTRY:-ghcr.io/exgentic}/evals/terminal-bench-4.1-payments-pipeline-fix--seeder:latest"
+    profiles: ["payments-pipeline-fix"]
+    networks:
+      internal:
+        aliases: ["seeder"]
+    volumes: ["sidecar-io:/sidecar-io"]
+    deploy:
+      resources:
+        limits:
+          cpus: "2"
+          memory: "4G"
+    environment:
+      HISTORY_TXNS: "1200000"
+      HISTORY_USERS: "16000"
+      KAFKA_BROKERS: "kafka:9092"
+      KAFKA_PARTITIONS: "4"
+      KAFKA_TOPIC: "transactions"
+      SEED_HMAC_SECRET: "tb3-seed-hmac-6020c41f9731c2bb015688e2ff95ddbe"
+    restart: "no"
+    depends_on:
+      payments-pipeline-fix--kafka:
+        condition: "service_healthy"
+# <<< generated sidecar services
+
 networks:
   verifier-egress:
     internal: ${EVAL_VERIFIER_OFFLINE:-false}
 
 volumes:
   verifier-io: {}
+  # Collection requests/answers between /grade.sh and the service containers; root-only
+  # in the runner, like verifier-io.
+  sidecar-io: {}
