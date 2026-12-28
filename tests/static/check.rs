@@ -1127,13 +1127,14 @@ fn agent_env_filter_forwards_service_urls_and_refuses_gateway_names() {
     }
     let run = |name: &str| {
         let script = format!("{block}\nprintf '%s\\n' \"${{forward[@]}}\"");
-        std::process::Command::new("bash")
-            .arg("-c")
-            .arg(script)
-            .env("EVAL_AGENT_ENV", name)
-            .env(name, "v")
-            .output()
-            .expect("run bash")
+        // (a refused name is never read, so its value is not set: PATH=v would stop
+        // `bash` being found, LD_PRELOAD=v would break the child)
+        let mut cmd = std::process::Command::new("bash");
+        cmd.arg("-c").arg(script).env("EVAL_AGENT_ENV", name);
+        if !matches!(name, "PATH" | "LD_PRELOAD") {
+            cmd.env(name, "v");
+        }
+        cmd.output().expect("run bash")
     };
     for ok in [
         "CUSTOMER_BASE",
