@@ -1169,6 +1169,103 @@ fn agent_env_filter_forwards_service_urls_and_refuses_gateway_names() {
     }
 }
 
+/// A task's own environment names (/.meta/agent-env-names, baked into the task image)
+/// reach the agent through run-agent, credential-like fixture names included, while a
+/// launch can neither smuggle such a name through EVAL_AGENT_ENV nor populate the baked
+/// list through a variable; the task id, the gold answer, the gateway and the
+/// provider namespaces stay refused even when the baked file lists them.
+#[test]
+fn baked_task_env_names_are_forwarded_and_launch_names_are_not() {
+    let ra = fs::read_to_string(repo_root().join("containers/core/runner/run-agent"))
+        .expect("read run-agent");
+    let start = ra.find("forward=()\n").expect("forward loop");
+    let end = ra
+        .find("# stdout/stderr go straight")
+        .expect("end of the loops");
+    let dir = std::env::temp_dir().join(format!("baked-env-{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let names = dir.join("agent-env-names");
+    // the file path is the only thing the real script hardcodes
+    let block = ra[start..end].replace("/.meta/agent-env-names", names.to_str().unwrap());
+    let bash_ok = std::process::Command::new("bash")
+        .args(["-c", "x=a; [ \"${x^^}\" = A ]"])
+        .status()
+        .map(|s| s.success())
+        .unwrap_or(false);
+    if !bash_ok {
+        eprintln!("skip: bash < 4");
+        return;
+    }
+    let run = |baked: &str, launch: &str, extra: &[(&str, &str)]| {
+        fs::write(&names, baked).unwrap();
+        let mut cmd = std::process::Command::new("bash");
+        cmd.arg("-c")
+            .arg(format!("{block}\nprintf '%s\\n' \"${{forward[@]}}\""))
+            .env("EVAL_AGENT_ENV", launch);
+        for (k, v) in extra {
+            cmd.env(k, v);
+        }
+        cmd.output().expect("run bash")
+    };
+    let text = |o: &std::process::Output| String::from_utf8_lossy(&o.stdout).to_string();
+    let vars = [
+        ("MYSQL_PASSWORD", "app_pw"),
+        ("POSTGRES_PASSWORD", "pg_pw"),
+        ("CUSTOMER_BASE", "http://customer:9000"),
+    ];
+    // baked: forwarded
+    let o = run(
+        "MYSQL_PASSWORD POSTGRES_PASSWORD CUSTOMER_BASE\n",
+        "",
+        &vars,
+    );
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    for (k, v) in vars {
+        assert!(text(&o).contains(&format!("{k}={v}")), "{k} not forwarded");
+    }
+    // the same credential-like name via the launch-supplied EVAL_AGENT_ENV: refused
+    for n in ["MYSQL_PASSWORD", "POSTGRES_PASSWORD"] {
+        let o = run("", n, &vars);
+        assert_eq!(
+            o.status.code(),
+            Some(2),
+            "{n} via EVAL_AGENT_ENV must be refused"
+        );
+    }
+    // a launch naming the baked list through a variable is not honoured
+    let mut inject = vars.to_vec();
+    inject.push(("EVAL_TASK_AGENT_ENV", "MYSQL_PASSWORD"));
+    inject.push(("TBENCH_AGENT_ENV_NAMES", "MYSQL_PASSWORD"));
+    let o = run("", "", &inject);
+    assert!(o.status.success());
+    assert_eq!(
+        text(&o).trim(),
+        "",
+        "a launch-supplied variable populated the baked list"
+    );
+    // even a baked list cannot hand over the task id, the answer, the gateway or a provider
+    for bad in [
+        "OPENAI_API_KEY",
+        "ANTHROPIC_API_KEY",
+        "ANTHROPIC_BASE_URL",
+        "OPENAI_API_BASE",
+        "HTTP_PROXY",
+        "LD_PRELOAD",
+        "EVAL_TASK_ID",
+        "EXPECTED_ANSWER",
+        "JOB_COMPLETION_INDEX",
+        "TASK_ID",
+    ] {
+        let o = run(bad, "", &[(bad, "v")]);
+        assert_eq!(
+            o.status.code(),
+            Some(2),
+            "{bad} in the baked list must be refused"
+        );
+    }
+    fs::remove_dir_all(&dir).ok();
+}
+
 /// `EVAL_AGENT_REASONING_EFFORT`: a supporting agent applies it via `${VAR:+…}`
 /// (unset = default); run-agent forwards it and rejects it for an agent whose
 /// /run.sh doesn't use it.

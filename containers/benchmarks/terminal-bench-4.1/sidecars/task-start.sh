@@ -5,7 +5,7 @@
 #
 # What upstream's `main` container gets from Harbor and our image would otherwise lack:
 #   * its compose `environment` (service hostnames, credentials), for the task's own
-#     processes and, by name, for the agent (run-agent forwards EVAL_AGENT_ENV)
+#     processes and, by name, for the agent (run-agent reads /.meta/agent-env-names)
 #   * its image ENTRYPOINT, run in the background (upstream starts main as
 #     `ENTRYPOINT sleep infinity`; kv-live-surgery's server, live-database-cutover's
 #     API and payments-pipeline-fix's workers are started that way)
@@ -15,10 +15,8 @@
 [ -d /sidecar-io ] && chmod 700 /sidecar-io 2>/dev/null
 
 if [ -f /.meta/main-env ]; then set -a; . /.meta/main-env; set +a; fi
-if [ -s /.meta/agent-env-names ]; then
-  _names="$(cat /.meta/agent-env-names)"
-  export EVAL_AGENT_ENV="${EVAL_AGENT_ENV:+$EVAL_AGENT_ENV }$_names"
-fi
+# (the names in /.meta/agent-env-names reach the agent through run-agent, which reads that
+# file itself: not through EVAL_AGENT_ENV, whose rules refuse credential-like names)
 
 # Service names resolve to this pod's loopback on k8s (hostAliases). Where they resolve
 # elsewhere (compose networks) the task still expects its own ports on 127.0.0.1
