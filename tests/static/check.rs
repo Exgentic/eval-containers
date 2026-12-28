@@ -1082,7 +1082,7 @@ fn agent_env_reaches_the_agent() {
     // and the runtime the agent runs on (rule 7).
     assert!(
         ra.contains(
-            "PATH|HOME|USER|LANG|MODEL|TIMEOUT|*_BASE_URL|*_BASE|*_ENDPOINT|*PROXY*|LD_*|NODE_OPTIONS|NODE_PATH|PYTHON*|BASH_ENV|ENV)"
+            "PATH|HOME|USER|LANG|MODEL|TIMEOUT|*_BASE_URL|*_API_BASE|*LLM*_BASE|OPENAI_*BASE|ANTHROPIC_*BASE|GOOGLE_*BASE|GEMINI_*BASE|AZURE_*BASE|*_ENDPOINT|*PROXY*|LD_*|NODE_OPTIONS|NODE_PATH|PYTHON*|BASH_ENV|ENV)"
         ),
         "run-agent must refuse to forward a name it sets for the agent itself — \
          a forwarded var would override it"
@@ -1103,6 +1103,69 @@ fn agent_env_reaches_the_agent() {
         read("containers/benchmarks/_chart/values.yaml").contains("agentEnv: []"),
         "_chart/values.yaml must ship `agentEnv: []` — nothing forwarded unless a launch asks"
     );
+}
+
+/// run-agent's EVAL_AGENT_ENV filter, run for real: a task's own service-URL names
+/// (terminal-bench-4.1 CUSTOMER_BASE, API_BASE) are forwarded; every spelling that
+/// could redirect the model gateway, a proxy, or the runtime is still refused.
+#[test]
+fn agent_env_filter_forwards_service_urls_and_refuses_gateway_names() {
+    let ra = fs::read_to_string(repo_root().join("containers/core/runner/run-agent"))
+        .expect("read run-agent");
+    let start = ra.find("forward=()\n").expect("forward loop");
+    let end = ra[start..].find("done\n").expect("end of loop") + start + "done\n".len();
+    let block = &ra[start..end];
+    // run-agent needs bash >= 4 (`${name^^}`); a bash 3.2 host (macOS) skips.
+    let bash_ok = std::process::Command::new("bash")
+        .args(["-c", "x=a; [ \"${x^^}\" = A ]"])
+        .status()
+        .map(|s| s.success())
+        .unwrap_or(false);
+    if !bash_ok {
+        eprintln!("skip: bash < 4");
+        return;
+    }
+    let run = |name: &str| {
+        let script = format!("{block}\nprintf '%s\\n' \"${{forward[@]}}\"");
+        std::process::Command::new("bash")
+            .arg("-c")
+            .arg(script)
+            .env("EVAL_AGENT_ENV", name)
+            .env(name, "v")
+            .output()
+            .expect("run bash")
+    };
+    for ok in [
+        "CUSTOMER_BASE",
+        "API_BASE",
+        "CLAUDE_CODE_MAX_OUTPUT_TOKENS",
+        "ANTHROPIC_MODEL",
+    ] {
+        let o = run(ok);
+        assert!(
+            o.status.success(),
+            "{ok} must be forwarded: {}",
+            String::from_utf8_lossy(&o.stderr)
+        );
+        assert_eq!(String::from_utf8_lossy(&o.stdout).trim(), format!("{ok}=v"));
+    }
+    for bad in [
+        "OPENAI_API_BASE",
+        "ANTHROPIC_BASE_URL",
+        "OPENAI_BASE_URL",
+        "LLM_BASE_URL",
+        "LLM_BASE",
+        "ANTHROPIC_API_BASE",
+        "AZURE_OPENAI_ENDPOINT",
+        "HTTP_PROXY",
+        "https_proxy",
+        "OPENAI_API_KEY",
+        "PATH",
+        "LD_PRELOAD",
+    ] {
+        let o = run(bad);
+        assert_eq!(o.status.code(), Some(2), "{bad} must be refused");
+    }
 }
 
 /// `EVAL_AGENT_REASONING_EFFORT`: a supporting agent applies it via `${VAR:+…}`
