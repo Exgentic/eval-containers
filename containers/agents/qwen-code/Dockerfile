@@ -35,11 +35,23 @@ export OPENAI_MODEL="$DM"
 GC=""
 if [ -n "${EVAL_MODEL_CONTEXT_WINDOW:-}" ]; then
   W=$EVAL_MODEL_CONTEXT_WINDOW
-  GC=",\"generationConfig\":{\"contextWindowSize\":$W}"
+  GC="\"contextWindowSize\":$W"
   CAP=${QWEN_CODE_MAX_OUTPUT_TOKENS:-64000}
   [[ "$CAP" =~ ^[1-9][0-9]*$ ]] || CAP=64000
   [ "$CAP" -le $(( W * 3 / 10 )) ] || export QWEN_CODE_MAX_OUTPUT_TOKENS=$(( W * 3 / 10 ))
 fi
+# EVAL_MODEL_IMAGE_INPUT is the provider's `modalities`, qwen's own setting for it
+# (guessed from the model's name unless told; text-only for a name qwen doesn't
+# know): told true, {"image":true}, and qwen's read_file hands the model the images
+# it opens; told false, {"image":false}, and it answers "This model does not support
+# image input". Told either, the object replaces qwen's guess whole, so a name qwen
+# takes to accept PDFs, audio or video (gemini-*, claude-*; for video, qwen3.5-plus,
+# qwen3.6-plus, coder-model, qwen-vl-*, qwen3-vl-* and kimi-k2.5) no longer sends
+# those.
+case "${EVAL_MODEL_IMAGE_INPUT:-}" in
+  true|false) GC="${GC:+$GC,}\"modalities\":{\"image\":$EVAL_MODEL_IMAGE_INPUT}" ;;
+esac
+[ -z "$GC" ] || GC=",\"generationConfig\":{$GC}"
 cat > "$HOME/.qwen/settings.json" <<CONF
 {"modelProviders":{"openai":[{"id":"$DM","name":"$DM","baseUrl":"$OPENAI_BASE_URL","envKey":"OPENAI_API_KEY"$GC}]},"security":{"auth":{"selectedType":"openai"}},"model":{"name":"$DM"}}
 CONF

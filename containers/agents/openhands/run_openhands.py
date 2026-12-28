@@ -25,10 +25,10 @@ import tempfile
 # These are fixed constants, not env knobs: the agent runs under run-agent's
 # `env -i` allow-list (containers/core/runner/run-agent), which forwards only the
 # framework contract vars (EVAL_TASK_FILE, MODEL, TIMEOUT, EVAL_AGENT_REASONING_EFFORT,
-# EVAL_MODEL_CONTEXT_WINDOW, the gateway URLs). Any other os.environ read here
-# can never see a runtime value, so these mirror upstream HANDBOOK's runner
-# directly rather than pretending to be tunable. Wall-clock is bounded
-# independently by EVAL_TIMEOUT via run-agent.
+# EVAL_MODEL_CONTEXT_WINDOW, EVAL_MODEL_IMAGE_INPUT, the gateway URLs). Any other
+# os.environ read here can never see a runtime value, so these mirror upstream
+# HANDBOOK's runner directly rather than pretending to be tunable. Wall-clock is
+# bounded independently by EVAL_TIMEOUT via run-agent.
 
 # MCP tool-call timeout (seconds) — mirrors upstream HANDBOOK's runner.
 MCP_TOOL_TIMEOUT = 300
@@ -211,6 +211,15 @@ def main() -> None:
     window = int(os.environ.get("EVAL_MODEL_CONTEXT_WINDOW") or 0) or None
     if window:
         llm_kwargs["max_input_tokens"] = window
+    # EVAL_MODEL_IMAGE_INPUT=false is the LLM's disable_vision, openhands' own
+    # setting for it: the SDK then leaves every image out of its requests, as it
+    # does for a model litellm doesn't know to take images. Its one setting that
+    # turns images on for such a model, model_canonical_name, makes the SDK take
+    # the model for the one it names throughout: it would send that model's
+    # max_output_tokens (see above) and use its prompt caching and Responses API.
+    # So true changes nothing.
+    if os.environ.get("EVAL_MODEL_IMAGE_INPUT") == "false":
+        llm_kwargs["disable_vision"] = True
     llm = LLM(**llm_kwargs)
 
     # Run in the benchmark's working directory (the framework entrypoint cd's

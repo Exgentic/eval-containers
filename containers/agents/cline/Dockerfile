@@ -36,15 +36,23 @@ cline auth -p openai -k "$OPENAI_API_KEY" -m "${MODEL:-default}" -b "$OPENAI_BAS
 # cline keeps its own truncation: before each request, once the last one used
 # more than the window less 27k (64k window), 30k (128k), 40k (200k), or else
 # max(window - 40k, 80%). It sends no reply cap, so nothing is reserved.
-if [ -n "${EVAL_MODEL_CONTEXT_WINDOW:-}" ]; then
-  /opt/agent/node/bin/node -e 'const f=process.argv[1], s=require(f);
+# EVAL_MODEL_IMAGE_INPUT is the model info's supportsImages, cline's own "Supports
+# Images" setting (true in its default info): told false, cline answers a read of
+# an image with "Current model does not support image input", rather than send
+# images the model refuses (HTTP 400). Told only that, the default info is
+# written without a window, which cline takes as 128000, and without the window
+# path's temperature 0: cline sends no temperature for an info's 0, and 0 when
+# there is no info (as shipped), so it still sends 0.
+if [ -n "${EVAL_MODEL_CONTEXT_WINDOW:-}${EVAL_MODEL_IMAGE_INPUT:-}" ]; then
+  /opt/agent/node/bin/node -e 'const [f, w, images] = process.argv.slice(1), s = require(f);
 for (const k of ["actModeOpenAiModelInfo", "planModeOpenAiModelInfo"]) {
   s[k] = s[k] || {maxTokens: -1, supportsImages: true, supportsPromptCache: false, isR1FormatRequired: false,
-    inputPrice: 0, outputPrice: 0, temperature: 0};
-  if (s[k].contextWindow === undefined) s[k].contextWindow = +process.argv[2];
-  else console.error(`cline: ${k}.contextWindow already set, kept`);
+    inputPrice: 0, outputPrice: 0, ...(w ? {temperature: 0} : {})};
+  if (w && s[k].contextWindow === undefined) s[k].contextWindow = +w;
+  else if (w) console.error(`cline: ${k}.contextWindow already set, kept`);
+  if (images) s[k].supportsImages = images === "true";
 }
-require("fs").writeFileSync(f, JSON.stringify(s))' "$HOME/.cline/data/globalState.json" "$EVAL_MODEL_CONTEXT_WINDOW"
+require("fs").writeFileSync(f, JSON.stringify(s))' "$HOME/.cline/data/globalState.json" "${EVAL_MODEL_CONTEXT_WINDOW:-}" "${EVAL_MODEL_IMAGE_INPUT:-}"
 fi
 # The task is cline's stdin: as an argument, one over 128 KiB fails exec, and
 # one beginning with "-" is parsed as options.

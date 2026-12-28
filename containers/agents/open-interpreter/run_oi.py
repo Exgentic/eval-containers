@@ -28,6 +28,13 @@ def _completions_via_openai_wire(**params):
 
 
 interpreter.llm.completions = _completions_via_openai_wire
+# EVAL_MODEL_IMAGE_INPUT is llm.supports_vision, open-interpreter's own setting for
+# it (guessed by litellm from the model's name unless told; False for a name it
+# doesn't know): told true, an image the model's code displays reaches the model;
+# told false, it is left out of the request.
+image_input = os.environ.get("EVAL_MODEL_IMAGE_INPUT")
+if image_input:
+    interpreter.llm.supports_vision = image_input == "true"
 interpreter.auto_run = True
 interpreter.offline = False
 interpreter.disable_telemetry = True

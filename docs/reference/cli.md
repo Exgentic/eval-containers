@@ -47,7 +47,7 @@ overrides the env var.
 | `--gateway <name>` | `EVAL_GATEWAY` | which proxy serves it (`bifrost` / `litellm` / `portkey`, or a pinned per-model image); default `bifrost` |
 | `--agent-reasoning-effort <level>` | `EVAL_AGENT_REASONING_EFFORT` | the agent applies it; e.g. `high` |
 | `--model-context-window <tokens>` | `EVAL_MODEL_CONTEXT_WINDOW` | the model's context window; a supporting agent fits its output cap and compaction to it |
-| `--model-image-input <true\|false>` | `EVAL_MODEL_IMAGE_INPUT` | whether the model takes images; told `false`, a supporting agent declares the model text-only |
+| `--model-image-input <true\|false>` | `EVAL_MODEL_IMAGE_INPUT` | whether the model takes images; a supporting agent declares the answer in its own setting |
 | `--task-id <id>` | `EVAL_TASK_ID` | default `0` |
 | `--mode <compose\|container\|job>` | — | default `compose` |
 | `--benchmark-tag <tag>` | `EVAL_BENCHMARK_TAG` | image tag |

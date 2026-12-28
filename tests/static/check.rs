@@ -3339,6 +3339,222 @@ fn agents_told_a_text_only_model_declare_it() {
     assert_eq!(text_only, serde_json::json!({"run": {"task": task}}));
 }
 
+/// Told whether the model takes images (`EVAL_MODEL_IMAGE_INPUT`), an agent whose
+/// own per-model setting has both answers declares the one it is told: cline's
+/// `supportsImages` (in both modes' model info), crush's `supports_attachments`,
+/// droid's `noImageSupport` (inverted), openclaw's `input` and qwen-code's
+/// `modalities`, beside the window when it is told one too. Told nothing, or "",
+/// each writes exactly what it ships with; told, nothing else changes.
+#[test]
+fn agents_told_whether_the_model_takes_images_declare_it() {
+    use serde_json::json;
+    // cline's `auth` writes its state, as `cline auth` does; any other call prints it.
+    let cline = r#"if [ "$1" = auth ]; then
+  mkdir -p "$HOME/.cline/data"
+  echo '{"actModeApiProvider":"openai","actModeOpenAiModelId":"m"}' > "$HOME/.cline/data/globalState.json"
+else cat "$HOME/.cline/data/globalState.json"; fi"#;
+    let config = |agent: &str, binary: &str, stub: &str, window, told: Option<&'static str>| {
+        let out = run_with_stub_env(
+            agent,
+            binary,
+            stub,
+            window,
+            told.map(|v| ("EVAL_MODEL_IMAGE_INPUT", v)),
+        );
+        assert!(
+            out.status.success(),
+            "{agent}, EVAL_MODEL_IMAGE_INPUT={told:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        serde_json::from_slice::<serde_json::Value>(&out.stdout).expect("config is JSON")
+    };
+    let info = "/actModeOpenAiModelInfo/supportsImages";
+    let plan = "/planModeOpenAiModelInfo/supportsImages";
+    let qwen = "/modelProviders/openai/0/generationConfig/modalities";
+    for (agent, binary, stub, settings, if_true, if_false) in [
+        (
+            "cline",
+            "cline",
+            cline,
+            vec![info, plan],
+            json!(true),
+            json!(false),
+        ),
+        (
+            "crush",
+            "crush",
+            r#"cat "$XDG_CONFIG_HOME/crush/crush.json""#,
+            vec!["/providers/eval-containers/models/0/supports_attachments"],
+            json!(true),
+            json!(false),
+        ),
+        (
+            "factory",
+            "droid",
+            r#"cat "$HOME/.factory/settings.json""#,
+            vec!["/customModels/0/noImageSupport"],
+            json!(false),
+            json!(true),
+        ),
+        (
+            "openclaw",
+            "node openclaw",
+            r#"cat "$HOME/.openclaw/openclaw.json""#,
+            vec!["/models/providers/eval-containers/models/0/input"],
+            json!(["text", "image"]),
+            json!(["text"]),
+        ),
+        (
+            "qwen-code",
+            "qwen",
+            r#"cat "$HOME/.qwen/settings.json""#,
+            vec![qwen],
+            json!({"image": true}),
+            json!({"image": false}),
+        ),
+    ] {
+        let shipped = config(agent, binary, stub, None, None);
+        assert_eq!(
+            config(agent, binary, stub, None, Some("")),
+            shipped,
+            "{agent}: EVAL_MODEL_IMAGE_INPUT=\"\" must change nothing"
+        );
+        for (told, want) in [("true", &if_true), ("false", &if_false)] {
+            let mut declared = config(agent, binary, stub, None, Some(told));
+            for setting in &settings {
+                assert_eq!(
+                    declared.pointer(setting),
+                    Some(want),
+                    "{agent}, told {told}: {declared}"
+                );
+                // Take out what the setting added (the setting, or the object
+                // that holds it where the shipped config has none).
+                let parts: Vec<&str> = setting.split('/').skip(1).collect();
+                let added = (1..=parts.len())
+                    .find(|&n| {
+                        let at: String = parts[..n].iter().map(|p| format!("/{p}")).collect();
+                        shipped.pointer(&at).is_none()
+                    })
+                    .unwrap_or_else(|| panic!("{agent} ships {setting} already: {shipped}"));
+                let parent: String = parts[..added - 1].iter().map(|p| format!("/{p}")).collect();
+                declared
+                    .pointer_mut(&parent)
+                    .and_then(|o| o.as_object_mut())
+                    .and_then(|o| o.remove(parts[added - 1]));
+            }
+            assert_eq!(
+                declared, shipped,
+                "{agent}, told {told}: nothing else changes"
+            );
+        }
+    }
+
+    // cline, told only this, writes its own default info, with no window (which
+    // it takes as 128000) and no temperature (an info's 0 would send none, where
+    // shipped sends 0); told a window too, the info is the window's, temperature
+    // 0 included, with the answer.
+    let s = config("cline", "cline", cline, None, Some("false"));
+    let default = |images: bool| {
+        json!({"maxTokens": -1, "supportsImages": images, "supportsPromptCache": false,
+            "isR1FormatRequired": false, "inputPrice": 0, "outputPrice": 0})
+    };
+    assert_eq!(s["actModeOpenAiModelInfo"], default(false), "{s}");
+    assert_eq!(s["planModeOpenAiModelInfo"], default(false), "{s}");
+    let s = config("cline", "cline", cline, Some(131_072), Some("false"));
+    let mut both = default(false);
+    both["contextWindow"] = json!(131_072);
+    both["temperature"] = json!(0);
+    assert_eq!(s["actModeOpenAiModelInfo"], both, "{s}");
+    assert_eq!(s["planModeOpenAiModelInfo"], both, "{s}");
+    // qwen keeps both in its one generationConfig.
+    let s = config(
+        "qwen-code",
+        "qwen",
+        r#"cat "$HOME/.qwen/settings.json""#,
+        Some(131_072),
+        Some("true"),
+    );
+    assert_eq!(
+        s["modelProviders"]["openai"][0]["generationConfig"],
+        json!({"contextWindowSize": 131_072, "modalities": {"image": true}}),
+        "{s}"
+    );
+}
+
+/// open-interpreter and openhands are told in Python, run here against stand-ins
+/// for their packages. open-interpreter's `llm.supports_vision` is the answer told,
+/// and stays None, litellm's guess, when not told. openhands' LLM gets
+/// `disable_vision` told false, and its arguments are as shipped told true or
+/// nothing: the SDK's one setting that turns images on, `model_canonical_name`,
+/// would take the model for another one throughout.
+#[test]
+fn python_agents_told_whether_the_model_takes_images_declare_it() {
+    let sb = std::env::temp_dir().join(format!("ec-python-images-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&sb);
+    for (file, body) in [
+        (
+            "interpreter/__init__.py",
+            "class _Llm:\n    completions = None\n    supports_vision = None\n\n\
+             class _Interpreter:\n    llm = _Llm()\n\n    def chat(self, task, display, stream):\n        \
+             return [{\"role\": \"assistant\", \"type\": \"message\", \"content\": repr(self.llm.supports_vision)}]\n\n\
+             interpreter = _Interpreter()\n",
+        ),
+        ("openhands/__init__.py", ""),
+        (
+            "openhands/sdk/__init__.py",
+            "import json, sys\n\nclass LLM:\n    def __init__(self, **kwargs):\n        \
+             print(json.dumps(kwargs))\n        sys.exit(0)\n\n\
+             Agent = Conversation = LLMSummarizingCondenser = Message = TextContent = None\n",
+        ),
+        ("openhands/sdk/llm/__init__.py", ""),
+        ("openhands/sdk/llm/message.py", ""),
+        ("openhands/sdk/utils/__init__.py", ""),
+        ("openhands/sdk/utils/truncate.py", ""),
+        ("openhands/tools/__init__.py", "get_default_agent = None\n"),
+        ("task", "t"),
+    ] {
+        let path = sb.join(file);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, body).unwrap();
+    }
+    let run = |script: &str, told: Option<&str>| {
+        let mut cmd = std::process::Command::new("python3");
+        cmd.arg(repo_root().join("containers/agents").join(script))
+            .env_clear()
+            .env("PATH", "/usr/bin:/bin")
+            .env("PYTHONPATH", &sb)
+            .env("PYTHONDONTWRITEBYTECODE", "1")
+            .env("EVAL_TASK_FILE", sb.join("task"));
+        if let Some(v) = told {
+            cmd.env("EVAL_MODEL_IMAGE_INPUT", v);
+        }
+        let out = cmd.output().expect("python3");
+        assert!(
+            out.status.success(),
+            "{script}, EVAL_MODEL_IMAGE_INPUT={told:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8(out.stdout).unwrap()
+    };
+    let oi = "open-interpreter/run_oi.py";
+    let oh = "openhands/run_openhands.py";
+    let results = (
+        [None, Some(""), Some("true"), Some("false")].map(|v| run(oi, v)),
+        [None, Some(""), Some("true"), Some("false")].map(|v| {
+            serde_json::from_str::<serde_json::Value>(&run(oh, v)).expect("LLM arguments")
+        }),
+    );
+    let _ = fs::remove_dir_all(&sb);
+    assert_eq!(results.0, ["None\n", "None\n", "True\n", "False\n"]);
+    let [shipped, empty, told_true, told_false] = results.1;
+    assert!(shipped.get("disable_vision").is_none(), "{shipped}");
+    assert_eq!(empty, shipped);
+    assert_eq!(told_true, shipped);
+    let mut text_only = shipped.clone();
+    text_only["disable_vision"] = serde_json::json!(true);
+    assert_eq!(told_false, text_only);
+}
+
 /// gemini-cli fits the window it is told with its own compression (agents/RULES.md
 /// 26): it takes every window as 1048576 and compresses past
 /// `model.compressionThreshold` of it (0.5), so the threshold is scaled to put
