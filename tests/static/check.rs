@@ -279,7 +279,35 @@ fn the_framework_axis_is_mapped_onto_the_edges_own() {
     // EDGE_UPSTREAM is the one name the chart says itself, and deliberately: it
     // states whether a gateway runs beside the runner, which is the chart's own
     // topology and not a launch knob anyone types.
+    //
+    // The edge's own container (offlineGateway.proxy, #861) is the other place
+    // the two meet: its image is scratch, with no edge-env to source, so the
+    // chart maps there, every knob, and nowhere else.
     let job = read("containers/benchmarks/_chart/templates/job.yaml");
+    let (before, rest) = job
+        .split_once("        - name: edge\n")
+        .expect("job.yaml has the edge's own container (#861)");
+    let (own, after) = rest
+        .split_once("{{- if $v.gatewayEnabled }}")
+        .expect("the edge's own container comes before the gateway's");
+    for knob in [
+        "MODEL",
+        "API_KEY_HEADER",
+        "MAX_TOKENS",
+        "MAX_COST_USD",
+        "PRICE_IN",
+        "PRICE_CACHE_READ",
+        "PRICE_CACHE_WRITE",
+        "PRICE_OUT",
+        "COST_HEADER",
+        "ON_LIMIT",
+    ] {
+        assert!(
+            own.contains(knob),
+            "the edge's own container in job.yaml does not map {knob}, so a launch cannot set it there"
+        );
+    }
+    let job = format!("{before}{after}");
     let chart_edge_names: Vec<&str> = job
         .match_indices("EDGE_")
         .map(|(i, _)| {
