@@ -2088,7 +2088,7 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - uses: oras-project/setup-oras@v1
+      - uses: oras-project/setup-oras@v2
       - uses: actions/download-artifact@v8
         with:
           artifact-ids: ${{ needs.enumerate.outputs.shards_artifact }}
