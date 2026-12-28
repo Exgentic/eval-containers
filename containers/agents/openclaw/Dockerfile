@@ -28,8 +28,7 @@ mkdir -p ~/.openclaw
 # ~/.openclaw/workspace and can't see the task files.
 # EVAL_MODEL_IMAGE_INPUT is the model's `input`, openclaw's own setting for it
 # (["text"] unless told): told true, ["text","image"], and openclaw hands the model
-# the images its read tool opens and those the task names; told false, ["text"].
-# Unset, the key is left out.
+# the images its read tool opens; told false, ["text"]. Unset, the key is left out.
 INPUT=""
 case "${EVAL_MODEL_IMAGE_INPUT:-}" in
   true) INPUT=',"input":["text","image"]' ;;
