@@ -162,6 +162,24 @@ if [ -s /.meta/agent-env-names ]; then
   done
 fi
 
+# The agent's PATH is fixed (`env -i` below), so a task image's own `ENV PATH=...` additions
+# (a conda/sage env, a venv, opam, cargo, elan) were lost: `sage`, `python3` or `coqc` were
+# "command not found" for an agent that upstream, running with the image's PATH, finds.
+# A task image may bake its PATH at build time into /.meta/agent-path (a root-only file,
+# read here, never a variable, so a launch cannot add to it). Its absolute directories are
+# appended AFTER the fixed ones: the agent's own tools (/usr/local/bin) and the system
+# binaries still win, so nothing the runtime relies on is shadowed; only names missing from
+# the fixed PATH become reachable.
+agent_path_extra=
+if [ -s /.meta/agent-path ]; then
+  fixed=:/usr/local/bin:/usr/local/sbin:/usr/sbin:/usr/bin:/sbin:/bin:
+  IFS=: read -ra extra < /.meta/agent-path
+  for d in "${extra[@]}"; do
+    [[ "$d" =~ ^/[A-Za-z0-9_./+@-]+$ ]] || continue
+    case "$fixed$agent_path_extra:" in *":$d:"*) ;; *) agent_path_extra+=":$d" ;; esac
+  done
+fi
+
 # stdout/stderr go straight to /output/agent/{stdout,stderr}.log (raw, not via
 # process-compose's JSON log envelope, which breaks verifiers reading stdout).
 # Every value is read from the inherited environment — exported by
@@ -235,7 +253,7 @@ if [ "$native" = true ]; then
     /run.sh > /output/agent/stdout.log 2> /output/agent/stderr.log &
 else
   timeout -k 30 "${TIMEOUT:-300}" "${drop[@]}" env -i \
-    PATH=/usr/local/bin:/usr/local/sbin:/usr/sbin:/usr/bin:/sbin:/bin \
+    PATH=/usr/local/bin:/usr/local/sbin:/usr/sbin:/usr/bin:/sbin:/bin${agent_path_extra} \
     HOME=/home/agent USER=agent LANG=C.UTF-8 \
     EVAL_TASK_FILE="${EVAL_TASK_FILE:-}" MODEL="${MODEL:-}" TIMEOUT="${TIMEOUT:-300}" \
     EVAL_AGENT_REASONING_EFFORT="${EVAL_AGENT_REASONING_EFFORT:-}" \

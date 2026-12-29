@@ -76,7 +76,7 @@ VCTX="${WORK}/vctx"; mkdir -p "${VCTX}"
 cp "${HERE}/verifier/serve.sh" "${VCTX}/serve.sh"
 cp "${HERE}/Dockerfile.verifier" "${VCTX}/Dockerfile"
 python3 -I - "${TASKDIR}/task.toml" "${CTX}/meta" "${VCTX}/Dockerfile" <<'PY'
-import shlex, sys, tomllib
+import os, shlex, sys, tomllib
 toml_path, out, vdockerfile = sys.argv[1:]
 t = tomllib.load(open(toml_path, "rb"))
 v = t.get("verifier", {})
@@ -90,6 +90,12 @@ for a in t.get("artifacts", []):
         arts.append(a["source"])
         excl += [f"{a['source'].rstrip('/')}\t{x}\n" for x in a.get("exclude", [])]
     # else: state of a service container, collected in the sidecar (sidecars/gen.py)
+# Data the instruction points the agent at under /root (formal-crypto, protein-autointerp-
+# disulfide): upstream's agent is root; ours is uid 1002 and /root is mode 700, so the overlay
+# opens exactly these paths for reading (agent-readable.txt, one path per line).
+import re
+instr = open(os.path.join(os.path.dirname(toml_path), "instruction.md")).read()
+open(f"{out}/agent-readable.txt", "w").write("".join(sorted({m.rstrip(".,;:)") + "\n" for m in re.findall(r"/root/[A-Za-z0-9_./+-]+", instr)})))
 open(f"{out}/artifacts.txt", "w").write("".join(a + "\n" for a in arts))
 open(f"{out}/excludes.txt", "w").write("".join(excl))
 open(f"{out}/verifier_timeout", "w").write(str(int(v.get("timeout_sec", 600))))

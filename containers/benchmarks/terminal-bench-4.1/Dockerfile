@@ -85,6 +85,16 @@ RUN chown -R root:root /.meta && chmod -R go-rwx /.meta
 # Tasks are authored for agent=root, and some declare artifacts outside the workspace (vpp-loss-divergence
 # edits files in site-packages). The agent is uid 1002 / gid 0, so let gid 0 write those paths.
 RUN while IFS= read -r p; do [ -e "$p" ] && chmod -R g+w "$p" || true; done < /.meta/artifacts.txt
+# Data the instruction names under /root (/.meta/agent-readable.txt, from build.sh): /root is
+# mode 700 for the root-authored task, so open traversal of the parents and read access to the
+# named paths only; /root itself stays unlistable.
+RUN while IFS= read -r p; do \
+      [ -e "$p" ] || continue; \
+      d="$p"; while [ "$d" != / ]; do [ -d "$d" ] && chmod go+x "$d"; d="$(dirname "$d")"; done; \
+      chmod -R go+rX "$p"; \
+    done < /.meta/agent-readable.txt
+# The task image's PATH (ENV PATH=... of its Dockerfile), for run-agent, which resets the agent's PATH.
+RUN printf '%s' "$PATH" > /.meta/agent-path && chmod 600 /.meta/agent-path
 
 # Grader (runs as root after the agent). Reproduces Harbor's separate-verifier
 # sequence: run service-less [[verifier.collect]] commands here, tar the declared
