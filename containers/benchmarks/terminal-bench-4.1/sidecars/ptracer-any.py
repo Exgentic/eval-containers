@@ -7,6 +7,7 @@ and the kernel runs Yama in its default mode (ptrace_scope=1: a process may atta
 to its descendants), the agent could never attach to a server that task-start.sh
 started. PR_SET_PTRACER_ANY, set by the target itself, lifts exactly that restriction
 for this process (the usual uid / dumpable checks still apply) and survives exec."""
+
 import ctypes
 import os
 import sys
