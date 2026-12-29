@@ -64,6 +64,13 @@ _tb_start_main() {
   [ -s /.meta/main-entrypoint ] || return 0
   user=$(cat /.meta/main-entrypoint-user 2>/dev/null || echo root)
   ep=$(cat /.meta/main-entrypoint)
+  # upstream's main has cap_add SYS_PTRACE; see ptracer-any.py for what we do without it
+  if grep -qw SYS_PTRACE /.meta/main-cap-add 2>/dev/null && command -v python3 >/dev/null 2>&1; then
+    # (/.meta is root-only and the server may run as the agent's uid: install a copy)
+    if install -m 755 /.meta/ptracer-any.py /usr/local/bin/tbench-ptracer-any 2>/dev/null; then
+      ep="python3 /usr/local/bin/tbench-ptracer-any $ep"
+    fi
+  fi
   # TBENCH_MAIN marks every process this tree starts (daemons included) so that the
   # grader can end them, as Harbor ends the main container before the verifier starts.
   if [ "$user" = root ]; then

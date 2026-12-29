@@ -445,6 +445,7 @@ def write_meta(task_dir, task, env_image, meta):
         open(os.path.join(meta, "main-entrypoint-user"), "w").write(
             MAIN_ENTRYPOINT_USER.get(task, "root") + "\n"
         )
+    open(os.path.join(meta, "main-cap-add"), "w").write(" ".join(mm["capAdd"]) + "\n")
     hc = mm["healthcheck"]
     if hc and hc.get("test") and hc["test"][0] != "NONE":
         t = hc["test"]
@@ -480,7 +481,7 @@ def write_meta(task_dir, task, env_image, meta):
     open(os.path.join(meta, "stop.svc"), "w").write(
         "".join(s + "\n" for s in stoppable)
     )
-    for f in ("task-start.sh", "task-collect.sh"):
+    for f in ("task-start.sh", "task-collect.sh", "ptracer-any.py"):
         with (
             open(os.path.join(HERE, f), "rb") as a,
             open(os.path.join(meta, f), "wb") as b,

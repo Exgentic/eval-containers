@@ -113,7 +113,11 @@ A service that depends on `main` (`kv-live-surgery`'s `loadgen`) is not part of
 to the agent by name), its original ENTRYPOINT in the background (kv-live-surgery's server,
 live-database-cutover's API, payments-pipeline-fix's supervisor), its compose healthcheck awaited
 before the agent starts. kv-live-surgery's server runs as the agent's uid so the agent can ptrace
-it without a capability (upstream runs both as root).
+it without a capability (upstream runs both as root). That is not enough where the kernel's
+Yama `ptrace_scope` is 1 (RHEL / OpenShift nodes): a process may then attach only to its own
+descendants, and the platform may not grant `SYS_PTRACE` either, so the server is started through
+`sidecars/ptracer-any.py`, which sets `PR_SET_PTRACER_ANY` on itself before exec (verified on a
+scope-1 kernel: a plain sibling gets EPERM, the wrapped process attaches).
 
 **Collecting service state.** Harbor `docker exec`s `[[verifier.collect]]` commands in the service
 container and copies `artifacts` out of it. Here a volume shared by the runner and the services
