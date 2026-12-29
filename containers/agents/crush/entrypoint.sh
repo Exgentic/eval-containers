@@ -15,6 +15,14 @@ if [ "$CW" -lt 40960 ]; then
   echo "crush: EVAL_MODEL_CONTEXT_WINDOW=$CW is too small to hold a reply and a compacted prompt" >&2
   exit 2
 fi
+# EVAL_MODEL_IMAGE_INPUT is the model's supports_attachments, crush's own setting
+# for it (false unless told): told true, crush's view tool hands the model the
+# images it opens; told false, it answers "This model (<id>) does not support
+# image data." Unset, the key is left out.
+ATT=""
+case "${EVAL_MODEL_IMAGE_INPUT:-}" in
+  true|false) ATT=",\"supports_attachments\":$EVAL_MODEL_IMAGE_INPUT" ;;
+esac
 cat > "$XDG_CONFIG_HOME/crush/crush.json" <<CONF
 {
   "\$schema": "https://charm.land/crush.json",
@@ -23,7 +31,7 @@ cat > "$XDG_CONFIG_HOME/crush/crush.json" <<CONF
       "type": "openai-compat",
       "base_url": "${DB}",
       "api_key": "\$OPENAI_API_KEY",
-      "models": [{"id":"${DM}","name":"${DM}","context_window":${CW},"default_max_tokens":8192}]
+      "models": [{"id":"${DM}","name":"${DM}","context_window":${CW},"default_max_tokens":8192${ATT}}]
     }
   },
   "permissions": {
@@ -32,6 +40,6 @@ cat > "$XDG_CONFIG_HOME/crush/crush.json" <<CONF
   "options": {"disable_metrics":true,"disable_provider_auto_update":true,"disable_default_providers":true,"disable_notifications":true}
 }
 CONF
-# `--`: a task beginning with "-" is otherwise parsed as options, and crush
-# does not run it.
-exec crush run -q -m "eval-containers/${DM}" -- "$TASK"
+# The task is crush's stdin, which crush ends with a blank line: as an argument,
+# one over 128 KiB fails exec, and one beginning with "-" is parsed as options.
+exec crush run -q -m "eval-containers/${DM}" < "$EVAL_TASK_FILE"

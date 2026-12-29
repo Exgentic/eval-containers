@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
 import os
-import sys
 from interpreter import interpreter
 
 interpreter.llm.api_base = os.environ.get("OPENAI_BASE_URL", "http://model:4000")
@@ -29,13 +28,19 @@ def _completions_via_openai_wire(**params):
 
 
 interpreter.llm.completions = _completions_via_openai_wire
+# EVAL_MODEL_IMAGE_INPUT is llm.supports_vision, open-interpreter's own setting for
+# it (guessed by litellm from the model's name unless told; False for a name it
+# doesn't know): told true, an image the model's code displays reaches the model;
+# told false, it is left out of the request.
+image_input = os.environ.get("EVAL_MODEL_IMAGE_INPUT")
+if image_input:
+    interpreter.llm.supports_vision = image_input == "true"
 interpreter.auto_run = True
 interpreter.offline = False
 interpreter.disable_telemetry = True
 
-task = os.environ.get("TASK", "")
-if len(sys.argv) > 1 and not task:
-    task = sys.argv[1]
+# newline="": the task's own line endings, \r\n included, reach the model.
+task = open(os.environ["EVAL_TASK_FILE"], newline="").read()
 
 messages = interpreter.chat(task, display=False, stream=False)
 final = ""

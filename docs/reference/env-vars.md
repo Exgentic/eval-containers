@@ -59,10 +59,12 @@ shared artifact that ignores `EVAL_MODEL`. Both are pull-not-build; see
 | Variable | Meaning | Default |
 |---|---|---|
 | `EVAL_TIMEOUT` | Agent timeout in seconds | `300` |
+| `EVAL_IDLE_TIMEOUT` | Seconds with no model call through the edge before the agent is stopped and graded, errored `idle`, with what was running in `agent/idle.log`; `0` is off, empty is the default, a value that is not whole seconds is refused, and a native harness is never stopped this way | `1800` |
 | `EVAL_MODEL_MAX_BUDGET` | Hard cap on model spend (USD) for this run | `1` |
 | `EVAL_API_KEY_HEADER` | Header carrying the upstream credential on direct-provider or Bifrost Job runs; Bifrost requires `EVAL_MODEL_API=openai`; see [edge configuration](../../containers/core/edge/README.md#configuration) | wire-native authentication header |
 | `EVAL_AGENT_REASONING_EFFORT` | Reasoning effort the agent applies (`low`/`medium`/`high`; some also accept `xhigh`/`max`) | agent default |
 | `EVAL_MODEL_CONTEXT_WINDOW` | The model's context window in tokens; a supporting agent fits its requests within it, others warn and keep their own | agent's own |
+| `EVAL_MODEL_IMAGE_INPUT` | Whether the model takes image input, `true` or `false`; told either, cline (`supportsImages`), crush (`supports_attachments`), factory (`noImageSupport`), openclaw (`input`), qwen-code (`modalities`) and open-interpreter (`llm.supports_vision`) declare it in their own setting; told `false`, pi and opencode declare the model text-only in theirs, openhands sets `disable_vision`, codex turns off its `view_image` tool and mini-swe-agent inlines no image; claude-code, claude-code-rtk, gemini-cli and goose have no such setting and send images to any model; other agents send what they always have; anything else is refused | not known: every agent as shipped |
 | `EVAL_REGISTRY` | Registry to pull from | `ghcr.io/exgentic` |
 
 Supported agents: **codex, claude-code, claude-code-rtk, aider, cline,
@@ -74,11 +76,40 @@ pull (Docker-native), the **version** is a runtime override the entrypoint
 installs at container start. Every image ships a reproducible default, so casual
 users never set these — see [Overview → Two version axes](../concepts/overview.md).
 
+## Grading limit — *image-baked, a launch can override*
+
+| Variable | Meaning | Default |
+|---|---|---|
+| `VERIFIER_TIMEOUT` | Seconds `/grade.sh` may run. Past it, grading is ended and the attempt is errored `verifier timeout`, with what was running in `task/verifier-timeout.log`. Set in the benchmark's image; a value set at launch wins. `0` is unbounded, and a value that is set but not whole seconds is refused before the agent starts | unset (unbounded) |
+
+It is baked into a benchmark's image via `ENV`, as a property of its grading
+(deepswe sets 2400: upstream's `[verifier].timeout_sec`, 1800, plus its
+`grade.sh`'s own steps). A launch can override it, for a test; the chart, compose
+and the CLI have no setting of their own for it (the chart's `runnerExtraEnv` can
+set it, but the pod deadline does not follow it, #900). It has no `EVAL_` prefix because it is not
+part of a run's configuration, so setting it does not stop earlier run
+directories from resuming, and a run resumed under a different value is not
+detected.
+
 ## Internet policy — *image-baked, not operator-settable*
 
 | Variable | Meaning | Default |
 |---|---|---|
 | `EVAL_INTERNET` | Set to `"false"` when this benchmark's task does not need internet access | unset (web tools stay enabled) |
+| `EVAL_AGENT_PORTS` | Offline, the runner-loopback ports the agent's own network reaches besides the edge's, space-separated (handbook's MCP proxy, `8000`) | unset |
+| `EVAL_AGENT_NETWORK` | `runner` keeps the agent on the runner's network when the benchmark's sidecars or services reach it by name or are reached by it (osworld-verified-offline, webarena) | unset (its own, where the orchestrator asks) |
+
+In a Kubernetes pod (`KUBERNETES_SERVICE_HOST` set) the agent gets a network of
+its own unless `EVAL_AGENT_NETNS=false`, which the chart adds when `agentNetns`
+is off; elsewhere only `EVAL_AGENT_NETNS=true` asks for it. Compose leaves it
+unset, as its agent network is `internal: true` already. Offline, the agent runs in a
+network namespace of its own whose loopback reaches only the edge, the replay
+shim when the benchmark has one, and `EVAL_AGENT_PORTS`. Where the pod cannot give
+it the namespace (a seccomp profile that denies `unshare`, a base URL off the
+runner's loopback), the agent keeps the runner's network, and with it the
+internet, with a warning; `agent/result.json` records which it had
+(`"network": "own"` or `"runner"`). Any other failure to start it there (a bad
+`EVAL_AGENT_PORTS`, a full namespace quota) errors the attempt instead.
 
 `EVAL_INTERNET` is **not a runtime knob** — it is baked into a benchmark's image
 via `ENV`, mirroring that benchmark's `eval.benchmark.internet` label, because
@@ -86,11 +117,12 @@ internet policy is a fixed property of the benchmark, not a per-run axis (same
 reasoning as `EVAL_BENCHMARK`). Setting it on the CLI has no effect; a benchmark
 that ships the `ENV` carries the policy on every surface automatically.
 
-**The agent has no internet access by default on every benchmark**, `EVAL_INTERNET`
-notwithstanding: [benchmarks/RULES.md rule 9](../../.agents/benchmarks/RULES.md)
-blocks raw outbound access unconditionally (`internal: true` compose network /
-`iptables` on the standalone bundle / credential isolation on k8s) — this
-already covers a raw-socket tool like `WebFetch`, regardless of `EVAL_INTERNET`.
+**The agent has no internet access by default**:
+[benchmarks/RULES.md rule 9](../../.agents/benchmarks/RULES.md) blocks raw outbound
+access on every benchmark that does not require internet (`internal: true` compose
+network / `iptables` on the standalone bundle / on k8s the agent's own network
+namespace, except where rule 24d records it cannot) — this already covers a
+raw-socket tool like `WebFetch`, whatever the agent does with `EVAL_INTERNET`.
 What `EVAL_INTERNET=false` adds on top, for a **supporting agent**, is two
 things that make the *agent's own behavior* match that reality instead of
 fighting it:
@@ -113,8 +145,8 @@ fighting it:
 Supported agents: **claude-code, claude-code-rtk**. Selecting a benchmark that
 declares `EVAL_INTERNET=false` with any other agent **warns** (the run still
 completes) rather than silently saying nothing — the pairing is still valid,
-since network isolation (rule 9) holds regardless of agent support; the agent
+since network isolation (rule 9) does not depend on agent support; the agent
 just doesn't get the explicit no-internet note or the pruned tool list. Warn,
-not fail, because the run is still correctly isolated, and most of the fleet's
+not fail, because the run's isolation is the same either way, and most of the fleet's
 agents don't support this yet — most `EVAL_INTERNET=false` benchmarks are
 routinely run with unsupported agents today.

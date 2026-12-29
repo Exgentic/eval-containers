@@ -34,6 +34,8 @@
 #                                         # Platforms (e.g. linux/amd64,linux/arm64)
 #                                         # make one read of a merged :TAG answer
 #                                         # completeness too (`partial`)
+#   fleet-status.sh source <ref>          # the repository the image names as its
+#                                         # source; exit 1 = absent, 2 = unreadable
 #   fleet-status.sh exists <ref>          # presence only: exit 0 = the registry
 #                                         # has it, 1 = never heard of it,
 #                                         # 2 = the reads never cleared
@@ -70,11 +72,14 @@ export -f sha
 # sweeps minutes apart disagreed by six images). Both callers below — the image
 # label read and the compose-artifact digest read — share this one discipline.
 inspect_retry() {  # $1=ref  $2…=inspect args
-  local ref=$1 err out n=0
+  local ref=$1 err out msg n=0
   shift
   err=$(mktemp)
   until out=$(docker buildx imagetools inspect "$ref" "$@" 2>"$err"); do
-    grep -qiE 'dial tcp|timeout|timed out|connection reset|unexpected EOF|TLS handshake|500 |502 |503 |504 |too many requests' "$err" \
+    # Match the error with the ref taken out, so a name like *-timeout cannot
+    # make a plain "not found" read as transient.
+    msg=$(<"$err"); msg=${msg//"$ref"/}
+    grep -qiE 'dial tcp|timeout|timed out|deadline exceeded|connection reset|connection refused|unexpected EOF|TLS handshake|500 |502 |503 |504 |429 |too many requests|toomanyrequests' <<< "$msg" \
       || { rm -f "$err"; return 1; }
     n=$((n + 1))
     [ "$n" -lt "${STATUS_RETRIES:-3}" ] || { rm -f "$err"; return 2; }
@@ -156,6 +161,20 @@ if [ "${1:-}" = "hash" ]; then
   got=$(recorded_hash "$img")
   [ -n "$got" ] || { echo "fleet-status: $2 carries no eval.input-hash label" >&2; exit 3; }
   printf '%s\n' "$got"
+  exit 0
+fi
+
+if [ "${1:-}" = "source" ]; then
+  # The repository an image says it was built from (org.opencontainers.image.source),
+  # empty when it names none: a release called from another repository refuses
+  # to push over a package this one publishes (benchmarks/RULES.md 30a).
+  # Exit 1 absent, 2 unreadable.
+  { [ $# -eq 2 ] && [ -n "$2" ]; } \
+    || { echo "fleet-status: usage: fleet-status.sh source <ref>" >&2; exit 2; }
+  img=$(read_image "$2") || exit $?
+  jq -r '(.image | if has("linux/amd64") or has("linux/arm64")
+          then (.["linux/amd64"] // .["linux/arm64"]) else . end)
+         .config.Labels["org.opencontainers.image.source"] // ""' <<< "$img"
   exit 0
 fi
 

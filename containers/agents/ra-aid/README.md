@@ -17,7 +17,7 @@ RA.Aid ("Research Assistant Aid") is an autonomous coding agent that runs a rese
 
 ## How Eval Containers runs it
 
-The entrypoint activates the venv, sets `OPENAI_API_KEY` and `OPENAI_API_BASE=$OPENAI_BASE_URL/v1`, mirrors those onto `EXPERT_OPENAI_API_*` so the expert sub-agent uses the same proxy, and runs `ra-aid --cowboy-mode --provider openai-compatible --model $EVAL_MODEL --expert-provider openai-compatible --expert-model $EVAL_MODEL -m "$TASK"`. `--cowboy-mode` skips shell approval prompts.
+The entrypoint activates the venv, sets `OPENAI_API_KEY` and `OPENAI_API_BASE=$OPENAI_BASE_URL/v1`, mirrors those onto `EXPERT_OPENAI_API_*` so the expert sub-agent uses the same proxy, and runs `ra-aid --cowboy-mode --provider openai-compatible --model $EVAL_MODEL --expert-provider openai-compatible --expert-model $EVAL_MODEL -m <task>`, its own entry point run in-process with `-m` set to the contents of `$EVAL_TASK_FILE`: ra-aid takes its task only as `-m`, and as an argument one over 128 KiB fails exec. `--cowboy-mode` skips shell approval prompts.
 
 ## Version
 

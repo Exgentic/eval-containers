@@ -47,6 +47,7 @@ overrides the env var.
 | `--gateway <name>` | `EVAL_GATEWAY` | which proxy serves it (`bifrost` / `litellm` / `portkey`, or a pinned per-model image); default `bifrost` |
 | `--agent-reasoning-effort <level>` | `EVAL_AGENT_REASONING_EFFORT` | the agent applies it; e.g. `high` |
 | `--model-context-window <tokens>` | `EVAL_MODEL_CONTEXT_WINDOW` | the model's context window; a supporting agent fits its output cap and compaction to it |
+| `--model-image-input <true\|false>` | `EVAL_MODEL_IMAGE_INPUT` | whether the model takes images; a supporting agent declares the answer in its own setting |
 | `--task-id <id>` | `EVAL_TASK_ID` | default `0` |
 | `--mode <compose\|container\|job>` | — | default `compose` |
 | `--benchmark-tag <tag>` | `EVAL_BENCHMARK_TAG` | image tag |
@@ -56,6 +57,7 @@ overrides the env var.
 | `--agent-version <v>` | `EVAL_AGENT_VERSION` | upstream CLI version inside the image |
 | `--litellm-version <v>` | `EVAL_LITELLM_VERSION` | LiteLLM version inside the image |
 | `--timeout <secs>` | `EVAL_TIMEOUT` | default `300` |
+| `--idle-timeout <secs>` | `EVAL_IDLE_TIMEOUT` | default `1800`; `0` is off |
 | `--max-budget <usd>` | `EVAL_MODEL_MAX_BUDGET` | hard spend cap, enforced by the gateway; default `$1` |
 | `--max-tokens <n>` | `EVAL_MAX_TOKENS` | hard cap on input + output tokens, enforced by the edge (which reads it as `EDGE_MAX_TOKENS`, mapped by `runner/edge-env`); default none |
 | `--output-dir <dir>` | `EVAL_OUTPUT_DIR` | output root; results at `<dir>/<benchmark>/<agent>/<model>/<run-id>/<task>/`; default `./output` (`job`: `runs`) |

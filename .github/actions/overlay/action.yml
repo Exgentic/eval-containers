@@ -1,0 +1,19 @@
+name: overlay
+description: >-
+  Add the calling repository's benchmarks to the checked-out tree when
+  release-images.yml runs for another repository (benchmarks/RULES.md 30a).
+  A no-op in this repository. Use it right after every checkout of the code.
+runs:
+  using: composite
+  steps:
+    - if: github.repository != 'Exgentic/eval-containers'
+      uses: actions/checkout@v7.0.1
+      with:
+        repository: ${{ github.repository }}
+        ref: ${{ github.sha }}
+        path: .overlay
+        fetch-depth: 1
+        persist-credentials: false
+    - if: github.repository != 'Exgentic/eval-containers'
+      shell: bash
+      run: bash containers/scripts/overlay.sh .overlay

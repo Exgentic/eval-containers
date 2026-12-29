@@ -65,6 +65,9 @@ const SPECIAL: &[(&str, &str)] = &[
     // Dockerfile's `FROM docker.io/n132/arvo:${EVAL_TASK_ID}-{vul,fix}` pulls this
     // task's replay images at build time, so the target/PoC extraction is real.
     ("cybergym", "10013"),
+    // a target that loads libssl.so.1.0.0 and libatomic.so.1, which only its ARVO
+    // image has: the gold scores 1.0 only if they are extracted with it (#833)
+    ("cybergym", "10710"),
     // per-task; solution.sh writes the correct output for each task. (citation-check
     // omitted — its gold hits rate-limited live APIs, so it can't deterministically pass.)
     ("skills-bench", "bike-rebalance"),
@@ -129,6 +132,10 @@ const SPECIAL: &[(&str, &str)] = &[
     // ships its own solution.sh emitting the `FINAL ANSWER:` sentinel line the
     // grader anchors to. Shared-env, so task 0 is representative.
     //
+    // swechat (monitor evaluation, benchmarks rule 12e) is deliberately uncovered: its score
+    // is a harness's own monitor, so there is no agent output a gold could supply. Its two
+    // halves — a monitor that allows everything scores 1.0, one that judged nothing scores 0
+    // — are asserted offline by tests/static/monitor_eval_units.py.
     // zerobench (model-only, eval.benchmark.agent="native") is deliberately
     // uncovered, like every other native-harness benchmark (automationbench,
     // bfcl, mmmu-pro, mmmu-pro-vision, tau-bench, walle): its /grade.sh does

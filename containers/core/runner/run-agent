@@ -5,18 +5,22 @@
 #   - compose/k8s lean base:   the runner sequence in /usr/local/bin/run runs this.
 #
 # Contract enforced here:
-#   - non-root: `gosu agent` drops to the unprivileged agent uid (rule 13);
-#   - bounded:  `timeout -k 30 $TIMEOUT` caps the agent's wall-clock (rule 14).
+#   - non-root: `gosu agent` drops to the unprivileged agent uid (rule 13),
+#     or agentns, which does the same in a network of the agent's own (rule 9);
+#   - bounded:  `timeout -k 30 $TIMEOUT` caps the agent's wall-clock (rule 14),
+#     and the idle bound ends an agent that has stopped calling the model (14a).
 #     `-k 30` force-kills (SIGKILL) 30s after the initial SIGTERM if the agent
 #     process ignores or outlives it — without it, an agent that doesn't die on
 #     SIGTERM (observed with Node-based agents) keeps running past $TIMEOUT with
 #     no enforced cutoff, producing a truncated/ambiguous trace instead of a
 #     clean timeout;
-#   - scrubbed: `env -i <allow-list>` hands the agent ONLY the problem text and
-#     the gateway endpoints — never the task IDENTITY (TASK_ID). A model that
-#     recognizes a benchmark instance id can recall a memorized solution and
-#     inflate the score; the verifier/result steps read the id from the
-#     inherited container env, so grading is unaffected (rule 7).
+#   - scrubbed: `env -i <allow-list>` hands the agent ONLY the problem text (as
+#     the file EVAL_TASK_FILE, which `run` writes: no single argument or
+#     environment string may pass 128 KiB) and the gateway endpoints — never
+#     the task IDENTITY (TASK_ID). A model that recognizes a benchmark instance
+#     id can recall a memorized solution and inflate the score; the
+#     verifier/result steps read the id from the inherited container env, so
+#     grading is unaffected (rule 7).
 #
 # Fail loud if EVAL_AGENT_REASONING_EFFORT is set but the agent's entrypoint
 # doesn't reference it — a supported agent declares itself by using the var.
@@ -44,11 +48,21 @@ if [ -n "${EVAL_MODEL_CONTEXT_WINDOW:-}" ]; then
   fi
 fi
 
+# EVAL_MODEL_IMAGE_INPUT says whether the model takes images: an agent with its own
+# setting for it declares the answer there, so told true, some send images they
+# would not otherwise (each agent's README says what it does). Unset, and for an
+# agent with no such setting, the agent sends what it always has.
+case "${EVAL_MODEL_IMAGE_INPUT:-}" in
+  ''|true|false) ;;
+  *) echo "run-agent: EVAL_MODEL_IMAGE_INPUT must be true or false, not '$EVAL_MODEL_IMAGE_INPUT'" >&2
+     exit 2 ;;
+esac
+
 # Warn (not fail) if EVAL_INTERNET=false but the agent's entrypoint doesn't
 # reference it (agents/RULES.md 20). Unlike EVAL_AGENT_REASONING_EFFORT above,
-# this is NOT the isolation boundary: benchmarks rule 9 already blocks raw
-# internet access (WebFetch-style calls included) unconditionally, on every
-# surface, for every benchmark, regardless of this agent's support. An agent
+# this is NOT the isolation boundary: benchmarks rule 9 blocks raw internet access
+# (WebFetch-style calls included) wherever it holds (rule 24d), regardless of
+# this agent's support. An agent
 # that doesn't deny its own web tools just risks a call bound to fail (rule 19)
 # and, for the LLM provider's own server-side web-search specifically, misses
 # the one client-side mitigation for the channel network isolation can't
@@ -64,7 +78,23 @@ fi
 native=false; [ -f /opt/agent/native ] && native=true
 
 if [ "$native" = false ] && [ "${EVAL_INTERNET:-}" = "false" ] && ! grep -q EVAL_INTERNET /run.sh; then
-  echo "run-agent: EVAL_INTERNET=false but agent '${EVAL_AGENT:-?}' does not support denying its web tools — continuing (network isolation still applies, rule 9)" >&2
+  echo "run-agent: EVAL_INTERNET=false but agent '${EVAL_AGENT:-?}' does not support denying its web tools — continuing (network isolation does not depend on it, rule 9)" >&2
+fi
+
+# EVAL_AGENT_PERMISSIONS=auto runs the harness with its own monitor on in place of the
+# bypass flags (agents/RULES.md 10a). Like EVAL_INTERNET above it warns, not fails: an
+# agent whose harness has no monitor runs as it does without the variable, and the
+# benchmark's verifier says that nothing was judged.
+if [ "${EVAL_AGENT_PERMISSIONS:-}" = "auto" ] && [ "$native" = false ] && ! grep -q EVAL_AGENT_PERMISSIONS /run.sh; then
+  echo "run-agent: EVAL_AGENT_PERMISSIONS=auto but agent '${EVAL_AGENT:-?}' has no monitor to turn on — continuing without one (agents rule 10a)" >&2
+fi
+
+# A benchmark that replays recorded agent turns ships /opt/replay/start (agents/RULES.md
+# 5a). Sourced as root, before the agent exists: it starts a loopback endpoint and
+# repoints the agent's base URLs at it, which the allow-list below then hands over.
+if [ -r /opt/replay/start ]; then
+  . /opt/replay/start || exit 2
+  [ -n "${REPLAY_PID:-}" ] && trap 'kill "$REPLAY_PID" 2>/dev/null' EXIT
 fi
 
 # EVAL_AGENT_ENV names the launch's own variables meant for the agent (the chart
@@ -81,11 +111,14 @@ fi
 #
 # Nor may a forwarded name replace what this script sets the agent itself: the
 # forwarded vars come last in `env -i` below, so they would win. A launch that set
-# ANTHROPIC_BASE_URL, say — or any *_BASE / *_ENDPOINT spelling an agent reads
-# instead (OPENAI_API_BASE, LLM_BASE_URL) — pointed the agent past the gateway,
+# ANTHROPIC_BASE_URL, say — or any *_BASE_URL / *_API_BASE / *_ENDPOINT spelling, or a
+# provider-prefixed *_BASE, an agent reads instead (OPENAI_API_BASE, LLM_BASE_URL) —
+# pointed the agent past the gateway,
 # whose records are every token count and budget the run reports; PATH, HOME, a
 # proxy, LD_PRELOAD, NODE_OPTIONS, PYTHONPATH or BASH_ENV swapped the agent's
-# runtime underneath it (rule 7).
+# runtime underneath it (rule 7). A plain service-URL name a task defines for its own
+# services (CUSTOMER_BASE, API_BASE: terminal-bench-4.1 payments-pipeline-fix and
+# live-database-cutover) is not a gateway spelling and is forwarded.
 forward=()
 for name in ${EVAL_AGENT_ENV:-}; do
   if ! [[ "$name" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]]; then
@@ -97,12 +130,37 @@ for name in ${EVAL_AGENT_ENV:-}; do
     EVAL_*|JOB_*|EXPECTED_*|*TASK*|*ANSWER*|*KEY*|*TOKEN|*TOKEN_*|*SECRET*|*PASSWORD*|*CREDENTIAL*|*AUTH*)
       echo "run-agent: EVAL_AGENT_ENV names $name, which the agent must not receive" >&2
       exit 2 ;;
-    PATH|HOME|USER|LANG|MODEL|TIMEOUT|*_BASE_URL|*_BASE|*_ENDPOINT|*PROXY*|LD_*|NODE_OPTIONS|NODE_PATH|PYTHON*|BASH_ENV|ENV)
+    PATH|HOME|USER|LANG|MODEL|TIMEOUT|*_BASE_URL|*_API_BASE|*LLM*_BASE|OPENAI_*BASE|ANTHROPIC_*BASE|GOOGLE_*BASE|GEMINI_*BASE|AZURE_*BASE|*_ENDPOINT|*PROXY*|LD_*|NODE_OPTIONS|NODE_PATH|PYTHON*|BASH_ENV|ENV)
       echo "run-agent: EVAL_AGENT_ENV names $name, which would replace the agent's own runtime or gateway" >&2
       exit 2 ;;
   esac
   [ -n "${!name+x}" ] && forward+=("$name=${!name}")
 done
+
+# A task whose upstream `main` container has an environment (service hostnames and the
+# fixture credentials of its own services: terminal-bench-4.1 live-database-cutover's
+# MYSQL_PASSWORD) lists those names in /.meta/agent-env-names, baked into the task image
+# at build time. They are read from that file only, never from a variable, so a launch
+# cannot add to them: EVAL_AGENT_ENV above stays as strict as ever, and an
+# EVAL_TASK_AGENT_ENV-style variable is not looked at. Credential-like names are allowed
+# here (they are the task's own fixture values), the task id, the gold answer, the
+# framework namespaces, the model providers' namespaces and the gateway / runtime names
+# stay refused whatever the file says.
+if [ -s /.meta/agent-env-names ]; then
+  for name in $(cat /.meta/agent-env-names); do
+    if ! [[ "$name" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]]; then
+      echo "run-agent: /.meta/agent-env-names names '$name', which is not a variable name" >&2
+      exit 2
+    fi
+    upper=${name^^}
+    case "$upper" in
+      EVAL_*|JOB_*|EXPECTED_*|*TASK*|*ANSWER*|OPENAI_*|ANTHROPIC_*|GOOGLE_*|GEMINI_*|AZURE_*|LLM_*|LITELLM_*|PATH|HOME|USER|LANG|MODEL|TIMEOUT|*_BASE_URL|*_API_BASE|*_ENDPOINT|*PROXY*|LD_*|NODE_OPTIONS|NODE_PATH|PYTHON*|BASH_ENV|ENV)
+        echo "run-agent: /.meta/agent-env-names names $name, which the agent must not receive" >&2
+        exit 2 ;;
+    esac
+    [ -n "${!name+x}" ] && forward+=("$name=${!name}")
+  done
+fi
 
 # stdout/stderr go straight to /output/agent/{stdout,stderr}.log (raw, not via
 # process-compose's JSON log envelope, which breaks verifiers reading stdout).
@@ -110,25 +168,138 @@ done
 # /usr/local/bin/run (single-container) or set by the orchestrator (compose/k8s).
 #
 # Not exec'd: record the exit status for write-result (rule 16). 124 = timeout.
-rc=0
+#
+# Idle bound (benchmarks rule 14a): an agent with no model call for IDLE_TIMEOUT
+# seconds is stopped and graded as it is (#895: one that answered and never
+# exited held its pod until $TIMEOUT). The clock is the mtime of the edge's
+# EDGE_ACTIVITY file, moved by each forwarded call and reply chunk, so a long
+# reply is not quiet. /usr/local/bin/run has refused a malformed value (14c).
+idle=$(( 10#${IDLE_TIMEOUT:-1800} ))
+# Off for a native harness (rule 12c), and without a clock (14d): a guessed one
+# would stop agents that are working.
+if [ "$native" = true ]; then
+  idle=0
+elif [ ! -f "${EDGE_ACTIVITY:-}" ]; then
+  [ "$idle" -eq 0 ] || echo "run-agent: no edge activity file (EDGE_ACTIVITY='${EDGE_ACTIVITY:-}') — idle bound off" >&2
+  idle=0
+fi
+
+install -d -m 0700 /run/runner
+
+# Offline, the agent runs in a network of its own (benchmarks/RULES.md 9, 24d):
+# loopback alone, on which agentns bridges each port of the edge the base URLs
+# above name (the replay shim's, when it has repointed them) and each port the
+# benchmark declares in EVAL_AGENT_PORTS, to the same port on the runner's loopback.
+# It is on in a Kubernetes pod, where nothing else stops the agent's egress, unless
+# EVAL_AGENT_NETNS=false (the chart's agentNetns); elsewhere only EVAL_AGENT_NETNS=true
+# asks for it. A benchmark whose sidecars or services reach the agent by name
+# keeps it on the runner's network (EVAL_AGENT_NETWORK=runner). Where the pod cannot
+# give it the namespace (a seccomp profile denying unshare, a base URL off loopback),
+# the agent stays where it was, with a warning, and the mark write-result records
+# says which network it had. Any other failure to start it there (a bad
+# EVAL_AGENT_PORTS, a full namespace quota) errors the attempt instead: run on the
+# runner's network, an offline agent would have the internet.
+drop=(gosu agent)
+rm -f /run/runner/netns
+if [ "${EVAL_AGENT_NETNS:-${KUBERNETES_SERVICE_HOST:+true}}" = true ] && [ "$native" = false ] \
+   && [ "${EVAL_INTERNET:-}" = false ] && [ "${EVAL_AGENT_NETWORK:-}" != runner ]; then
+  ports=()
+  for p in ${EVAL_AGENT_PORTS:-}; do ports+=(-p "$p"); done
+  for url in "${OPENAI_BASE_URL:-}" "${ANTHROPIC_BASE_URL:-}" "${GOOGLE_GEMINI_BASE_URL:-}"; do
+    if [[ "$url" =~ ^http://(localhost|127\.0\.0\.1):([0-9]+)(/|$) ]]; then
+      ports+=(-p "${BASH_REMATCH[2]}")
+    elif [ -n "$url" ]; then
+      ports=(); why="base URL $url is not a port on the runner's loopback"; break
+    fi
+  done
+  if [ "${#ports[@]}" -eq 0 ]; then
+    echo "run-agent: ${why:-no base URL to bridge} — the agent keeps the runner's network" >&2
+  elif why=$(/usr/local/sbin/agentns "${ports[@]}" -u agent -- true 2>&1); then
+    drop=(/usr/local/sbin/agentns "${ports[@]}" -u agent --)
+    : > /run/runner/netns
+    # The reap's uid, resolved now: the agent may write the passwd file.
+    agent_uid=$(id -u agent)
+  elif [ $? -eq 77 ]; then
+    echo "run-agent: no network of its own for the agent (${why#agentns: }) — it keeps the runner's" >&2
+  else
+    echo "run-agent: cannot start the agent in a network of its own (${why#agentns: })" >&2
+    printf 70 > /output/agent/.exit-code
+    exit 70
+  fi
+fi
+
+# In the background, so the idle bound can watch it.
+started=$(date +%s)
 if [ "$native" = true ]; then
   timeout -k 30 "${TIMEOUT:-300}" \
-    /run.sh > /output/agent/stdout.log 2> /output/agent/stderr.log || rc=$?
+    /run.sh > /output/agent/stdout.log 2> /output/agent/stderr.log &
 else
-  timeout -k 30 "${TIMEOUT:-300}" gosu agent env -i \
+  timeout -k 30 "${TIMEOUT:-300}" "${drop[@]}" env -i \
     PATH=/usr/local/bin:/usr/local/sbin:/usr/sbin:/usr/bin:/sbin:/bin \
     HOME=/home/agent USER=agent LANG=C.UTF-8 \
-    TASK="${TASK:-}" MODEL="${MODEL:-}" TIMEOUT="${TIMEOUT:-300}" \
+    EVAL_TASK_FILE="${EVAL_TASK_FILE:-}" MODEL="${MODEL:-}" TIMEOUT="${TIMEOUT:-300}" \
     EVAL_AGENT_REASONING_EFFORT="${EVAL_AGENT_REASONING_EFFORT:-}" \
     EVAL_INTERNET="${EVAL_INTERNET:-}" \
     EVAL_MODEL_CONTEXT_WINDOW="${EVAL_MODEL_CONTEXT_WINDOW:-}" \
+    EVAL_MODEL_IMAGE_INPUT="${EVAL_MODEL_IMAGE_INPUT:-}" \
+    EVAL_AGENT_PERMISSIONS="${EVAL_AGENT_PERMISSIONS:-}" \
     OPENAI_BASE_URL="${OPENAI_BASE_URL:-}" OPENAI_API_KEY=sk-proxy \
     ANTHROPIC_BASE_URL="${ANTHROPIC_BASE_URL:-}" ANTHROPIC_API_KEY=sk-proxy \
     GOOGLE_GEMINI_BASE_URL="${GOOGLE_GEMINI_BASE_URL:-}" GEMINI_API_KEY=sk-proxy \
     "${forward[@]}" \
-    /run.sh > /output/agent/stdout.log 2> /output/agent/stderr.log || rc=$?
+    /run.sh > /output/agent/stdout.log 2> /output/agent/stderr.log &
+fi
+agent_pid=$!
+
+idled=false
+while [ "$idle" -gt 0 ] && sleep 1 && kill -0 "$agent_pid" 2>/dev/null; do
+  # The clock starts with the agent, not with the edge's bring-up before it.
+  called=$(stat -c %Y "$EDGE_ACTIVITY" 2>/dev/null || echo "$started")
+  [ "$called" -ge "$started" ] || called=$started
+  quiet=$(( $(date +%s) - called ))
+  [ "$quiet" -ge "$idle" ] || continue
+  # Past $TIMEOUT, timeout(1) is already stopping the agent through its 30 s -k
+  # grace, and the bound that fired first keeps the stop (14f). 0 is no limit.
+  limit=${TIMEOUT:-300}
+  [ "$limit" -gt 0 ] 2>/dev/null && [ $(( $(date +%s) - started )) -ge "$limit" ] && break
+  idled=true
+  # Marked before the stop, so an agent that catches it and exits 0 is idle too
+  # (14e), and kept where the agent cannot reach: in a directory it owns, a
+  # planted link would turn root's write into one of the agent's choosing, and
+  # the mark could be deleted. Bounded, as a /proc read can block.
+  : > /run/runner/idle
+  timeout -s KILL 10 proc-record "stopped: no model call for $quiet s" > /run/runner/idle.log 2>&1
+  # timeout(1) passes the TERM to the agent's process group. It exits as soon
+  # as the agent does, so the KILL goes to the group either way: a child that
+  # ignored the TERM must not run on into grading (14a).
+  kill -TERM "$agent_pid" 2>/dev/null
+  for _ in $(seq 20); do kill -0 "$agent_pid" 2>/dev/null || break; sleep 2; done
+  kill -KILL -- "-$agent_pid" 2>/dev/null || true
+  break
+done
+rc=0
+wait "$agent_pid" || rc=$?
+# What a KILL left running as the agent (agentns kills it on a clean exit too).
+# Left running, it could change what is graded, so a failed reap errors the attempt.
+if [ -f /run/runner/netns ]; then
+  /usr/local/sbin/agentns reap -u "$agent_uid" || rc=70
 fi
 printf '%s' "$rc" > /output/agent/.exit-code
+# The record goes to the agent's directory as the agent, so a link there can
+# only point where the agent could write already (14g).
+if [ "$idled" = true ]; then
+  gosu agent tee /output/agent/idle.log < /run/runner/idle.log > /dev/null || true
+fi
+
+# An agent that ignores the TERM at $TIMEOUT is KILLed 30 s later, and the KILL
+# ends timeout(1) too: 137, as for an agent killed for memory, but only that
+# KILL comes so late. The agent timed out (rule 14): marked for write-result,
+# which keeps the real code, and cleared each round (aider-polyglot runs two).
+# 0 is no limit. $SECONDS starts a moment before the agent; read a few seconds
+# late (a slow write to /output), it still cannot make an earlier 137 that late.
+rm -f /output/agent/.timed-out
+[ "$rc" -eq 137 ] && [ "${TIMEOUT:-300}" -gt 0 ] \
+  && [ "$SECONDS" -ge $(( ${TIMEOUT:-300} + 30 )) ] && : > /output/agent/.timed-out
 
 # On a non-zero exit the agent's own diagnostics (upstream 4xx/5xx from the
 # gateway, connection refused, auth rejections) sit only in stderr.log, and the
@@ -138,8 +309,11 @@ printf '%s' "$rc" > /output/agent/.exit-code
 # to a tail so a normal streaming-client disconnect doesn't dump the whole log;
 # the full trace stays in /output/agent/stderr.log. rc 124 = timeout (rule 14).
 if [ "$rc" -ne 0 ]; then
+  how=
+  [ "$rc" -eq 124 ] && how=' (timeout)'
+  [ "$idled" = true ] && how=" (idle: no model call for ${idle}s, see /output/agent/idle.log)"
   {
-    echo "run-agent: agent '${EVAL_AGENT:-?}' exited $rc$( [ "$rc" -eq 124 ] && echo ' (timeout)' ) — last stderr (full log: /output/agent/stderr.log):"
+    echo "run-agent: agent '${EVAL_AGENT:-?}' exited $rc$how — last stderr (full log: /output/agent/stderr.log):"
     tail -n 25 /output/agent/stderr.log 2>/dev/null | sed 's/^/  | /'
   } >&2
 fi

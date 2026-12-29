@@ -237,3 +237,15 @@ eval-containers oracle chipbench --task-id 0   # gold = RefModule renamed TopMod
 
 Upstream reports pass@1/5/10 over n samples; one run here is one sample —
 repeat with `-r` for pass@k.
+
+### Configuration study (off by default)
+
+Two environment variables change upstream's settings for a study of how much of a
+model's score is configuration. Both default to upstream's behaviour.
+
+| Variable | Default | Effect |
+|---|---|---|
+| `CHIPBENCH_MAX_TOKENS` | `16384` | Reply limit per call. Reasoning models can spend all 16,384 tokens thinking and return no code; `65536` lets them finish. |
+| `CHIPBENCH_STRIP_FENCES` | `0` | `1` drops ```` ``` ```` lines inside the `[BEGIN]`/`[DONE]` block, which upstream passes to iverilog as code. |
+
+Scores with either set are not comparable to the paper.

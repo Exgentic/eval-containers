@@ -63,6 +63,16 @@ benchmark's `agent: native` is structural (benchmarks/RULES.md 12b).
 {{- if not (empty .Values.storageOverride) -}}
 {{- $over = mergeOverwrite $over (dict "resources" (dict "limits" (dict "ephemeral-storage" (.Values.storageOverride | toString)))) -}}
 {{- end -}}
+{{- /* A run's idleTimeout wins over a preset's, like timeout. A whole number goes
+       as a string, since a merge skips a 0 and would keep the preset's; a
+       fractional one stays a float, for job.yaml to refuse. */ -}}
+{{- $it := .Values.idleTimeout -}}
+{{- if and (not (kindIs "invalid" $it)) (ne (toString $it) "") -}}
+{{- if or (kindIs "int64" $it) (kindIs "int" $it) (and (kindIs "float64" $it) (eq (float64 (int64 $it)) $it)) -}}
+{{- $it = int64 $it | toString -}}
+{{- end -}}
+{{- $over = mergeOverwrite $over (dict "idleTimeout" $it) -}}
+{{- end -}}
 {{- /* A preset's runnerExtraEnv adds to the caller's, merged by name with the
        caller winning: a list merge replaces, which dropped a run's own upstream
        and key, and a repeated name is rejected by server-side apply. */ -}}
@@ -111,6 +121,11 @@ kueue.x-k8s.io/queue-name: {{ . | quote }}
      names are truncated and suffixed with an 8-char sha1 of the full name, so the
      mapping stays deterministic and collision-safe. `trimAll "-."` keeps the
      truncation from ending on a separator, which DNS-1123 also forbids.
+
+     A dataset (Indexed) Job has less room: each pod's hostname is
+     `<name>-<index>`, a DNS label of at most 63, and the API server refuses the
+     Job whose last one, `-<datasetSize-1>`, would not fit (#904). So its bound is
+     63 less that suffix, and a name past it is cut to leave room for the hash.
 
      Call this; never restate it. The name is an interface — a launcher finds
      the Job it just applied by name (the dashboard does, to own the run's
@@ -166,8 +181,12 @@ emptyDir: {}
        considered. The hash is of $raw, not the sanitised form, so two ids that
        sanitise alike still get distinct names. */ -}}
 {{- $s := trimAll "-." (regexReplaceAll "[^a-z0-9.-]+" (lower $raw) "-") -}}
-{{- if gt (len $s) 63 -}}
-{{- printf "%s-%s" (trimAll "-." (trunc 54 $s)) (sha1sum $raw | trunc 8) -}}
+{{- $max := 63 -}}
+{{- if .datasetSize -}}
+{{- $max = sub 63 (len (printf "-%d" (sub (int .datasetSize) 1))) | int -}}
+{{- end -}}
+{{- if gt (len $s) $max -}}
+{{- printf "%s-%s" (trimAll "-." (trunc (sub $max 9 | int) $s)) (sha1sum $raw | trunc 8) -}}
 {{- else -}}
 {{- $s -}}
 {{- end -}}
@@ -192,6 +211,73 @@ emptyDir: {}
 {{- define "eval.runnerImage" -}}
 {{- $ba := ternary (printf "%s-%s--%s" .benchmark .task .agent | lower) (printf "%s--%s" .benchmark .agent) (.perTask | default false) -}}
 {{- if .runnerImageRef }}{{ .runnerImageRef }}{{ else if .flatImages }}{{ .registry }}/{{ include "eval.flat" $ba }}{{ .imageSuffix }}:{{ .runnerTag }}{{ else }}{{ .registry }}/evals/{{ $ba }}:{{ .runnerTag }}{{ end -}}
+{{- end -}}
+
+{{/* eval.verifierImage — the separate-verifier container (values `verifier`), named
+     like the runner image with the agent swapped for `verifier`: the verifier does not
+     depend on the agent, so one image serves every agent. */}}
+{{- define "eval.verifierImage" -}}
+{{- $ba := ternary (printf "%s-%s--verifier" .benchmark .task | lower) (printf "%s--verifier" .benchmark) (.perTask | default false) -}}
+{{- if .verifier.imageRef }}{{ .verifier.imageRef }}{{ else if .flatImages }}{{ .registry }}/{{ include "eval.flat" $ba }}{{ .imageSuffix }}:{{ .runnerTag }}{{ else }}{{ .registry }}/evals/{{ $ba }}:{{ .runnerTag }}{{ end -}}
+{{- end -}}
+
+{{/* eval.podSidecarImage — one service of a multi-service task (values `podSidecars`),
+     named like the verifier image with the service in place of `verifier`:
+     evals/<benchmark>-<task>--<service>. Takes (dict "v" <values> "name" <service>). */}}
+{{- define "eval.podSidecarImage" -}}
+{{- $ba := printf "%s-%s--%s" .v.benchmark .v.task .name | lower -}}
+{{- if .v.flatImages }}{{ .v.registry }}/{{ include "eval.flat" $ba }}{{ .v.imageSuffix }}:{{ .v.runnerTag }}{{ else }}{{ .v.registry }}/evals/{{ $ba }}:{{ .v.runnerTag }}{{ end -}}
+{{- end -}}
+
+{{/* eval.podSidecar — the container spec of one service. Takes
+     (dict "v" <values> "name" <service> "sc" <entry> "native" <bool>). `native` puts a
+     restartPolicy: Always and the compose healthcheck as a startupProbe, which is what
+     holds the next container (and finally the runner) until the service is healthy. */}}
+{{- define "eval.podSidecar" -}}
+{{- $v := .v }}{{- $sc := .sc }}
+- name: sc-{{ .name }}
+  {{- if .native }}
+  restartPolicy: Always
+  {{- end }}
+  image: {{ include "eval.podSidecarImage" (dict "v" $v "name" .name) }}
+  imagePullPolicy: {{ $v.imagePullPolicy | default "IfNotPresent" }}
+  {{- if $sc.args }}
+  args: {{ toJson $sc.args }}
+  {{- end }}
+  {{- $env := $sc.env | default list }}
+  {{- /* a regular container (not a native sidecar) has to end for the Job to complete */}}
+  {{- if and (not .native) (eq $sc.kind "sidecar") }}{{ $env = append $env (dict "name" "TBENCH_EXIT_ON_STOP" "value" "1") }}{{ end }}
+  {{- with $env }}
+  env:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+  {{- if eq $sc.kind "sidecar" }}
+  # The collect agent (sidecars/collect-agent.sh) writes into the shared volume, and
+  # runs the collect commands as upstream's `docker exec` did: as root.
+  securityContext:
+    runAsUser: 0
+  {{- end }}
+  {{- $res := deepCopy $v.podSidecars.resources }}
+  {{- with index ($v.podSidecars.resourcesByService | default dict) .name }}{{ $res = mergeOverwrite $res . }}{{ end }}
+  {{- if $sc.cpus }}{{ $_ := set $res.limits "cpu" (toString $sc.cpus) }}{{ $_ := set $res.requests "cpu" (toString $sc.cpus) }}{{ end }}
+  resources:
+    {{- toYaml $res | nindent 4 }}
+  {{- if and .native $sc.probe }}
+  startupProbe:
+    exec: { command: {{ toJson $sc.probe.command }} }
+    periodSeconds: {{ $sc.probe.periodSeconds }}
+    timeoutSeconds: {{ $sc.probe.timeoutSeconds }}
+    failureThreshold: {{ $sc.probe.failureThreshold }}
+  {{- end }}
+  {{- if or (eq $sc.kind "sidecar") $sc.shmSize }}
+  volumeMounts:
+    {{- if eq $sc.kind "sidecar" }}
+    - { name: sidecar-io, mountPath: /sidecar-io }
+    {{- end }}
+    {{- if $sc.shmSize }}
+    - { name: shm-{{ .name }}, mountPath: /dev/shm }
+    {{- end }}
+  {{- end }}
 {{- end -}}
 
 {{/* eval.outputRoot — where this run writes.

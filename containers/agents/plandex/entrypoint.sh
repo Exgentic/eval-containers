@@ -92,5 +92,7 @@ plandex models custom -f "$CMF" --save >/dev/null 2>&1 || true
 plandex set-model default eval-mock-pack >/dev/null 2>&1 || true
 plandex new --full --name eval-task >/dev/null 2>&1 || true
 plandex set-model eval-mock-pack >/dev/null 2>&1 || true
-# `plandex tell` opens /dev/tty; wrap in `script` for a fake-PTY.
-exec script -qec "plandex tell --apply --auto-exec --auto-load-context --auto-update-context --commit \"$TASK\"" /dev/null
+# `plandex tell` opens /dev/tty; wrap in `script` for a fake-PTY. -f: the task
+# is a file plandex reads, never part of the command line `script` runs: there
+# its quotes and `$` were the shell's, and one over 128 KiB fails exec.
+exec script -qec "plandex tell -f \"$EVAL_TASK_FILE\" --apply --auto-exec --auto-load-context --auto-update-context --commit" /dev/null

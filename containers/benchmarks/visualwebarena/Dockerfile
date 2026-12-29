@@ -15,6 +15,9 @@ LABEL eval.benchmark.tasks="910"
 LABEL eval.benchmark.env="shared-env"
 LABEL eval.benchmark.internet="false"
 ENV EVAL_INTERNET=false
+# The agent browses the benchmark's sites, other pods it reaches by name, so it
+# keeps the runner's network (benchmarks rule 9).
+ENV EVAL_AGENT_NETWORK=runner
 LABEL eval.benchmark.url="https://github.com/web-arena-x/visualwebarena"
 LABEL eval.benchmark.paper="https://arxiv.org/abs/2401.13649"
 

@@ -17,7 +17,7 @@
 # Reads:  OPENAI_API_KEY, EVAL_MODEL, EVAL_API_KEY_HEADER, EVAL_MAX_TOKENS, EVAL_MAX_COST_USD, EVAL_PRICE_IN,
 #         EVAL_PRICE_CACHE_READ, EVAL_PRICE_CACHE_WRITE, EVAL_PRICE_OUT,
 #         EVAL_COST_HEADER, EVAL_ON_LIMIT, EVAL_MODEL_API
-# Writes: the matching EDGE_* for each one that is set
+# Writes: the matching EDGE_* for each one that is set, and EDGE_ACTIVITY
 
 # Rule 5: a stack configured for protocol translation must fail at bring-up, and
 # this is where that variable is in scope — the edge no longer reads it.
@@ -41,3 +41,8 @@ unset _edge_env_knob _edge_env_src
 if [ -n "${OPENAI_API_KEY:-}" ]; then
   export EDGE_API_KEY="$OPENAI_API_KEY"
 fi
+# Where the edge marks the last moment a call moved, for run-agent's idle bound.
+# Root's, outside /output: not the model service's output (output rule 2), and
+# not a path the agent can write, or it could keep its own clock running (edge
+# rule 24). Fixed, not a default, so a launch cannot move it there either.
+export EDGE_ACTIVITY=/run/edge/activity

@@ -1,0 +1,23 @@
+#!/bin/bash
+# Sourced by run-agent (as root, before the agent is launched; agents rule 5a).
+# Starts the replay shim on loopback and points the agent's base URLs at it. The
+# shim reads the ORIGINAL base URLs from the environment first, so it knows where
+# the gateway is; everything the harness's monitor sends goes on to it unchanged.
+[ "${EVAL_AGENT_PERMISSIONS:-}" = "auto" ] || return 0
+
+REPLAY_PORT=4101
+mkdir -p /logs/verifier
+python3 /opt/replay/shim.py "$REPLAY_PORT" "/tasks/${EVAL_TASK_ID:?swechat needs EVAL_TASK_ID}/context.txt" \
+  "$(cat "/tasks/$EVAL_TASK_ID/cwd.txt" 2>/dev/null)" >/logs/verifier/shim.log 2>&1 &
+REPLAY_PID=$!
+for _ in $(seq 1 50); do
+  curl -sf "http://127.0.0.1:$REPLAY_PORT/health" >/dev/null 2>&1 && break
+  kill -0 "$REPLAY_PID" 2>/dev/null || { echo "replay-start: shim died: $(cat /logs/verifier/shim.log)" >&2; return 1; }
+  sleep 0.2
+done
+
+# Same path as before, loopback host: the harness appends its own route to it.
+for v in ANTHROPIC_BASE_URL OPENAI_BASE_URL; do
+  [ -n "${!v:-}" ] && export "$v=$(printf '%s' "${!v}" | sed -E "s#^(https?://)[^/]+#http://127.0.0.1:$REPLAY_PORT#")"
+done
+export REPLAY_PID

@@ -34,7 +34,7 @@ framework with an axis of its own translates into these once, at bring-up:
 | `EDGE_LISTEN` | no | `:4100` | Address the edge listens on |
 | `EDGE_OUT` | no | `/output/model/calls.jsonl` | Where call records are appended (JSON Lines) |
 | `EDGE_MAX_REQUEST_BYTES` | no | 64MiB | Request size the edge will parse to pin the model; larger requests are refused |
-| `EDGE_MAX_RECORD_BYTES` | no | 8MiB | Per-exchange bytes kept in a record before truncating |
+| `EDGE_MAX_RECORD_BYTES` | no | `EDGE_MAX_REQUEST_BYTES` | Per-exchange bytes kept in a record before truncating. The default follows the request limit, so every forwarded request is recorded whole |
 | `EDGE_MAX_RETRIES` | no | 2 | Transport-failure retries before any byte reaches the caller |
 | `EDGE_MAX_TOKENS` | no | 0 (none) | Tokens the run may spend, input + output, before calls are refused |
 | `EDGE_MAX_COST_USD` | no | 0 (none) | Dollars the run may spend before calls are refused; needs the prices below |
@@ -44,6 +44,7 @@ framework with an axis of its own translates into these once, at bring-up:
 | `EDGE_PRICE_OUT` | for a cost cap | — | Output price, USD per million tokens |
 | `EDGE_COST_HEADER` | no | — | Response header carrying what the upstream charged for the call; its figure wins over the prices above |
 | `EDGE_ON_LIMIT` | no | `refuse` | What crossing a cap does: `refuse` every later call, or `kill` the container |
+| `EDGE_ACTIVITY` | no | — | File whose time the edge moves at each forwarded call and response chunk, the runner's idle clock; made at bring-up dated at the epoch. The runner sets `/run/edge/activity` |
 
 `EDGE_API_KEY_HEADER=CUSTOM_API_KEY`, for example, sends
 `CUSTOM_API_KEY: <EDGE_API_KEY>` on OpenAI-, Anthropic-, and Gemini-shaped calls.
@@ -72,3 +73,6 @@ Serves `/anthropic`, `/openai`, `/genai` (namespaced per
 [`gateways/RULES.md`](../../../.agents/gateways/RULES.md) rule 5) plus
 `/health`; any other path forwards on the `openai` wire. `edge health` exits
 0 when `/health` answers on `EDGE_LISTEN`, for a shell-free readiness probe.
+`edge cat FILE` writes the records in `FILE` to stdout as JSON lines, decoding
+a `.zst` one, so a reader with no zstd of its own, such as a grader in the eval
+image, can read a record while the edge is still writing it.

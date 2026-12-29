@@ -101,7 +101,7 @@ human or agent judgment until we get more mechanical coverage.
 14. **Ground truth was NOT in the agent's context.**
     `task/input/answer.txt` exists (it's what `test.sh` compares
     against) BUT MUST NOT appear anywhere in the agent-visible surface:
-    not in `TASK`, not in any tool result, not in `stdout.log` before
+    not in the task, not in any tool result, not in `stdout.log` before
     the agent's final answer. A leaked answer invalidates the run.
 
 15. **System context matches the benchmark contract.** The first

@@ -3,12 +3,19 @@
 # README). Without this preset the chart's 300s default applied on the cluster,
 # so cluster runs got 1/50th of the budget a local run gets.
 timeout: '15000'
-# cpu/memory match compose.yaml (rule 24e).
+# cpu/memory match compose.yaml (rule 24e). ephemeral-storage is k8s-only:
+# without it the pod took the namespace's LimitRange default (4Gi on
+# exgentic-ns), and agents' fuzzing corpora were evicted at it. 16Gi is headroom,
+# not a measured peak, and kept well under a node's spare disk: a runaway writer
+# fills its limit before it is evicted. The 2Gi request only reserves node disk.
+# A run that needs more sets `--set storageOverride=`.
 resources:
   requests:
     cpu: 300m
     memory: 512Mi
+    ephemeral-storage: 2Gi
   limits:
     cpu: '2'
     # 4Gi: small step from the 2Gi default after OOMs; size TBD (#745)
     memory: 4Gi
+    ephemeral-storage: 16Gi

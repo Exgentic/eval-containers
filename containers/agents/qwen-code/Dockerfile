@@ -15,7 +15,7 @@ RUN npm install -g @qwen-code/qwen-code@${AGENT_VERSION}
 RUN cat > /opt/agent/install.sh <<'I' && chmod +x /opt/agent/install.sh
 #!/bin/bash
 set -euo pipefail
-for b in node npm npx qwen; do [ -e /opt/agent/node/bin/$b ] && ln -sf /opt/agent/node/bin/$b /usr/local/bin/$b || true; done
+/opt/agent/link-node.sh qwen
 I
 
 RUN cat > /run.sh <<'E' && chmod +x /run.sh
@@ -35,19 +35,31 @@ export OPENAI_MODEL="$DM"
 GC=""
 if [ -n "${EVAL_MODEL_CONTEXT_WINDOW:-}" ]; then
   W=$EVAL_MODEL_CONTEXT_WINDOW
-  GC=",\"generationConfig\":{\"contextWindowSize\":$W}"
+  GC="\"contextWindowSize\":$W"
   CAP=${QWEN_CODE_MAX_OUTPUT_TOKENS:-64000}
   [[ "$CAP" =~ ^[1-9][0-9]*$ ]] || CAP=64000
   [ "$CAP" -le $(( W * 3 / 10 )) ] || export QWEN_CODE_MAX_OUTPUT_TOKENS=$(( W * 3 / 10 ))
 fi
+# EVAL_MODEL_IMAGE_INPUT is the provider's `modalities`, qwen's own setting for it
+# (guessed from the model's name unless told; text-only for a name qwen doesn't
+# know): told true, {"image":true}, and qwen's read_file hands the model the images
+# it opens; told false, {"image":false}, and it answers "This model does not support
+# image input". Told either, the object replaces qwen's guess whole, so a name qwen
+# takes to accept PDFs, audio or video (gemini-*, claude-*; for video, qwen3.5-plus,
+# qwen3.6-plus, coder-model, qwen-vl-*, qwen3-vl-* and kimi-k2.5) no longer sends
+# those.
+case "${EVAL_MODEL_IMAGE_INPUT:-}" in
+  true|false) GC="${GC:+$GC,}\"modalities\":{\"image\":$EVAL_MODEL_IMAGE_INPUT}" ;;
+esac
+[ -z "$GC" ] || GC=",\"generationConfig\":{$GC}"
 cat > "$HOME/.qwen/settings.json" <<CONF
 {"modelProviders":{"openai":[{"id":"$DM","name":"$DM","baseUrl":"$OPENAI_BASE_URL","envKey":"OPENAI_API_KEY"$GC}]},"security":{"auth":{"selectedType":"openai"}},"model":{"name":"$DM"}}
 CONF
 export GEMINI_SANDBOX=false
 export QWEN_SANDBOX=false
-# `-p=`: a task beginning with "-" is otherwise parsed as options, not as the
-# prompt, and qwen does not run it. (`--prompt=` would strip quotes around it.)
-exec qwen --yolo -p="$TASK"
+# The task is qwen's stdin, which qwen ends with a blank line: as an argument,
+# one over 128 KiB fails exec, and one beginning with "-" is parsed as options.
+exec qwen --yolo < "$EVAL_TASK_FILE"
 E
 
 ENTRYPOINT ["/run.sh"]

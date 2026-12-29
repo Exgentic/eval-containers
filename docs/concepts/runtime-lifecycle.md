@@ -60,17 +60,18 @@ The container starts, and four things happen in order:
 
 The benchmark's entrypoint (`/entrypoint.sh`) runs first. Its job is to
 materialize the specific task: it sets a `TASK` environment variable
-with the plain-text prompt the agent will see, then hands control to
-the framework. Most benchmarks ship a file with all their tasks and
-unpack the one matching `EVAL_TASK_ID`; some bake one task per image
-at build time instead.
+with the plain-text prompt the agent will see (or `EVAL_TASK_FILE`, a
+file holding it, for a prompt that can pass the 128 KiB Linux allows
+one environment string), then hands control to the framework. Most
+benchmarks ship a file with all their tasks and unpack the one matching
+`EVAL_TASK_ID`; some bake one task per image at build time instead.
 
 ### 2. Agent — solve the task
 
 The agent's script (`/run.sh`) runs next. It sees a deliberately small
 environment:
 
-- `TASK` — the problem to solve
+- `EVAL_TASK_FILE` — a file holding the problem to solve
 - `OPENAI_BASE_URL` / `ANTHROPIC_BASE_URL` / `GOOGLE_GEMINI_BASE_URL`
   — all pointing at the gateway proxy, never at a real provider
 - `MODEL` — which model to talk to

@@ -106,6 +106,15 @@ if ! cf=$(conftest test "$OUT"/*.yaml --policy "$POLICY" 2>&1); then
   fail=$((fail + 1))
 fi
 
+# 4a. the policies' own unit tests (`*_test.rego`): each rule fires on its bad
+# example and not on its good one (tests/static/RULES.md 11). `conftest test`
+# above does not run them.
+if ! cv=$(conftest verify --policy "$POLICY" 2>&1); then
+  echo "conftest verify: a helm policy unit test failed:"
+  printf '%s\n' "$cv" | grep -E 'FAIL|failure' | sed 's/^/  /'
+  fail=$((fail + 1))
+fi
+
 # 4b. the sidecars are optional, and the gateway is off by default: off, neither
 # container renders, and the edge is handed the real upstream instead of the
 # gateway's loopback.
@@ -158,6 +167,27 @@ done
 [ "$(grep -c 'name: EVAL_DESKTOP_HOST$' <<<"$out")" = 1 ] ||
   { echo "FAIL runnerExtraEnv: a name both set renders twice"; fail=$((fail + 1)); }
 env_probe null >/dev/null || { echo "FAIL runnerExtraEnv: a null caller list does not render"; fail=$((fail + 1)); }
+
+# 4e. whether the model takes images reaches the agent as given, `--set`'s boolean
+# false included, not at all when unset, and anything but true or false refuses
+# to render.
+image_input() { helm template image-input "$CHART" --set benchmark="${names[0]}" --set ephemeral=true "$@" 2>&1; }
+for given in "--set=modelImageInput=false false" "--set-string=modelImageInput=false false" \
+  "--set=modelImageInput=true true" "--set-string=modelImageInput= " "--set=ephemeral=true "; do
+  flag=${given% *} want=${given##* }
+  if ! out=$(image_input "$flag"); then
+    echo "FAIL modelImageInput: $flag does not render: $out"; fail=$((fail + 1)); continue
+  fi
+  got=$(printf '%s\n' "$out" | grep -o 'name: EVAL_MODEL_IMAGE_INPUT, value: "[^"]*"' | sed 's/.*value: "\(.*\)"/\1/')
+  [ "$got" = "$want" ] ||
+    { echo "FAIL modelImageInput: $flag rendered EVAL_MODEL_IMAGE_INPUT=\"$got\", not \"$want\""; fail=$((fail + 1)); }
+done
+for flag in --set=modelImageInput=0 --set-string=modelImageInput=False --set-string=modelImageInput=yes; do
+  case "$(image_input "$flag")" in
+    *"modelImageInput must be true or false"*) ;;
+    *) echo "FAIL modelImageInput: $flag rendered instead of being refused"; fail=$((fail + 1)) ;;
+  esac
+done
 
 # 5. the pod backstop must track --timeout, not a fixed constant: a larger
 # --timeout must not be killed early by a stale activeDeadlineSeconds (the
@@ -365,9 +395,80 @@ tmpvol --set benchmark=humaneval | grep -qF '{ name: tmp,    emptyDir: { medium:
 tmpvol --set benchmark=deepswe --set task=abs-module-cache-flags | grep -qF '{ name: tmp,    emptyDir: {} }' || {
   echo "FAIL tmpVolume: deepswe's preset (tmpVolume: disk) did not render a disk-backed /tmp"; fail=$((fail + 1)); }
 case "$(tmpvol --set benchmark=humaneval --set tmpVolume=Disk)" in
-  *"tmpVolume must be memory or disk"*) ;;
+  *"tmpVolume must be memory, disk or none"*) ;;
   *) echo "FAIL tmpVolume: an unknown value rendered instead of being refused"; fail=$((fail + 1)) ;;
 esac
+# terminal-bench (`tmpVolume: none`, #843) mounts nothing at /tmp: a volume there
+# is a second mount, and path-tracing-reverse's rename(2) from /app into /tmp
+# fails across it with EXDEV.
+case "$(tmpvol --set benchmark=terminal-bench --set task=path-tracing-reverse)" in
+  *"name: tmp"*) echo "FAIL tmpVolume: terminal-bench's preset (tmpVolume: none) still mounts a /tmp volume"; fail=$((fail + 1)) ;;
+esac
+
+# 9b. A preset adds capabilities to the runner for the tasks it names, and only
+# those the platform allows (#843): terminal-bench's path-tracing tests chroot,
+# which needs SYS_CHROOT. By default nothing is allowed, since a pod asking for a
+# capability its platform refuses is never created and its Job never ends.
+allow=(--set 'allowedCapabilities={SYS_CHROOT}')
+for t in path-tracing path-tracing-reverse; do
+  tmpvol --set benchmark=terminal-bench --set task="$t" "${allow[@]}" | grep -qF 'add: ["SYS_CHROOT"]' || {
+    echo "FAIL taskCapabilities: terminal-bench $t does not add an allowed SYS_CHROOT"; fail=$((fail + 1)); }
+done
+case "$(tmpvol --set benchmark=terminal-bench --set task=path-tracing)$(tmpvol --set benchmark=terminal-bench --set task=path-tracing --set 'allowedCapabilities={NET_RAW}')" in
+  *capabilities*) echo "FAIL taskCapabilities: a capability the platform does not allow was added"; fail=$((fail + 1)) ;;
+esac
+case "$(tmpvol --set benchmark=terminal-bench --set task=build-cython-ext "${allow[@]}")$(tmpvol --set benchmark=humaneval "${allow[@]}")" in
+  *capabilities*) echo "FAIL taskCapabilities: a task the preset does not name adds capabilities"; fail=$((fail + 1)) ;;
+esac
+
+# 10. a dataset Job leaves room for its pods' index (#904). An Indexed Job's pod
+# hostname is `<job name>-<index>`, a DNS label of at most 63, and the API server
+# refuses the Job whose last one would not fit: osworld-verified-offline's 251
+# tasks under a launcher's 21-char run id put mini-swe-agent at 60 + `-250`, and
+# claude-code-rtk and open-interpreter past it too. jobname.rego holds a rendered
+# Indexed Job to that bound; these are the renders that reach it. A name that
+# already fits comes out as it went in: launchers find their Job by this name, so
+# one that works today must not move. mini-swe-agent's 60 chars at 100 tasks
+# (`-99`) are exactly the bound, and at 101 (`-100`) one past it.
+sfx=-20261216-215908-ef77
+hashed=osworld-verified-offline-mini-swe-agent-20261216-2-415a72be
+# agent | size (`dataset`: the chart's own, 251) | the name it must render, if pinned
+for c in "mini-swe-agent|dataset|$hashed" "mini-swe-agent|101|$hashed" \
+         "mini-swe-agent|100|osworld-verified-offline-mini-swe-agent$sfx" \
+         "claude-code|dataset|osworld-verified-offline-claude-code$sfx" \
+         "claude-code-rtk|dataset|" "open-interpreter|dataset|"; do
+  IFS='|' read -r a n want <<<"$c"
+  size=(--set dataset=true); [ "$n" = dataset ] || size=(--set datasetSize="$n")
+  f="$OUT/.indexed-$a-$n.yaml"
+  if ! helm template ix-probe "$CHART" --set benchmark=osworld-verified-offline --set agent="$a" \
+       "${size[@]}" --set nameSuffix="$sfx" --set ephemeral=true >"$f" 2>"$f.err"; then
+    echo "FAIL indexed name: $a ($n) did not render:"; sed 's/^/  /' "$f.err"; fail=$((fail + 1))
+  elif [ -n "$want" ] && ! grep -qx "  name: $want" "$f"; then
+    echo "FAIL indexed name: $a ($n) rendered '$(awk '/^kind: Job/{j=1} j&&/^  name:/{print $2; exit}' "$f")', not '$want'"
+    fail=$((fail + 1))
+  fi
+done
+if ! cf=$(conftest test "$OUT"/.indexed-*.yaml --policy "$POLICY/jobname.rego" 2>&1); then
+  echo "FAIL indexed name: conftest denied:"
+  printf '%s\n' "$cf" | grep -E 'FAIL' | sed 's/^/  /'
+  fail=$((fail + 1))
+fi
+
+# 11. idleTimeout (#901). A values file gives a number as a float, and made an
+# int, 0.5 became "0", the idle bound off. A whole float renders as its integer,
+# never "1e+06"; a fractional one must refuse to render.
+idlev() { printf 'idleTimeout: %s\n' "$1" >"$OUT/.idle.yaml"
+  helm template idle-probe "$CHART" --set benchmark=humaneval --set ephemeral=true -f "$OUT/.idle.yaml" 2>&1; }
+for pair in 0:0 900:900 900.0:900 1000000:1000000; do
+  idlev "${pair%%:*}" | grep -qF "{ name: EVAL_IDLE_TIMEOUT,           value: \"${pair#*:}\" }" || {
+    echo "FAIL idleTimeout: ${pair%%:*} did not render as \"${pair#*:}\""; fail=$((fail + 1)); }
+done
+for v in 0.5 1.5; do
+  case "$(idlev "$v")" in
+    *"idleTimeout must be a whole number of seconds"*) ;;
+    *) echo "FAIL idleTimeout: $v rendered instead of being refused"; fail=$((fail + 1)) ;;
+  esac
+done
 
 echo "helm sweep: ${#names[@]} benchmarks rendered (parallel -P$JOBS) + validated (kubeconform -n$JOBS + conftest), $fail failed"
 [ "$fail" -eq 0 ]

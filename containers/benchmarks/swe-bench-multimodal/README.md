@@ -53,7 +53,8 @@ The ids and the per-project counts are in [`AUDIT.md`](AUDIT.md).
 
 "Fix this GitHub issue in the repository at /testbed. Edit the source code to
 resolve the bug. Do NOT modify any test files.", then the issue text, in the
-`TASK` environment variable.
+file `EVAL_TASK_FILE`: an issue can be longer than the 128 KiB Linux allows one
+environment variable (`prismjs_1776_prism-2680`'s is 135 KB).
 
 Upstream ships no prompt, only the issue, so every line around it is ours. It
 states facts the agent cannot find out for itself and nothing about how to
@@ -149,7 +150,7 @@ Evidence for each is in [`AUDIT.md`](AUDIT.md).
 - `materialize.py` — build time, in the task's image: writes the task record
   from the pinned dataset
 - `grade.sh`, `grade.py` — the verifier
-- `entrypoint.sh` — hands the repo to the agent and builds `TASK`
+- `entrypoint.sh` — hands the repo to the agent and writes the task to `EVAL_TASK_FILE`
 - `solution.sh` — the oracle's gold solution
 - `tasks.txt` — the 395 task ids that ship
 - `compose.yaml` — compose file for `eval-containers run swe-bench-multimodal`

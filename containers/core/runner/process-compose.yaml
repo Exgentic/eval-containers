@@ -100,7 +100,8 @@ processes:
       restart: "no"
 
   verifier:
-    command: bash /grade.sh
+    # Bounded by the benchmark's verifier limit; shared with /usr/local/bin/run.
+    command: /usr/local/bin/run-verifier
     depends_on:
       agent:
         condition: process_completed

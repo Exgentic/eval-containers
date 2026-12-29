@@ -44,8 +44,10 @@ set -euo pipefail
 # Set dummy API key if the SDK requires one
 export OPENAI_API_KEY="${OPENAI_API_KEY:-sk-proxy}"
 
-# Run the agent — print answer to stdout
-exec {AGENT_COMMAND} "$TASK"
+# Run the agent — print answer to stdout. The task is a file: hand it over on
+# stdin (or as a file the CLI reads), never as an argument, which Linux refuses
+# past 128 KiB.
+exec {AGENT_COMMAND} < "$EVAL_TASK_FILE"
 ENTRY
 RUN chmod +x /run.sh
 
@@ -61,7 +63,7 @@ ENTRYPOINT ["/run.sh"]
 | `{runtime}` | `python`, `node`, `bash` | Primary runtime |
 | `{INSTALL_COMMANDS}` | `pip install my-agent==1.2.3` | Commands to install the agent |
 | `{INSTALL_COMMANDS_REPEATED}` | Same as above | Repeated in install.sh (runs on benchmark base) |
-| `{AGENT_COMMAND}` | `my-agent run --auto` | Command that reads $TASK and runs |
+| `{AGENT_COMMAND}` | `my-agent run --auto` | Command that reads its task on stdin and runs |
 
 ## Gotchas
 

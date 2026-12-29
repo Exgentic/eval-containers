@@ -1,10 +1,11 @@
 """Mock model with a fixed context window, for tests/run/context.
 
-Serves Anthropic Messages (claude-code) and OpenAI Responses (codex) on :4000.
-A request is counted as its body's bytes / 4 tokens; one whose tokens plus its
-max_tokens exceed MOCK_WINDOW is rejected with vLLM's context-length error, as a
-real server would. Each answer reports that count as usage, so the agent's own
-compaction check sees it.
+Serves Anthropic Messages (claude-code), OpenAI Responses (codex) and OpenAI Chat
+Completions (pi) on :4000. A request is counted as its body's bytes / 4 tokens;
+one whose tokens plus its max_tokens exceed MOCK_WINDOW is rejected with vLLM's
+context-length error, as a real server would. Each answer reports that count as
+usage (a streamed Chat Completions one when the request asks for it), so the
+agent's own compaction check sees it.
 
 The mock drives the conversation: while the request offers a shell tool it asks
 for `seq 1 2000` (~2.2k tokens of output, ~2.8k a turn once JSON-escaped in the
@@ -27,7 +28,14 @@ MAX_TURNS = 80  # a safety stop, logged as gave-up, so a test fails rather than 
 SUMMARY_MARKS = (
     "detailed summary of the conversation",
     "CONTEXT CHECKPOINT COMPACTION",
+    "You are a context summarization assistant",
 )
+# The field each wire carries the request's output cap in.
+CAP_FIELDS = {
+    "anthropic": ("max_tokens",),
+    "responses": ("max_output_tokens",),
+    "chat": ("max_completion_tokens", "max_tokens"),
+}
 state = {"turns": 0, "compacted": False, "seq": 0}
 
 
@@ -53,10 +61,16 @@ def shell_call(req, wire):
             if (props.get("command") or {}).get("type") == "array":
                 return name, {"command": ["bash", "-lc", COMMAND]}
             return name, {"command": COMMAND}
+        if wire == "chat" and (tool.get("function") or {}).get("name") == "bash":
+            return "bash", {"command": COMMAND}
     return None
 
 
 def sse(events):
+    if events and events[0].get("object") == "chat.completion.chunk":
+        return (
+            "".join(f"data: {json.dumps(e)}\n\n" for e in events) + "data: [DONE]\n\n"
+        )
     return "".join(f"event: {e['type']}\ndata: {json.dumps(e)}\n\n" for e in events)
 
 
@@ -197,6 +211,50 @@ def responses(tokens, text, call):
     return events, body
 
 
+def chat(tokens, text, call):
+    cid = next_id("chatcmpl-")
+    msg, out = {"role": "assistant", "content": text or None}, len(text) // 4 + 1
+    if call:
+        name, args = call
+        msg["tool_calls"] = [
+            {
+                "id": next_id("call_"),
+                "type": "function",
+                "function": {"name": name, "arguments": json.dumps(args)},
+            }
+        ]
+        out += 20
+    finish = "tool_calls" if call else "stop"
+    usage = {
+        "prompt_tokens": tokens,
+        "completion_tokens": out,
+        "total_tokens": tokens + out,
+    }
+    body = {
+        "id": cid,
+        "object": "chat.completion",
+        "created": 0,
+        "model": "mock",
+        "choices": [{"index": 0, "message": msg, "finish_reason": finish}],
+        "usage": usage,
+    }
+    delta = {"role": "assistant", "content": text or ""}
+    if call:
+        delta["tool_calls"] = [{"index": 0, **msg["tool_calls"][0]}]
+    chunk = {
+        "id": cid,
+        "object": "chat.completion.chunk",
+        "created": 0,
+        "model": "mock",
+    }
+    events = [
+        {**chunk, "choices": [{"index": 0, "delta": delta, "finish_reason": None}]},
+        {**chunk, "choices": [{"index": 0, "delta": {}, "finish_reason": finish}]},
+        {**chunk, "choices": [], "usage": usage},
+    ]
+    return events, body
+
+
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
@@ -227,11 +285,13 @@ class Handler(BaseHTTPRequestHandler):
             wire, build = "anthropic", anthropic
         elif path.endswith("/v1/responses"):
             wire, build = "responses", responses
+        elif path.endswith("/chat/completions"):
+            wire, build = "chat", chat
         else:
             log("unknown-path", path=path)
             return self.reply(404, {"error": {"message": f"no route {path}"}})
         req = json.loads(raw or b"{}")
-        cap = req.get("max_tokens") or req.get("max_output_tokens") or 0
+        cap = next((req[f] for f in CAP_FIELDS[wire] if req.get(f)), 0)
         if tokens + cap > WINDOW:
             log("reject", tokens=tokens, max_tokens=cap)
             msg = (
@@ -268,6 +328,11 @@ class Handler(BaseHTTPRequestHandler):
             log("tool", tokens=tokens, max_tokens=cap, turn=state["turns"])
             reply, call = "", found
         events, body = build(tokens, reply, call)
+        # Chat Completions streams usage, in a last chunk, only when asked.
+        if wire == "chat" and not (req.get("stream_options") or {}).get(
+            "include_usage"
+        ):
+            events = events[:-1]
         self.reply(200, body, events if req.get("stream") else None)
 
 

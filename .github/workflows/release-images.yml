@@ -15,7 +15,8 @@ name: Release the fleet
 #                         group, and one leaf's failure can't sink its neighbours
 #                         (fail-fast:false). Re-running retries only the failed
 #                         leaf. (max-parallel + runner size are repo Variables —
-#                         FLEET_MAXPAR / FLEET_RUNNER — tune without editing this.)
+#                         FLEET_MAXPAR / FLEET_RUNNER — tune without editing this; a
+#                         caller's runs ignore its runner Variables.)
 #   * PER-LEAF CACHE    — each leaf has its own registry layer cache (mode=max),
 #                         so editing one Dockerfile rebuilds only that leaf.
 #   * PROVENANCE + SBOM — SLSA provenance on every pushed image; a syft SBOM on
@@ -86,6 +87,47 @@ on:
         description: "Per-task benchmarks: build only these space-separated task ids (their benchmark named in `only`); blank = every task, or one per benchmark under `only`"
         default: ""
 
+  workflow_call:
+    inputs:
+      tag:
+        description: "Version to publish (e.g. v0.1.0); blank = build at :latest"
+        default: ""
+        type: string
+      combo_agents:
+        type: string
+        description: "Space-separated agents to build eval combos for (blank = skip)"
+        # The 8 most-downloaded agents plus mini-swe-agent — the lineup a vX.Y.Z tag publishes. NOTE:
+        # workflow_dispatch inputs are NOT populated on a tag push, so the enumerate
+        # body re-applies this lineup for non-dispatch runs (keep the two in sync).
+        default: "claude-code codex gemini-cli openclaw zerostack opencode pi openhands mini-swe-agent"
+      include_per_task:
+        description: "Also build per-task benchmark images (terminal-bench, skills-bench, deepswe, swe-bench, swe-bench-pro, swe-bench-multimodal, swefficiency, hwe-bench)"
+        type: boolean
+        default: true
+      include_standalone:
+        description: "Also build single-container -standalone bundles for each combo"
+        type: boolean
+        default: false
+      dry_run:
+        description: "Validate only — bake --print / echo, nothing built or pushed"
+        type: boolean
+        default: false
+      only:
+        type: string
+        description: "Restrict matrices to these space-separated leaf targets (e.g. 'benchmark-gsm8k agent-claude-code'); blank = whole fleet"
+        default: ""
+      tasks:
+        description: "Per-task benchmarks: build only these space-separated task ids (their benchmark named in `only`); blank = every task, or one per benchmark under `only`"
+        default: ""
+        type: string
+      code_ref:
+        type: string
+        description: "Full SHA of the commit on this repository's main to build. A caller must pass it; this repository's own runs build their own commit. A caller builds only its benchmark images and combos (rule 30a): the shared images, the chart and evals/catalog are this repository's, and only its own runs publish them."
+        default: ""
+      combo_shard_size:
+        description: "Combos per combo job. A caller whose runners have less free disk than this repository's (a private repository's have a fraction of it) passes fewer."
+        type: number
+        default: 25
 concurrency:
   # A dispatch gets its own lane (starts now, never evicted); tag and nightly
   # runs serialize per ref. Two lanes on one image: fleet-tag keeps the first.
@@ -102,12 +144,43 @@ env:
   TAG: ${{ (github.ref_type == 'tag' && github.ref_name) || inputs.tag || 'latest' }}
 
 jobs:
+  # ── a caller builds a commit on main, nothing else ────────────────────────
+  # Every job below runs the checked-out code with this run's token, which the
+  # registry lets push any package this repository publishes. So a caller
+  # (benchmarks/RULES.md 30a) builds a commit on this repository's main: a
+  # branch, a pull request's head or a fork's commit would run with that token
+  # too. Checked here, in the workflow file, never by the code it is about; every
+  # job that checks code out waits for it. A no-op in this repository.
+  code:
+    runs-on: ubuntu-latest
+    steps:
+      - if: github.repository != 'Exgentic/eval-containers'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REF: ${{ inputs.code_ref }}
+        run: |
+          # TAG (the caller's git tag or `tag`) names the caller's images.
+          [[ "$TAG" =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$ ]] \
+            || { echo "::error::'${TAG}' is not an image tag"; exit 1; }
+          [[ "$REF" =~ ^[0-9a-f]{40}$ ]] \
+            || { echo "::error::code_ref must be the full SHA of a commit on Exgentic/eval-containers main, not '${REF}'"; exit 1; }
+          status=$(gh api "repos/Exgentic/eval-containers/compare/main...${REF}?per_page=1" --jq .status) || status=unreadable
+          case $status in
+            behind|identical) echo "code_ref ${REF} is on Exgentic/eval-containers main" ;;
+            *) echo "::error::code_ref ${REF} is not on Exgentic/eval-containers main (${status})"; exit 1 ;;
+          esac
+
   # ── version guard (tag / explicit-version releases only) ──────────────────
   guard:
+    needs: code
     if: github.ref_type == 'tag' || inputs.tag != ''
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7.0.1
+        with:
+          repository: Exgentic/eval-containers
+          ref: ${{ github.repository == 'Exgentic/eval-containers' && github.sha || inputs.code_ref }}
+      - uses: ./.github/actions/overlay
       - name: git tag matches Cargo.toml + Chart.yaml (RULES.md principle 9)
         run: |
           ver="${TAG#v}"
@@ -121,13 +194,26 @@ jobs:
 
   # ── build the CLI once (used by compose + version-stamped builds) ─────────
   cli:
+    needs: code
     runs-on: ubuntu-latest
+    # The artifact's id, not its name, is what compose downloads: any job of this
+    # run, a caller's own included, can replace an artifact of that name.
+    outputs:
+      artifact: ${{ steps.up.outputs.artifact-id }}
     steps:
       - uses: actions/checkout@v7.0.1
+        with:
+          repository: Exgentic/eval-containers
+          ref: ${{ github.repository == 'Exgentic/eval-containers' && github.sha || inputs.code_ref }}
+      - uses: ./.github/actions/overlay
       - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
+      # A called run reads the caller's Actions cache, which the caller's own jobs
+      # can write: the binary compose runs with the token would come from it.
+      - if: github.repository == 'Exgentic/eval-containers'
+        uses: Swatinem/rust-cache@v2
       - run: cargo build -p eval-containers --release --quiet
-      - uses: actions/upload-artifact@v7
+      - id: up
+        uses: actions/upload-artifact@v7
         with:
           name: cli
           path: target/release/eval-containers
@@ -139,19 +225,26 @@ jobs:
   # builds (pyarrow) only build natively (QEMU segfaults), so every arch builds
   # on its own metal. Leaves then pull the per-arch base they were built against.
   bases:
+    needs: code
+    # A caller publishes no shared image (rule 30a).
+    if: github.repository == 'Exgentic/eval-containers'
     strategy:
       fail-fast: false
       matrix:
         arch: [amd64, arm64]
         include:
           - arch: amd64
-            runner: ${{ vars.FLEET_RUNNER || 'ubuntu-latest' }}
+            runner: ${{ github.repository == 'Exgentic/eval-containers' && vars.FLEET_RUNNER || 'ubuntu-latest' }}
           - arch: arm64
-            runner: ${{ vars.FLEET_RUNNER_ARM || 'ubuntu-24.04-arm' }}
+            runner: ${{ github.repository == 'Exgentic/eval-containers' && vars.FLEET_RUNNER_ARM || 'ubuntu-24.04-arm' }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7.0.1
+        with:
+          repository: Exgentic/eval-containers
+          ref: ${{ github.repository == 'Exgentic/eval-containers' && github.sha || inputs.code_ref }}
+      - uses: ./.github/actions/overlay
       - uses: docker/setup-buildx-action@v4
       - uses: docker/login-action@v4
         with:
@@ -209,7 +302,7 @@ jobs:
           [ "${{ inputs.dry_run }}" = "true" ] && ACT=("${BUILD[@]}" --print)
           docker buildx bake "${FARGS[@]}" "${LBL[@]}" \
             --set "*.args.REGISTRY=${REGISTRY}" \
-            --set "*.labels.org.opencontainers.image.source=https://github.com/Exgentic/eval-containers" \
+            --set "*.labels.org.opencontainers.image.source=https://github.com/${GITHUB_REPOSITORY}" \
             --set "*.secrets=id=HF_TOKEN,env=HF_TOKEN" \
             --set "*.cache-to=type=registry,ref=${REGISTRY}/buildcache/bases-${ARCH},mode=max" \
             --set "*.cache-from=type=registry,ref=${REGISTRY}/buildcache/bases-${ARCH}" \
@@ -217,6 +310,7 @@ jobs:
 
   # ── enumerate everything the matrices fan out over ────────────────────────
   enumerate:
+    needs: code
     runs-on: ubuntu-latest
     outputs:
       leaves: ${{ steps.l.outputs.leaves }}        # bake targets: benchmarks(shared)+agents+models
@@ -230,8 +324,13 @@ jobs:
       dirty: ${{ steps.l.outputs.dirty }}           # channel run: anything at all to publish?
       maxpar: ${{ steps.l.outputs.maxpar }}         # matrix width, by the clock (see below)
       edge_hash: ${{ steps.l.outputs.edge_hash }}   # core/edge input-hash: the combos pull the edge by it, never by :TAG
+      shards_artifact: ${{ steps.shards.outputs.artifact-id }} # what every job downloads shards by: a caller's job can replace an artifact named shards
     steps:
       - uses: actions/checkout@v7.0.1
+        with:
+          repository: Exgentic/eval-containers
+          ref: ${{ github.repository == 'Exgentic/eval-containers' && github.sha || inputs.code_ref }}
+      - uses: ./.github/actions/overlay
       # The staleness sweeps below read the registry (images + compose artifacts);
       # an anonymous read hits the rate limit and reports `unreadable`, which
       # rule 14 then turns into a needless rebuild.
@@ -246,8 +345,10 @@ jobs:
           COMBO_AGENTS: ${{ inputs.combo_agents }}
           INCLUDE_PER_TASK: ${{ inputs.include_per_task }}
           ONLY: ${{ inputs.only }}
+          SHARED: ${{ github.repository == 'Exgentic/eval-containers' }}
           TASKS: ${{ inputs.tasks }}
           STANDALONE: ${{ inputs.include_standalone || 'false' }}
+          COMBO_SHARD_SIZE: ${{ inputs.combo_shard_size }}
           IS_DISPATCH: ${{ github.event_name == 'workflow_dispatch' }}
           IS_CHANNEL: ${{ github.event_name == 'schedule' }}
         run: |
@@ -258,8 +359,12 @@ jobs:
           # The nightly run keeps the combo lineup and the per-task lineup; both
           # are pruned below to what actually moved (#452), so the ~660 heavy
           # per-task images cost nothing on a night that did not touch them.
+          # A caller's own nightly is a `schedule` run too, and it passes the
+          # agents it wants: the lineup replaces only an empty list.
           if [ "$IS_DISPATCH" != "true" ]; then
-            COMBO_AGENTS="claude-code codex gemini-cli openclaw zerostack opencode pi openhands mini-swe-agent"
+            if [ -z "${COMBO_AGENTS:-}" ]; then
+              COMBO_AGENTS="claude-code codex gemini-cli openclaw zerostack opencode pi openhands mini-swe-agent"
+            fi
             INCLUDE_PER_TASK=true
           fi
           # The :latest channel (delivery/RULES.md:16): the nightly run publishes only
@@ -278,16 +383,39 @@ jobs:
               -exec grep -hoE '^target "[^"]+"' {} + | sed -E 's/^target "([^"]+)"/\1/' | sort -u)
             comm -12 <(printf '%s\n' "$STALE_TARGETS" | sort -u) <(printf '%s\n' "$deps_now") \
               | grep -q . && BASES_DIRTY=true
+            # A caller publishes no base (rule 30a): a stale one is this repository's.
+            [ "${SHARED:-}" != false ] || BASES_DIRTY=false
           fi
           # ── public allowlist (fail closed) ──────────────────────────────────────
           # Only benchmarks in containers/PUBLIC_BENCHMARKS are published to the
           # public registry. Every list below (leaves, shared benchmarks, per-task
           # images, combos) is filtered through it, so a benchmark that is not
           # cleared cannot be pushed by a nightly, a tag or a workflow_dispatch.
-          PUBLIC=$(tr -d '\r' < containers/PUBLIC_BENCHMARKS 2>/dev/null | grep -vE '^[[:space:]]*(#|$)' | sort -u || true)
-          [ -n "$PUBLIC" ] || { echo "::error::containers/PUBLIC_BENCHMARKS lists no benchmark - refusing to publish"; exit 1; }
+          # A caller (another repository, benchmarks/RULES.md 30a) publishes its own
+          # benchmarks and only those: the ones its overlay just committed.
+          if [ "$GITHUB_REPOSITORY" != Exgentic/eval-containers ]; then
+            PUBLIC=$(git log -1 --format=%s | sed -n 's/^overlay: //p' | tr ' ' '\n' | grep -v '^$' | sort -u || true)
+            [ -n "$PUBLIC" ] || { echo "::error::${GITHUB_REPOSITORY} has no benchmarks/ for the overlay to add - nothing to publish"; exit 1; }
+          else
+            PUBLIC=$(tr -d '\r' < containers/PUBLIC_BENCHMARKS 2>/dev/null | grep -vE '^[[:space:]]*(#|$)' | sort -u || true)
+            [ -n "$PUBLIC" ] || { echo "::error::containers/PUBLIC_BENCHMARKS lists no benchmark - refusing to publish"; exit 1; }
+          fi
           bad=$(while read -r b; do [ -d "containers/benchmarks/$b" ] || printf '%s\n' "$b"; done <<< "$PUBLIC")
           [ -z "$bad" ] || { echo "::error::containers/PUBLIC_BENCHMARKS names no such benchmark: $(paste -sd, - <<< "$bad")"; exit 1; }
+          # A caller MUST NOT push over a package another repository publishes
+          # (benchmarks/RULES.md 30a): its benchmark's image, if there is one
+          # already, must name the caller as its source.
+          if [ "$GITHUB_REPOSITORY" != Exgentic/eval-containers ]; then
+            for b in $PUBLIC; do
+              rc=0; src=$(bash containers/scripts/fleet-status.sh source "${REGISTRY}/benchmarks/${b}:latest") || rc=$?
+              case $rc in
+                0) [ "$src" = "https://github.com/${GITHUB_REPOSITORY}" ] \
+                     || { echo "::error::benchmarks/$b is already published by ${src:-an image with no source label}, not ${GITHUB_REPOSITORY}"; exit 1; } ;;
+                1) ;;  # not published yet
+                *) echo "::error::could not read ${REGISTRY}/benchmarks/${b}:latest"; exit 1 ;;
+              esac
+            done
+          fi
           # `only=` naming a benchmark that is not public is an error, never a
           # silent drop (it would otherwise fall through to building the others).
           if [ -n "${ONLY:-}" ]; then
@@ -301,12 +429,16 @@ jobs:
             -exec grep -hoE '^target "[^"]+"' {} + | sed -E 's/^target "([^"]+)"/\1/' | sort -u)
           pertaskdirs=$(grep -rlE '^[[:space:]]*LABEL[[:space:]].*eval\.benchmark\.env="per-task"' containers/benchmarks/*/Dockerfile \
             | sed -E 's#.*/benchmarks/([^/]+)/Dockerfile#benchmark-\1#' | sort -u)
+          # pertaskdirs holds directory names (a dot allowed); the bake targets
+          # are named with the dot mapped to `_` (HCL names cannot carry one), so
+          # subtract the target form from the leaf list.
+          pertasktargets=$(printf '%s\n' "$pertaskdirs" | sed 's/\./_/g')
           # Leaves = everything minus shared deps minus per-task (those build below).
-          leaf_list=$(comm -23 <(printf '%s\n' "$all") <(printf '%s\n' "$deps" "$pertaskdirs" | sort -u))
+          leaf_list=$(comm -23 <(printf '%s\n' "$all") <(printf '%s\n' "$deps" "$pertasktargets" | sort -u))
           # Drop benchmark leaves that are not on the public allowlist (agents,
           # gateways and models are not benchmarks and pass through).
           leaf_list=$(printf '%s\n' "$leaf_list" | while read -r t; do
-            case "$t" in benchmark-*) printf '%s\n' "$PUBLIC" | grep -qxF "${t#benchmark-}" || continue;; esac
+            case "$t" in benchmark-*) printf '%s\n' "$PUBLIC" | sed 's/\./_/g' | grep -qxF "${t#benchmark-}" || continue;; esac
             printf '%s\n' "$t"; done)
           # Debug: --only restricts every matrix to a handful of named leaf targets.
           if [ -n "${ONLY:-}" ]; then
@@ -326,6 +458,11 @@ jobs:
           if [ "$IS_CHANNEL" = "true" ]; then
             leaf_list=$(comm -12 <(printf '%s\n' "$leaf_list" | sort -u) <(printf '%s\n' "$STALE_TARGETS" | sort -u))
             echo "channel run -> $(printf '%s\n' "$leaf_list" | grep -c .) stale leaf target(s)"
+          fi
+          # A caller (SHARED=false) builds benchmark leaves only: the
+          # shared bases, agents, gateways and models are the public repo's packages.
+          if [ "${SHARED:-true}" = "false" ]; then
+            leaf_list=$(printf '%s\n' "$leaf_list" | grep -E '^benchmark-' || true)
           fi
           leaves=$(printf '%s\n' "$leaf_list" | jq -Rsc 'split("\n")|map(select(length>0))')
           n=$(printf '%s' "$leaves" | jq 'length')
@@ -376,9 +513,12 @@ jobs:
           # pinned GitHub tree). kind=bake -> docker buildx bake (swe-bench: FROM
           # the Epoch per-task base + EVAL_TASK_ID; tasks from the in-repo tasks.txt).
           pertask='[]'
-          if [ "$INCLUDE_PER_TASK" = "true" ]; then
+          # A caller gets none (rule 30a): the builders below run a benchmark's
+          # build.sh on the runner, and a caller pinning an older code_ref could
+          # add a benchmark under a per-task name that commit lacks.
+          if [ "$INCLUDE_PER_TASK" = "true" ] && [ "$GITHUB_REPOSITORY" = Exgentic/eval-containers ]; then
             acc='[]'
-            for B in terminal-bench skills-bench deepswe; do
+            for B in terminal-bench terminal-bench-4.1 skills-bench deepswe; do
               bs="containers/benchmarks/$B/build.sh"; [ -f "$bs" ] || continue
               repo=$(grep -oE 'github\.com/[A-Za-z0-9_./-]+' "$bs" | head -1 | sed -E 's#github\.com/##; s#\.git$##')
               ref=$(grep -oE '[0-9a-f]{40}' "$bs" | head -1)
@@ -448,9 +588,9 @@ jobs:
               # `only` naming solely shared benchmarks (or agents) must leave the
               # per-task smoke list alone, not empty it.
               obp=$(jq -c --argjson ob "$ob" --argjson pt "$(printf '%s' "$pertask" | jq -c '[.[].b] | unique')" \
-                      -n '[$ob[] | select(. | IN($pt[]))]')
+                      -n '[$ob[] | select(. | IN($pt[] | gsub("\\.";"_")))]')   # target names carry `_` for a dot
               if [ "$obp" != "[]" ]; then
-                pertask=$(printf '%s' "$pertask" | jq -c --argjson ob "$obp" '[.[] | select(.b | IN($ob[]))]')
+                pertask=$(printf '%s' "$pertask" | jq -c --argjson ob "$obp" '[.[] | select(.b | gsub("\\.";"_") | IN($ob[]))]')
                 echo "ONLY active -> per-task restricted to $(jq -r '.[]' <<< "$obp" | paste -sd, -)"
                 # A named per-task benchmark that matched nothing is a typo, not a
                 # no-op: never pass vacuously (same contract as tasks= below).
@@ -543,6 +683,15 @@ jobs:
               '[.[] as $p | $as[] as $a | {b:$p.b, a:$a, task:$p.task, kind:$p.kind}]')
             combos=$(printf '%s\n%s' "$shared" "$ptc" | jq -cs 'add')
           fi
+          # GHCR refuses a repository path over 160 characters with a bare "bad
+          # request" on the manifest push, so a pair whose name is longer cannot be
+          # published under any input (delivery/RULES.md 14b, 17): drop it here,
+          # by name, rather than fail every release that tries it.
+          combo_path='"'"${REGISTRY#*/}"'/evals/\(.b)\(if .task == "" then "" else "-" + (.task | ascii_downcase) end)--\(.a)"'
+          jq -r ".[] | $combo_path | select(length > 160)" <<< "$combos" | while read -r n; do
+            echo "::warning::not built: $n is ${#n} characters, over GHCR's 160"
+          done
+          combos=$(jq -c "[.[] | select(($combo_path | length) <= 160)]" <<< "$combos")
           # Channel run: keep the combos that moved. Two ways a pair moves:
           #  - a parent moved (below) — the only way a never-published pair is
           #    built, since whether to publish one is a lineup decision;
@@ -655,7 +804,9 @@ jobs:
               || { echo "::error::nothing to build: 0 leaves, 0 per-task images, 0 combos — check only= / tasks="; exit 1; }
           fi
           leaf_shards=$(shard "$leaves" "$(chunk "$leaves" 1)")
-          combo_shards=$(shard "$combos" 25)
+          [[ "${COMBO_SHARD_SIZE:-25}" =~ ^[1-9][0-9]*$ ]] \
+            || { echo "::error::combo_shard_size must be a positive whole number, not '$COMBO_SHARD_SIZE'"; exit 1; }
+          combo_shards=$(shard "$combos" "${COMBO_SHARD_SIZE:-25}")
           # Per-task combos by 100, not 10. A combo job's fixed cost is not the
           # setup but the agents: every job pulls all eight agent images cold and
           # uploads each agent's layer once more, whatever it then builds. At 10
@@ -722,9 +873,11 @@ jobs:
           has_leaves=true; [ "$n" -gt 0 ] || has_leaves=false
           dirty=true
           # `merge` stitches the per-arch tags of leaves AND per-task images, so a
-          # push that moved only per-task images is still dirty (#452).
+          # push that moved only per-task images is still dirty (#452). Per-task
+          # combos were split out of $combos above, so they count on their own (#897).
           if [ "$IS_CHANNEL" = "true" ] && [ "$n" -eq 0 ] && [ "$combos" = "[]" ] \
-             && [ "$pertask" = "[]" ] && [ "$BASES_DIRTY" != "true" ]; then dirty=false; fi
+             && [ "$pertask_combo_items" = "[]" ] && [ "$pertask" = "[]" ] \
+             && [ "$BASES_DIRTY" != "true" ]; then dirty=false; fi
           {
             echo "leaves=$leaves"
             echo "benchmarks=$benchmarks"
@@ -740,7 +893,8 @@ jobs:
           } >> "$GITHUB_OUTPUT"
           echo "leaves=$n  combos=$(printf '%s' "$combos" | jq length) in $(printf '%s' "$combo_shards" | jq length) shards  pertask-combos=$(printf '%s' "$pertask_combo_items" | jq length) in $(printf '%s' "$pertask_combo_shards" | jq length) shards  pertask=$(printf '%s' "$pertask" | jq length) in $(printf '%s' "$pertask_shards" | jq length) shards  dirty=$dirty"
 
-      - uses: actions/upload-artifact@v7
+      - id: shards
+        uses: actions/upload-artifact@v7
         with:
           name: shards
           path: |
@@ -754,7 +908,10 @@ jobs:
     needs: [bases, enumerate]
     # A channel run with zero stale leaves skips the whole matrix (an empty
     # matrix list is a workflow error, not zero jobs).
-    if: needs.enumerate.outputs.has_leaves == 'true'
+    # `bases` is skipped for a caller (rule 30a): build still runs.
+    if: >-
+      always() && !cancelled() && (needs.bases.result == 'success' || needs.bases.result == 'skipped') &&
+      needs.enumerate.result == 'success' && needs.enumerate.outputs.has_leaves == 'true'
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 90
     strategy:
@@ -765,11 +922,15 @@ jobs:
         arch: [amd64, arm64]
         include:
           - arch: amd64
-            runner: ${{ vars.FLEET_RUNNER || 'ubuntu-latest' }}
+            runner: ${{ github.repository == 'Exgentic/eval-containers' && vars.FLEET_RUNNER || 'ubuntu-latest' }}
           - arch: arm64
-            runner: ${{ vars.FLEET_RUNNER_ARM || 'ubuntu-24.04-arm' }}
+            runner: ${{ github.repository == 'Exgentic/eval-containers' && vars.FLEET_RUNNER_ARM || 'ubuntu-24.04-arm' }}
     steps:
       - uses: actions/checkout@v7.0.1
+        with:
+          repository: Exgentic/eval-containers
+          ref: ${{ github.repository == 'Exgentic/eval-containers' && github.sha || inputs.code_ref }}
+      - uses: ./.github/actions/overlay
       - uses: docker/setup-buildx-action@v4
       - uses: docker/login-action@v4
         with:
@@ -777,7 +938,9 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
       - uses: actions/download-artifact@v8
-        with: { name: shards, path: . }
+        with:
+          artifact-ids: ${{ needs.enumerate.outputs.shards_artifact }}
+          path: .
       - name: Bake leaf shard ${{ matrix.shard.idx }} (${{ matrix.arch }}; registry bases, per-leaf cache)
         env:
           IDX: ${{ matrix.shard.idx }}
@@ -854,7 +1017,7 @@ jobs:
           retry timeout "$CAP" docker buildx bake "${FARGS[@]}" "${OV[@]}" \
             --set "${T}.labels.eval.input-hash=${H}" \
             --set "*.args.REGISTRY=${REGISTRY}" \
-            --set "*.labels.org.opencontainers.image.source=https://github.com/Exgentic/eval-containers" \
+            --set "*.labels.org.opencontainers.image.source=https://github.com/${GITHUB_REPOSITORY}" \
             --set "*.secrets=id=HF_TOKEN,env=HF_TOKEN" \
             --set "*.cache-to=type=registry,ref=${REGISTRY}/buildcache/${T}-${ARCH},mode=max" \
             --set "*.cache-from=type=registry,ref=${REGISTRY}/buildcache/${T}-${ARCH}" \
@@ -880,11 +1043,15 @@ jobs:
         arch: [amd64, arm64]
         include:
           - arch: amd64
-            runner: ${{ vars.FLEET_RUNNER || 'ubuntu-latest' }}
+            runner: ${{ github.repository == 'Exgentic/eval-containers' && vars.FLEET_RUNNER || 'ubuntu-latest' }}
           - arch: arm64
-            runner: ${{ vars.FLEET_RUNNER_ARM || 'ubuntu-24.04-arm' }}
+            runner: ${{ github.repository == 'Exgentic/eval-containers' && vars.FLEET_RUNNER_ARM || 'ubuntu-24.04-arm' }}
     steps:
       - uses: actions/checkout@v7.0.1
+        with:
+          repository: Exgentic/eval-containers
+          ref: ${{ github.repository == 'Exgentic/eval-containers' && github.sha || inputs.code_ref }}
+      - uses: ./.github/actions/overlay
       - uses: docker/setup-buildx-action@v4   # kind=bake (swe-bench)
       - uses: docker/login-action@v4
         with:
@@ -892,7 +1059,9 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
       - uses: actions/download-artifact@v8
-        with: { name: shards, path: . }
+        with:
+          artifact-ids: ${{ needs.enumerate.outputs.shards_artifact }}
+          path: .
       - name: Build + push per-task shard ${{ matrix.shard.idx }} (${{ matrix.arch }})
         env:
           IDX: ${{ matrix.shard.idx }}
@@ -952,10 +1121,31 @@ jobs:
             [ -n "$H" ] || { echo "::error::no input-hash for $B/$TASK"; fails=$((fails+1)); continue; }
             # Carried-forward (rule 13): unchanged inputs vs the prior release
             # ⇒ retag its digest.
-            if bash containers/scripts/fleet-status.sh check "${REGISTRY}/benchmarks/${B}-${tid}:latest-${ARCH}" "$H" >/dev/null; then
+            # A benchmark with a separate verifier image is fresh only when that image
+            # carries the hash too: a verifier push that failed once leaves the runner at
+            # H, and checking the runner alone would never rebuild the pair.
+            HASVER=false; [ -f "containers/benchmarks/$B/Dockerfile.verifier" ] && HASVER=true
+            # A multi-service task also ships one image per service (evals/<b>-<task>--<service>);
+            # it is fresh only when all of them carry the hash too.
+            SCIMGS=$(bash containers/scripts/pod-sidecar-images.sh "$B" "$TASK")
+            SCFRESH=true
+            for sc in $SCIMGS; do bash containers/scripts/fleet-status.sh check "${REGISTRY}/evals/${sc}:latest-${ARCH}" "$H" >/dev/null || SCFRESH=false; done
+            if bash containers/scripts/fleet-status.sh check "${REGISTRY}/benchmarks/${B}-${tid}:latest-${ARCH}" "$H" >/dev/null \
+               && { [ "$HASVER" = false ] || bash containers/scripts/fleet-status.sh check "${REGISTRY}/evals/${B}-${tid}--verifier:latest-${ARCH}" "$H" >/dev/null; } \
+               && [ "$SCFRESH" = true ]; then
               if [ "$TAG" = "latest-${ARCH}" ]; then echo "fresh: $ref (unchanged; kept)"
               elif docker buildx imagetools create --tag "$ref" "${REGISTRY}/benchmarks/${B}-${tid}:latest-${ARCH}"; then
                 echo "carried forward: $ref <- :latest-${ARCH}"
+                # A benchmark with a separate verifier container ships it as its own image
+                # (evals/<b>-<task>--verifier); it carries forward with its benchmark image.
+                if [ -f "containers/benchmarks/$B/Dockerfile.verifier" ]; then
+                  docker buildx imagetools create --tag "${REGISTRY}/evals/${B}-${tid}--verifier:${TAG}" "${REGISTRY}/evals/${B}-${tid}--verifier:latest-${ARCH}" \
+                    || { echo "::error::verifier retag failed: ${B}-${tid}"; fails=$((fails+1)); }
+                fi
+                for sc in $SCIMGS; do
+                  docker buildx imagetools create --tag "${REGISTRY}/evals/${sc}:${TAG}" "${REGISTRY}/evals/${sc}:latest-${ARCH}" \
+                    || { echo "::error::service image retag failed: ${sc}"; fails=$((fails+1)); }
+                done
               else
                 echo "::error::retag failed: $ref"; fails=$((fails+1))
               fi
@@ -971,6 +1161,27 @@ jobs:
               if EVAL_BASE_MIRROR="${REGISTRY}/mirror" EVAL_INPUT_HASH="$H" retry bash "containers/benchmarks/$B/build.sh" "$ref" "$TASK"; then
                 built=$(docker image inspect "$ref" --format '{{.Architecture}}' 2>/dev/null || echo unknown)
                 if [ "$built" = "$ARCH" ]; then
+                  # build.sh also built the separate verifier container (Dockerfile.verifier):
+                  # evals/<b>-<task>--verifier:<same tag>. Push it BEFORE the runner image, so
+                  # a failed verifier push leaves the runner at its old hash and the next run
+                  # rebuilds both; and push it only when it exists.
+                  if [ -f "containers/benchmarks/$B/Dockerfile.verifier" ]; then
+                    vref="${REGISTRY}/evals/${B}-${tid}--verifier:${TAG}"
+                    if docker image inspect "$vref" >/dev/null 2>&1; then
+                      retry docker push "$vref" || { echo "::error::push failed: $vref"; fails=$((fails+1)); }
+                    else
+                      echo "::error::build.sh did not produce the verifier image $vref"; fails=$((fails+1))
+                    fi
+                  fi
+                  # The task's own service images (multi-service tasks), also before the runner.
+                  for sc in $SCIMGS; do
+                    sref="${REGISTRY}/evals/${sc}:${TAG}"
+                    if docker image inspect "$sref" >/dev/null 2>&1; then
+                      retry docker push "$sref" || { echo "::error::push failed: $sref"; fails=$((fails+1)); }
+                    else
+                      echo "::error::build.sh did not produce the service image $sref"; fails=$((fails+1))
+                    fi
+                  done
                   retry docker push "$ref" || { echo "::error::push failed: $ref"; fails=$((fails+1)); }
                 else
                   echo "::warning::$ref built $built != $ARCH (upstream arch-pinned) — skipping push; merge keeps it single-arch"
@@ -986,12 +1197,12 @@ jobs:
               # runs on amd64. Neither binds a core context: their in-repo base is
               # pulled at :latest like any other image.
               if retry docker buildx bake -f containers/docker-bake.hcl -f "containers/benchmarks/$B/docker-bake.hcl" \
-                   --set "benchmark-${B}.labels.eval.input-hash=${H}" \
-                   --set "benchmark-${B}.args.EVAL_TASK_ID=${TASK}" \
-                   --set "benchmark-${B}.tags=${ref}" \
-                   --set "benchmark-${B}.cache-to=type=registry,ref=${cache},mode=max" \
-                   --set "benchmark-${B}.cache-from=type=registry,ref=${cache}" \
-                   --provenance=mode=max --sbom=true "benchmark-${B}" --push; then :; \
+                   --set "benchmark-${B//./_}.labels.eval.input-hash=${H}" \
+                   --set "benchmark-${B//./_}.args.EVAL_TASK_ID=${TASK}" \
+                   --set "benchmark-${B//./_}.tags=${ref}" \
+                   --set "benchmark-${B//./_}.cache-to=type=registry,ref=${cache},mode=max" \
+                   --set "benchmark-${B//./_}.cache-from=type=registry,ref=${cache}" \
+                   --provenance=mode=max --sbom=true "benchmark-${B//./_}" --push; then :; \
               else echo "::error::per-task plain bake failed: $ref"; fails=$((fails+1)); fi
             else
               # The base this bake is FROM (benchmarks/swe-bench/Dockerfile). Epoch
@@ -1017,14 +1228,14 @@ jobs:
               fi
               # bake: FROM the Epoch per-task base + EVAL_TASK_ID; pull the published entrypoint.
               if retry docker buildx bake -f containers/docker-bake.hcl -f "containers/benchmarks/$B/docker-bake.hcl" \
-                   --set "benchmark-${B}.labels.eval.input-hash=${H}" \
-                   --set "benchmark-${B}.args.EVAL_TASK_ID=${TASK}" \
-                   --set "benchmark-${B}.args.EVAL_BASE_ARCH=${EPOCH_ARCH}" \
-                   --set "benchmark-${B}.contexts.${REGISTRY}/core/entrypoint=docker-image://${REGISTRY}/core/entrypoint:${TAG}" \
-                   --set "benchmark-${B}.tags=${ref}" \
-                   --set "benchmark-${B}.cache-to=type=registry,ref=${cache},mode=max" \
-                   --set "benchmark-${B}.cache-from=type=registry,ref=${cache}" \
-                   --provenance=mode=max --sbom=true "benchmark-${B}" --push; then :; \
+                   --set "benchmark-${B//./_}.labels.eval.input-hash=${H}" \
+                   --set "benchmark-${B//./_}.args.EVAL_TASK_ID=${TASK}" \
+                   --set "benchmark-${B//./_}.args.EVAL_BASE_ARCH=${EPOCH_ARCH}" \
+                   --set "benchmark-${B//./_}.contexts.${REGISTRY}/core/entrypoint=docker-image://${REGISTRY}/core/entrypoint:${TAG}" \
+                   --set "benchmark-${B//./_}.tags=${ref}" \
+                   --set "benchmark-${B//./_}.cache-to=type=registry,ref=${cache},mode=max" \
+                   --set "benchmark-${B//./_}.cache-from=type=registry,ref=${cache}" \
+                   --provenance=mode=max --sbom=true "benchmark-${B//./_}" --push; then :; \
               else echo "::error::per-task bake failed: $ref"; fails=$((fails+1)); fi
             fi
             echo "::endgroup::"
@@ -1045,13 +1256,18 @@ jobs:
     needs: [bases, build, per-task, enumerate]
     # build is 'skipped' on a channel run with no stale leaf; a clean
     # (dirty=false) channel run skips merge and everything downstream of it.
-    if: always() && !inputs.dry_run && needs.bases.result == 'success' && (needs.build.result == 'success' || needs.build.result == 'failure' || needs.build.result == 'skipped') && needs.enumerate.outputs.dirty == 'true'
+    if: always() && !inputs.dry_run && (needs.bases.result == 'success' || needs.bases.result == 'skipped') && (needs.build.result == 'success' || needs.build.result == 'failure' || needs.build.result == 'skipped') && needs.enumerate.outputs.dirty == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 90
     env:
       LEAVES: ${{ needs.enumerate.outputs.leaves }}
+      SHARED: ${{ github.repository == 'Exgentic/eval-containers' }}
     steps:
       - uses: actions/checkout@v7.0.1
+        with:
+          repository: Exgentic/eval-containers
+          ref: ${{ github.repository == 'Exgentic/eval-containers' && github.sha || inputs.code_ref }}
+      - uses: ./.github/actions/overlay
       - uses: docker/setup-buildx-action@v4
       - uses: docker/login-action@v4
         with:
@@ -1059,19 +1275,26 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
       - uses: actions/download-artifact@v8
-        with: { name: shards, path: . }
+        with:
+          artifact-ids: ${{ needs.enumerate.outputs.shards_artifact }}
+          path: .
       - name: imagetools create :TAG from :TAG-amd64 + :TAG-arm64
         run: |
           # Collect every image ref the per-arch jobs pushed: bases (core+gateways
           # dirs), leaves (target→path), per-task (benchmarks/<b>-<tid>).
           : > /tmp/refs.txt
-          for kind in core gateways; do
-            for d in containers/"$kind"/*/; do
-              name=$(basename "$d"); case $name in _*) continue ;; esac
-              [ -f "${d}docker-bake.hcl" ] || continue
-              echo "${REGISTRY}/${kind}/${name}" >> /tmp/refs.txt
+          : > /tmp/screfs.txt
+          # A caller merges only its own images: the bases
+          # and gateways are this repository's (benchmarks/RULES.md 30a).
+          if [ "${SHARED:-}" != false ]; then
+            for kind in core gateways; do
+              for d in containers/"$kind"/*/; do
+                name=$(basename "$d"); case $name in _*) continue ;; esac
+                [ -f "${d}docker-bake.hcl" ] || continue
+                echo "${REGISTRY}/${kind}/${name}" >> /tmp/refs.txt
+              done
             done
-          done
+          fi
           # Ref comes from the graph's context column, NOT the target name: names
           # cannot carry a dot, so model-gpt-5_4 → models/gpt-5_4, which does not exist.
           GRAPHMAP=$(bash containers/scripts/fleet-hash.sh graph)
@@ -1085,6 +1308,10 @@ jobs:
           jq -r '.pertask[]?|.items[]?|"\(.b)\t\(.task)"' shards.json | while IFS=$'\t' read -r B TASK; do
             tid=$(printf '%s' "$TASK" | tr '[:upper:]' '[:lower:]')
             echo "${REGISTRY}/benchmarks/${B}-${tid}" >> /tmp/refs.txt
+            # its separate verifier image (same build inputs, same hash) merges the same way
+            if [ -f "containers/benchmarks/${B}/Dockerfile.verifier" ]; then echo "${REGISTRY}/evals/${B}-${tid}--verifier" >> /tmp/refs.txt; fi
+            # and a multi-service task's service images
+            for sc in $(bash containers/scripts/pod-sidecar-images.sh "$B" "$TASK"); do echo "${REGISTRY}/evals/${sc}" | tee -a /tmp/screfs.txt >> /tmp/refs.txt; done
           done
           sort -u /tmp/refs.txt -o /tmp/refs.txt
           echo "Merging $(wc -l < /tmp/refs.txt) image refs into :${TAG} manifest lists"
@@ -1093,33 +1320,71 @@ jobs:
           # arch whose build failed this run cannot join under the new hash.
           declare -A HASH
           while IFS=$'\t' read -r name h _; do HASH["$name"]="$h"; done < hashes.tsv
-          fails=0; merged=0; skipped=0
+          # Each ref with its expected hash, resolved here where HASH lives (an
+          # associative array cannot be exported to the workers); an empty hash
+          # fails that ref once its arches are found, as before.
           while read -r ref; do
             [ -n "$ref" ] || continue
-            srcs=()
+            want="${HASH[${ref#"${REGISTRY}"/}]:-}"
+            # evals/<b>-<task>--verifier is built from the same inputs as benchmarks/<b>-<task>
+            if [ -z "$want" ] && [[ "$ref" == "${REGISTRY}/evals/"*"--verifier" ]]; then
+              vk="${ref#"${REGISTRY}"/evals/}"; want="${HASH[benchmarks/${vk%--verifier}]:-}"
+            fi
+            # a multi-service task's service images (evals/<b>-<task>--<service>) share it too
+            if [ -z "$want" ] && grep -qxF "$ref" /tmp/screfs.txt 2>/dev/null; then
+              vk="${ref#"${REGISTRY}"/evals/}"; want="${HASH[benchmarks/${vk%%--*}]:-}"
+            fi
+            printf '%s\n%s\n' "$ref" "${want:--}"
+          done < /tmp/refs.txt > /tmp/work.txt
+          # One status line per ref on stdout (merged/skipped/failed); warnings,
+          # errors and fleet-tag's own report go to the job log on stderr. Refs
+          # merge 8 at a time: one at a time, a full-fleet rebuild (1127 refs,
+          # ~16 s each) outran the job's timeout and skipped everything
+          # downstream (run 50794286697).
+          merge_one() {
+            local ref=$1 want=$2 srcs=() a rc=0
+            # fleet-status retries a transient registry error (a 429 is likelier
+            # with 8 workers; STATUS_RETRIES=8 waits ~28 s) rather than read it
+            # as an absent tag and drop that arch from :TAG without a word.
             for a in amd64 arm64; do
-              docker buildx imagetools inspect "${ref}:${TAG}-${a}" >/dev/null 2>&1 && srcs+=("${ref}:${TAG}-${a}")
+              rc=0; STATUS_RETRIES=8 bash containers/scripts/fleet-status.sh exists "${ref}:${TAG}-${a}" || rc=$?
+              case "$rc" in
+                0) srcs+=("${ref}:${TAG}-${a}") ;;
+                1) ;;
+                *) echo "::error::cannot read ${ref}:${TAG}-${a} from the registry" >&2; echo "failed ${ref}"; return ;;
+              esac
             done
+            rc=0
             # Neither arch pushed → :TAG keeps what it had. Say so; the silent
             # count is how the mangled dotted-model refs hid.
             if [ "${#srcs[@]}" -eq 0 ]; then
-              echo "::warning::no ${TAG}-amd64/-arm64 found for ${ref} — :${TAG} left as-is"
-              skipped=$((skipped+1)); continue
+              echo "::warning::no ${TAG}-amd64/-arm64 found for ${ref} — :${TAG} left as-is" >&2
+              echo "skipped ${ref}"; return
             fi
+            [ "$want" != - ] || { echo "::error::no input-hash for ${ref#"${REGISTRY}"/} in hashes.tsv" >&2; echo "failed ${ref}"; return; }
             # Hash tag first, :TAG alias second (delivery rules 18–20). Exit 3: no
             # arch built this run's inputs (its build failed), so :TAG keeps what it
             # had and a combo on it fails on the absent hash tag. When only one arch
             # built, :TAG follows it (fleet-tag.sh's header has the why).
-            want="${HASH[${ref#"${REGISTRY}"/}]:-}"
-            [ -n "$want" ] || { echo "::error::no input-hash for ${ref#"${REGISTRY}"/} in hashes.tsv"; fails=$((fails+1)); continue; }
-            rc=0; EXPECT_HASH="$want" bash containers/scripts/fleet-tag.sh "$ref" "$TAG" "${srcs[@]}" || rc=$?
+            EXPECT_HASH="$want" bash containers/scripts/fleet-tag.sh "$ref" "$TAG" "${srcs[@]}" >&2 || rc=$?
             case "$rc" in
-              0) merged=$((merged+1)) ;;
-              3) echo "::warning::no per-arch tag of ${ref} records its expected input-hash — :${TAG} left as-is"; skipped=$((skipped+1)) ;;
-              *) echo "::error::merge failed: ${ref}:${TAG}"; fails=$((fails+1)) ;;
+              0) echo "merged ${ref}" ;;
+              3) echo "::warning::no per-arch tag of ${ref} records its expected input-hash — :${TAG} left as-is" >&2
+                 echo "skipped ${ref}" ;;
+              *) echo "::error::merge failed: ${ref}:${TAG}" >&2; echo "failed ${ref}" ;;
             esac
-          done < /tmp/refs.txt
+          }
+          export -f merge_one
+          # shellcheck disable=SC2016  # $1/$2 belong to the xargs-spawned bash, not this shell
+          xargs -r -d '\n' -P 8 -n 2 bash -c 'merge_one "$1" "$2"' _ < /tmp/work.txt > merge.log
+          merged=$(grep -c '^merged ' merge.log || true)
+          skipped=$(grep -c '^skipped ' merge.log || true)
+          fails=$(grep -c '^failed ' merge.log || true)
           echo "merged=$merged skipped=$skipped fails=$fails"
+          # Every ref must have been attempted, so an early stop cannot pass on zero failures.
+          total=$(grep -c . /tmp/refs.txt || true)
+          [ "$((merged + skipped + fails))" -eq "$total" ] \
+            || { echo "::error::expected $total merge attempts, saw $((merged + skipped + fails))"; exit 1; }
           [ "$fails" -eq 0 ] || { echo "::error::$fails manifest merge(s) failed"; exit 1; }
 
   # ── compose artifacts — one self-contained oci://…/eval-<b> per benchmark ──
@@ -1140,13 +1405,19 @@ jobs:
         benchmark: ${{ fromJson(needs.enumerate.outputs.benchmarks) }}
     steps:
       - uses: actions/checkout@v7.0.1
+        with:
+          repository: Exgentic/eval-containers
+          ref: ${{ github.repository == 'Exgentic/eval-containers' && github.sha || inputs.code_ref }}
+      - uses: ./.github/actions/overlay
       - uses: docker/login-action@v4
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
       - uses: actions/download-artifact@v8
-        with: { name: cli, path: . }
+        with:
+          artifact-ids: ${{ needs.cli.outputs.artifact }}
+          path: .
       - run: chmod +x eval-containers
       - name: build compose -> push eval-${{ matrix.benchmark }}
         env:
@@ -1173,7 +1444,7 @@ jobs:
   combos:
     needs: [merge, enumerate]
     if: always() && (needs.merge.result == 'success' || inputs.dry_run) && needs.enumerate.outputs.combo_shards != '[]'
-    runs-on: ${{ vars.FLEET_RUNNER || 'ubuntu-latest' }}
+    runs-on: ${{ github.repository == 'Exgentic/eval-containers' && vars.FLEET_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 120
     strategy:
       fail-fast: false
@@ -1182,6 +1453,10 @@ jobs:
         shard: ${{ fromJson(needs.enumerate.outputs.combo_shards) }}
     steps:
       - uses: actions/checkout@v7.0.1
+        with:
+          repository: Exgentic/eval-containers
+          ref: ${{ github.repository == 'Exgentic/eval-containers' && github.sha || inputs.code_ref }}
+      - uses: ./.github/actions/overlay
       - uses: docker/setup-qemu-action@v4   # combos build arm64 via --platform (QEMU) on this amd64 runner
       - uses: docker/setup-buildx-action@v4
       - uses: docker/login-action@v4
@@ -1190,7 +1465,9 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
       - uses: actions/download-artifact@v8
-        with: { name: shards, path: . }
+        with:
+          artifact-ids: ${{ needs.enumerate.outputs.shards_artifact }}
+          path: .
       - name: Bake eval combo shard ${{ matrix.shard.idx }}
         env:
           IDX: ${{ matrix.shard.idx }}
@@ -1343,6 +1620,11 @@ jobs:
                   || { echo "::error::publish failed: evals/${eb}--${A}${sfx}:${h:0:12} -> :${TAG}"; fails=$((fails+1)); }
               done
             else echo "::error::combo failed: evals/${eb}--${A}"; fails=$((fails+1)); fi
+            # Every layer this combo pulled stays in the build cache. A runner with
+            # a fraction of this one's free disk (a private caller's) runs out two or
+            # three heavy combos in and loses the rest of its shard: what is pushed
+            # is cleared once the disk runs low.
+            [ "$(df -BG --output=avail / | tail -1 | tr -dc 0-9)" -ge 30 ] || docker buildx prune -af >/dev/null
             echo "::endgroup::"
           done < <(jq -c '.[]' <<< "$ITEMS")
           [ "$fails" -eq 0 ] || { echo "::error::$fails combo(s) failed in shard ${{ matrix.shard.idx }}"; exit 1; }
@@ -1372,11 +1654,15 @@ jobs:
         arch: [amd64, arm64]
         include:
           - arch: amd64
-            runner: ${{ vars.FLEET_RUNNER || 'ubuntu-latest' }}
+            runner: ${{ github.repository == 'Exgentic/eval-containers' && vars.FLEET_RUNNER || 'ubuntu-latest' }}
           - arch: arm64
-            runner: ${{ vars.FLEET_RUNNER_ARM || 'ubuntu-24.04-arm' }}
+            runner: ${{ github.repository == 'Exgentic/eval-containers' && vars.FLEET_RUNNER_ARM || 'ubuntu-24.04-arm' }}
     steps:
       - uses: actions/checkout@v7.0.1
+        with:
+          repository: Exgentic/eval-containers
+          ref: ${{ github.repository == 'Exgentic/eval-containers' && github.sha || inputs.code_ref }}
+      - uses: ./.github/actions/overlay
       - uses: docker/setup-buildx-action@v4
       - uses: docker/login-action@v4
         with:
@@ -1384,7 +1670,9 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
       - uses: actions/download-artifact@v8
-        with: { name: shards, path: . }
+        with:
+          artifact-ids: ${{ needs.enumerate.outputs.shards_artifact }}
+          path: .
       - name: Bake per-task combo shard ${{ matrix.shard.idx }} (${{ matrix.arch }})
         env:
           IDX: ${{ matrix.shard.idx }}
@@ -1553,6 +1841,10 @@ jobs:
     steps:
       # checkout: this job runs containers/scripts/fleet-tag.sh.
       - uses: actions/checkout@v7.0.1
+        with:
+          repository: Exgentic/eval-containers
+          ref: ${{ github.repository == 'Exgentic/eval-containers' && github.sha || inputs.code_ref }}
+      - uses: ./.github/actions/overlay
       - uses: docker/setup-buildx-action@v4
       - uses: docker/login-action@v4
         with:
@@ -1563,7 +1855,9 @@ jobs:
       # those carry `idx` only (the 1 MB job-output cap), so reading them here
       # yielded ZERO iterations and merged nothing while still exiting 0.
       - uses: actions/download-artifact@v8
-        with: { name: shards, path: . }
+        with:
+          artifact-ids: ${{ needs.enumerate.outputs.shards_artifact }}
+          path: .
       - name: imagetools create :TAG from :TAG-amd64 + :TAG-arm64 (per-task combos, shard ${{ matrix.shard.idx }})
         env:
           IDX: ${{ matrix.shard.idx }}
@@ -1680,10 +1974,15 @@ jobs:
   # below is tag-only).
   release-gate:
     needs: [merge, per-task, compose, combos, merge-pertask-combos]
-    if: always() && needs.merge.result == 'success' && !inputs.dry_run && (github.ref_type == 'tag' || inputs.tag != '')
+    # A caller promotes nothing shared (rule 30a).
+    if: always() && needs.merge.result == 'success' && !inputs.dry_run && (github.ref_type == 'tag' || inputs.tag != '') && github.repository == 'Exgentic/eval-containers'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7.0.1
+        with:
+          repository: Exgentic/eval-containers
+          ref: ${{ github.repository == 'Exgentic/eval-containers' && github.sha || inputs.code_ref }}
+      - uses: ./.github/actions/overlay
       - uses: docker/setup-buildx-action@v4
       - uses: docker/login-action@v4
         with:
@@ -1731,10 +2030,15 @@ jobs:
     # published chart were reading one hours behind main.
     if: >-
       always() && !inputs.dry_run && needs.release-gate.result == 'success' &&
-      (github.ref_type == 'tag' || inputs.tag != '')
+      (github.ref_type == 'tag' || inputs.tag != '') &&
+      github.repository == 'Exgentic/eval-containers'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7.0.1
+        with:
+          repository: Exgentic/eval-containers
+          ref: ${{ github.repository == 'Exgentic/eval-containers' && github.sha || inputs.code_ref }}
+      - uses: ./.github/actions/overlay
       - uses: azure/setup-helm@v5
       - uses: ./.github/actions/publish-chart
         with:
@@ -1750,6 +2054,9 @@ jobs:
   # thousands of probes per refresh against a shared rate budget, which starved
   # CI. The publisher already knows the answer; this writes it down, once, at
   # the end of every run that published anything.
+  # Not for a caller: evals/catalog is built
+  # from the whole tree, so its run would carry the caller's private benchmark
+  # names into a public artifact (benchmarks/RULES.md 30a).
   catalog:
     needs: [enumerate, merge, compose, combos, per-task, combos-pertask, merge-pertask-combos, release-gate]
     # release-gate is skipped on a channel run and required on a tag (it promotes
@@ -1765,11 +2072,16 @@ jobs:
     if: >-
       always() && !inputs.dry_run && needs.enumerate.result == 'success' &&
       needs.enumerate.outputs.agents != '[]' &&
-      inputs.only == '' && (github.event_name != 'workflow_dispatch' || inputs.include_per_task)
+      inputs.only == '' && (github.event_name != 'workflow_dispatch' || inputs.include_per_task) &&
+      github.repository == 'Exgentic/eval-containers'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7.0.1
+        with:
+          repository: Exgentic/eval-containers
+          ref: ${{ github.repository == 'Exgentic/eval-containers' && github.sha || inputs.code_ref }}
+      - uses: ./.github/actions/overlay
       - uses: docker/setup-buildx-action@v4
       - uses: docker/login-action@v4
         with:
@@ -1778,7 +2090,9 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
       - uses: oras-project/setup-oras@v1
       - uses: actions/download-artifact@v8
-        with: { name: shards, path: . }
+        with:
+          artifact-ids: ${{ needs.enumerate.outputs.shards_artifact }}
+          path: .
       - name: Sweep the channel -> evals/catalog:latest
         env:
           CATALOG_AGENTS: ${{ join(fromJson(needs.enumerate.outputs.agents), ' ') }}

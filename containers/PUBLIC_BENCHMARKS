@@ -9,11 +9,15 @@
 # One benchmark directory name (containers/benchmarks/<name>) per line. An entry
 # with no matching directory fails the release run, so add a benchmark here in
 # the PR that adds it, never before.
-aime
+agentapprove
+agentapprove-bounded-context
+agentapprove-user-request
 aider-polyglot
+aime
 algotune
 arc-agi
 automationbench
+bfcl
 chipbench
 cvdp
 cvdp-agentic
@@ -32,7 +36,9 @@ osworld-verified-offline
 swe-bench-multimodal
 swe-bench-pro
 swefficiency
+swechat
 terminal-bench
+terminal-bench-4.1
 walle
 zerobench
 zerobench-agentic

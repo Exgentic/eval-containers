@@ -5,6 +5,13 @@
        without a map. (benchmarks/RULES.md 24h.) */ -}}
 {{- $taskmap := $.Files.Get (printf "task-profiles/%s.json" $v.benchmark) | default "{}" | fromJson -}}
 {{- $active := index $taskmap (toString $v.task) | default list -}}
+{{- /* Pod-local services of a multi-service task (values `podSidecars`): this task's
+       entry of the benchmark's generated pod-sidecars/<benchmark>.json, or empty. */ -}}
+{{- $ps := dict -}}
+{{- if $v.podSidecars.enabled -}}
+{{- $psAll := $.Files.Get (printf "pod-sidecars/%s.json" $v.benchmark) | default "{}" | fromJson -}}
+{{- $ps = index $psAll (toString $v.task) | default dict -}}
+{{- end -}}
 {{- if and ($v.perTask | default false) $v.datasetSize -}}
 {{- fail "per-task benchmarks bake one eval image per task and cannot use a dataset (Indexed) Job — run one Job per task (omit datasetSize)" -}}
 {{- end -}}
@@ -49,7 +56,11 @@ spec:
   {{- else }}
   backoffLimit: 0
   {{- end }}
-  ttlSecondsAfterFinished: 3600
+  {{- /* 15 min. A finished pod keeps its image in use until the pod is deleted,
+         so the kubelet cannot clean that image up, and a per-task benchmark
+         pulls one image per task. Not less: a consumer may read a dead pod's
+         termination reason (OOMKilled, evicted) a few minutes after it ends. */}}
+  ttlSecondsAfterFinished: 900
   template:
     metadata:
       labels:
@@ -59,6 +70,13 @@ spec:
       activeDeadlineSeconds: {{ $v.activeDeadlineSeconds | default (add (int $v.timeout) (int $v.deadlineGrace)) }}
       restartPolicy: Never
       shareProcessNamespace: true
+      {{- if $ps }}
+      # compose service names (and `main`, the task container) resolve to this pod's
+      # loopback, as upstream's own host-network fallbacks assume
+      hostAliases:
+        - ip: "127.0.0.1"
+          hostnames: {{ toJson $ps.hosts }}
+      {{- end }}
       {{- with $v.serviceAccountName }}
       serviceAccountName: {{ . }}
       {{- end }}
@@ -84,6 +102,21 @@ spec:
             - sh
             - -c
             - "until{{- range $name, $sc := $v.sidecars }}{{- if has $name $active }} nc -z {{ $name }} {{ $sc.port }} &&{{- end }}{{- end }} true; do echo 'waiting for sidecars'; sleep 2; done"
+        {{- end }}
+        {{- if $v.verifier.enabled }}
+        # Separate-verifier container (Harbor `environment_mode = "separate"`): a
+        # native sidecar from the task's own verifier image, sharing /verifier-io
+        # with the runner. The runner hands it the declared artifacts and reads the
+        # verdict back; it holds no agent, and the runner holds no tests.
+        - name: verifier
+          restartPolicy: Always
+          image: {{ include "eval.verifierImage" $v }}
+          imagePullPolicy: {{ $v.imagePullPolicy | default "IfNotPresent" }}
+          command: ["/usr/local/bin/tbench-verifier-serve"]
+          resources:
+            {{- toYaml ($v.verifier.resources | default $v.resources) | nindent 12 }}
+          volumeMounts:
+            - { name: verifier-io, mountPath: /verifier-io }
         {{- end }}
         {{- if $v.otelEnabled }}
         - name: otelcol
@@ -146,7 +179,23 @@ spec:
           {{- end }}
         {{- end }}
 
+        {{- /* This task's services, in dependency order. A service that depends on
+               `main` (kv-live-surgery's load generator) cannot hold the runner back,
+               so it runs as a regular container and the runner waits for its port. */}}
+        {{- range $name := ($ps.order | default list) }}
+        {{- $sc := index $ps.services $name }}
+        {{- if not $sc.afterMain }}
+        {{- include "eval.podSidecar" (dict "v" $v "name" $name "sc" $sc "native" (eq $sc.kind "sidecar")) | nindent 8 }}
+        {{- end }}
+        {{- end }}
+
       containers:
+        {{- range $name := ($ps.order | default list) }}
+        {{- $sc := index $ps.services $name }}
+        {{- if $sc.afterMain }}
+        {{- include "eval.podSidecar" (dict "v" $v "name" $name "sc" $sc "native" false) | nindent 8 }}
+        {{- end }}
+        {{- end }}
         - name: runner
           image: {{ include "eval.runnerImage" $v }}
           imagePullPolicy: {{ $v.imagePullPolicy | default "IfNotPresent" }}
@@ -185,6 +234,25 @@ spec:
             {{- end }}
             - { name: EVAL_TASK_ID,                value: {{ $v.task | quote }} }
             - { name: EVAL_TIMEOUT,                value: {{ $v.timeout | quote }} }
+            {{- if and (not (kindIs "invalid" $v.idleTimeout)) (ne (toString $v.idleTimeout) "") }}
+            {{- /* Only when set, so a run directory recorded before it still
+                   resumes. `if`, not `with`, which would drop "0" (off). A
+                   run's whole number arrives as a string (eval.values), but
+                   a preset's, or a run's fraction, as a float, which renders
+                   "1e+06" past six digits, so a whole float is made an int,
+                   and a fractional one is refused here: made an int, 0.5
+                   would turn the bound off. Any other value reaches run as given, and it refuses
+                   one that is not whole seconds. */}}
+            {{- if and (kindIs "float64" $v.idleTimeout) (ne (float64 (int64 $v.idleTimeout)) $v.idleTimeout) }}
+            {{- fail (printf "idleTimeout must be a whole number of seconds, got %v" $v.idleTimeout) }}
+            {{- end }}
+            - { name: EVAL_IDLE_TIMEOUT,           value: {{ ternary (int64 $v.idleTimeout) $v.idleTimeout (kindIs "float64" $v.idleTimeout) | toString | quote }} }
+            {{- end }}
+            {{- /* On by default in a pod (run-agent); added only to turn it off, so a run
+                 directory recorded before it existed still resumes (output rule 23). */}}
+            {{- if not $v.agentNetns }}
+            - { name: EVAL_AGENT_NETNS,            value: "false" }
+            {{- end }}
             - { name: BENCHMARK,                   value: {{ $v.benchmark | quote }} }
             - { name: AGENT,                       value: {{ $v.agent | quote }} }
             - { name: MODEL,                       value: {{ include "eval.modelLabel" $v | quote }} }
@@ -212,6 +280,16 @@ spec:
             {{- /* int64, as maxTokens: `--set modelContextWindow=1048576` arrives as a
                    float and would render "1.048576e+06", which run-agent refuses. */}}
             - { name: EVAL_MODEL_CONTEXT_WINDOW, value: {{ . | int64 | quote }} }
+            {{- end }}
+            {{- /* `if`, not `with`: `--set modelImageInput=false` arrives as a boolean,
+                   which `with` would drop. Only when set, so a run directory recorded
+                   before it still resumes. Anything but true or false is refused here,
+                   before the runner records it and run-agent refuses it. */}}
+            {{- if and (not (kindIs "invalid" $v.modelImageInput)) (ne (toString $v.modelImageInput) "") }}
+            {{- if not (has (toString $v.modelImageInput) (list "true" "false")) }}
+            {{- fail (printf "modelImageInput must be true or false, got %q" (toString $v.modelImageInput)) }}
+            {{- end }}
+            - { name: EVAL_MODEL_IMAGE_INPUT, value: {{ toString $v.modelImageInput | quote }} }
             {{- end }}
             {{- with $v.agentEnv }}
             {{- toYaml . | nindent 12 }}
@@ -244,17 +322,33 @@ spec:
                    results (core/runner/write-result → /output/agent/launch.json).
                    A rerun has to replay what the original was given — a custom
                    prompt above all, since a rerun without it is not comparable —
-                   and the Job that knows is garbage-collected within the hour.
+                   and the Job that knows is garbage-collected 15 min after it finishes.
                    Recorded by the chart, so every launcher's runs carry it and
                    not just the ones whose launcher remembered to write a note. */}}
             - { name: EVAL_LAUNCH, value: {{ toJson . | quote }} }
             {{- end }}
+          {{- $caps := list }}
+          {{- range index $v.taskCapabilities (toString $v.task) }}
+          {{- if has . $v.allowedCapabilities }}{{ $caps = append $caps . }}{{ end }}
+          {{- end }}
+          {{- with $caps }}
+          securityContext:
+            capabilities: { add: {{ toJson . }} }
+          {{- end }}
           resources:
             {{- toYaml $v.resources | nindent 12 }}
           volumeMounts:
             {{- include "eval.outputMount" (dict "v" $v) | nindent 12 }}
+            {{- if ne $v.tmpVolume "none" }}
             - { name: tmp,    mountPath: /tmp }
+            {{- end }}
             - { name: logs,   mountPath: /logs }
+            {{- if $v.verifier.enabled }}
+            - { name: verifier-io, mountPath: /verifier-io }
+            {{- end }}
+            {{- if $ps }}
+            - { name: sidecar-io, mountPath: /sidecar-io }
+            {{- end }}
             {{- with $v.runnerExtraVolumeMounts }}
             {{- toYaml . | nindent 12 }}
             {{- end }}
@@ -266,10 +360,23 @@ spec:
         - { name: tmp,    emptyDir: {} }
         {{- else if eq $v.tmpVolume "memory" }}
         - { name: tmp,    emptyDir: { medium: Memory, sizeLimit: 1Gi } }
-        {{- else }}
-        {{- fail (printf "tmpVolume must be memory or disk, got %q" $v.tmpVolume) }}
+        {{- else if ne $v.tmpVolume "none" }}
+        {{- fail (printf "tmpVolume must be memory, disk or none, got %q" $v.tmpVolume) }}
         {{- end }}
         - { name: logs,   emptyDir: { medium: Memory, sizeLimit: 100Mi } }
+        {{- if $v.verifier.enabled }}
+        # Artifacts in, verdict out. Disk-backed: a 50Gi workspace artifact must fit.
+        - { name: verifier-io, emptyDir: {} }
+        {{- end }}
+        {{- if $ps }}
+        # Collection requests/answers between the runner's /grade.sh and the services.
+        - { name: sidecar-io, emptyDir: {} }
+        {{- range $name, $sc := $ps.services }}
+        {{- if $sc.shmSize }}
+        - { name: shm-{{ $name }}, emptyDir: { medium: Memory, sizeLimit: {{ $sc.shmSize }} } }
+        {{- end }}
+        {{- end }}
+        {{- end }}
         {{- with $v.extraVolumes }}
         {{- toYaml . | nindent 8 }}
         {{- end }}

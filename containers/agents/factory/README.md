@@ -9,7 +9,7 @@ Factory Droid CLI: autonomous software-engineering agent for the terminal.
 | Upstream | [docs.factory.ai](https://docs.factory.ai/droid-cli/getting-started/overview) |
 | Version | `0.197.0` |
 | Install mechanism | `npm install -g droid@<version>` |
-| Language runtime | Node.js 22 |
+| Language runtime | native binary (installed with npm on Node.js 22) |
 | Smoke test | **blocked** — see [broken.md](../../../tests/run/agents/broken.md) |
 
 ## What it does
@@ -25,6 +25,13 @@ with `provider: "generic-chat-completion-api"` pointed at `$OPENAI_BASE_URL`,
 keyed by the model id passed to `-m`. `--skip-permissions-unsafe` auto-approves
 tool calls because Docker is the sandbox (rule 10); `-o text` puts the answer on
 stdout (rule 3).
+
+Droid takes a `generic-chat-completion-api` model to accept no images
+(`noImageSupport` is true for that provider unless set) and replaces each image
+it reads with "[Image not shown: this model does not support image inputs]".
+When the launch says whether the model takes images (`EVAL_MODEL_IMAGE_INPUT`),
+the entrypoint sets `noImageSupport` to the opposite: told `true`, droid sends
+the model the images it reads. Unset, the key is left out.
 
 The npm distribution disables droid's self-updater, and the image sets
 `FACTORY_DROID_AUTO_UPDATE_ENABLED=false` as a belt-and-braces guard so the pin

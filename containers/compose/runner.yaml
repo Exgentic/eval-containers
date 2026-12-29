@@ -43,6 +43,11 @@ services:
       OPENAI_API_BASE: http://gateway:4000
       EVAL_TASK_ID: ${EVAL_TASK_ID:-0}
       EVAL_TIMEOUT: ${EVAL_TIMEOUT:-300}
+      # Optional; seconds with no model call before the agent is stopped
+      # (unset → run's default, 1800; 0 → off). No value: compose passes
+      # it only when the shell sets it, so a run directory recorded before it
+      # existed still resumes (output rule 23 compares every EVAL_* given).
+      EVAL_IDLE_TIMEOUT:
       # EVAL_MODEL_SLUG names the model level: the CLI sets it, and a handle
       # cannot be used raw — `openai/gpt-5.4` would be two directories.
       # Set → rerun this task even if complete, emptying its directory first.
@@ -51,6 +56,13 @@ services:
       EVAL_AGENT_REASONING_EFFORT: ${EVAL_AGENT_REASONING_EFFORT:-}
       # Optional; the model's context window in tokens (empty → agent's own).
       EVAL_MODEL_CONTEXT_WINDOW: ${EVAL_MODEL_CONTEXT_WINDOW:-}
+      # Optional; whether the model takes images, true or false (unset → not
+      # known). Passed only when the shell sets it, as EVAL_IDLE_TIMEOUT.
+      EVAL_MODEL_IMAGE_INPUT:
+      # EVAL_AGENT_NETNS stays unset, which outside a Kubernetes pod is off: the
+      # agent's network here is `internal: true` already (benchmarks rule 24d),
+      # so it shares the runner's. A pod has no such network, so there run-agent
+      # turns it on unless the chart's agentNetns adds EVAL_AGENT_NETNS=false.
       BENCHMARK: ${EVAL_BENCHMARK:-aime}
       AGENT: ${EVAL_AGENT:-claude-code}
       # Client-facing handle the agent actually sees (run-agent passes MODEL,
@@ -87,8 +99,9 @@ services:
           memory: 2G
   # `runner` is what benchmarks extend: runner-base plus its in-memory tmpfs
   # mounts, a 1G /tmp (the chart's default `tmpVolume: memory`) and /logs. A
-  # benchmark whose chart preset sets `tmpVolume: disk` extends `runner-base`
-  # and declares only /logs, so its /tmp stays on the container's disk (#821).
+  # benchmark whose chart preset sets `tmpVolume: disk` or `none` extends
+  # `runner-base` and declares only /logs, so its /tmp stays on the container's
+  # disk (#821, #843).
   # Split this way, not with `tmpfs: !override`: the pre-commit YAML checks load
   # compose files with a safe loader, which rejects Compose's custom tags.
   runner:

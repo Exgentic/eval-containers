@@ -1,0 +1,13 @@
+# Task ids this benchmark does not publish, one per line: 4 of the 66 v4.1.0 tasks. The
+# platform models one runner (+ one verifier) container per task; these need more.
+# Drop an entry when the platform grows the capability.
+#
+# GPU (task.toml [environment] gpus = 1): no GPU runner is available yet.
+# jax-speedrun-gpu additionally asks for 1 TB of storage.
+fp8-rmsnorm-gemm
+jax-speedrun-gpu
+math-eval-grader
+#
+# Multi-service tasks run through the pod-local sidecar support (README, "Multi-service
+# tasks"). This one is not proven end to end yet and stays held back until it is.
+legacy-utility-triage

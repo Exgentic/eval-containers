@@ -20,13 +20,19 @@ RUN npm install -g @openai/codex@${AGENT_VERSION} && npm cache clean --force && 
 RUN cat > /opt/agent/install.sh <<'I' && chmod +x /opt/agent/install.sh
 #!/bin/bash
 set -euo pipefail
-for b in node npm npx codex; do [ -e /opt/agent/node/bin/$b ] && ln -sf /opt/agent/node/bin/$b /usr/local/bin/$b || true; done
+/opt/agent/link-node.sh codex
 I
 
 RUN cat > /run.sh <<'E' && chmod +x /run.sh
 #!/bin/bash
 # web_search must be the top-level key (codex ignores [tools].web_search);
-# view_image is on by default.
+# view_image is on by default. codex takes a model it doesn't know to accept
+# images; its one per-model setting for that, `input_modalities` in a
+# model_catalog_json, would replace the whole bundled catalog. So told the model
+# takes none (EVAL_MODEL_IMAGE_INPUT=false), view_image, the tool that reads an
+# image file into the request, is turned off rather than send the model images it
+# refuses (HTTP 400). One path stays open: the model can still hand a sub-agent
+# an image in spawn_agent's `items`, and codex sends it.
 # EVAL_MODEL_CONTEXT_WINDOW (agents rules 25-26) is codex's model_context_window
 # (unless told, the model's own; 272k for a model codex doesn't know). codex lowers
 # a told window to the model's own maximum, and keeps its own compaction: at 90%
@@ -45,15 +51,17 @@ RUN cat > /run.sh <<'E' && chmod +x /run.sh
 # past the window.
 W=${EVAL_MODEL_CONTEXT_WINDOW:-}
 if [ ${#W} -gt 9 ]; then echo "codex: EVAL_MODEL_CONTEXT_WINDOW=$W is over 999999999" >&2; exit 2; fi
-if [ -n "$W" ] && codex debug models --bundled 2>/dev/null | node -e '
+if [ -n "$W" ] && codex debug models --bundled 2>/dev/null | /opt/agent/node/bin/node -e '
   const w = +process.argv[1], all = JSON.parse(require("fs").readFileSync(0, "utf8")).models;
   process.exit(all.length && all.every(c => w >= c.context_window) ? 0 : 1);
 ' -- "$W"; then
   unset EVAL_MODEL_CONTEXT_WINDOW
 fi
+[ "${EVAL_MODEL_IMAGE_INPUT:-}" = false ] || unset EVAL_MODEL_IMAGE_INPUT
 export OPENAI_API_KEY="${OPENAI_API_KEY:-sk-proxy}"
-# `--`: a task beginning with "-" is otherwise parsed as options, and codex
-# does not run it.
+# The task is codex's stdin (it reads stdin when given no prompt): as an
+# argument, one over 128 KiB fails exec, and one beginning with "-" is parsed
+# as options.
 exec codex exec \
   --model "${MODEL:-default}" \
   -c model_provider=eval-containers \
@@ -64,7 +72,8 @@ exec codex exec \
   ${EVAL_AGENT_REASONING_EFFORT:+-c model_reasoning_effort=$EVAL_AGENT_REASONING_EFFORT} \
   ${W:+-c model_auto_compact_token_limit=$(( W / 10 * 9 ))} \
   ${EVAL_MODEL_CONTEXT_WINDOW:+-c model_context_window=$EVAL_MODEL_CONTEXT_WINDOW} \
-  --dangerously-bypass-approvals-and-sandbox --skip-git-repo-check -- "$TASK"
+  ${EVAL_MODEL_IMAGE_INPUT:+-c features.view_image=false} \
+  --dangerously-bypass-approvals-and-sandbox --skip-git-repo-check < "$EVAL_TASK_FILE"
 E
 
 ENTRYPOINT ["/run.sh"]

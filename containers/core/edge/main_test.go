@@ -2,7 +2,9 @@ package main
 
 import (
 	"bytes"
+	"crypto/rand"
 	"crypto/x509"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -14,6 +16,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -551,6 +554,171 @@ func TestOversizeBodiesAreClippedAndFlagged(t *testing.T) {
 	}
 }
 
+// A GLM reasoning reply streamed about 11.4 MB (about 260 B of SSE per delta),
+// and under an 8 MiB cap its record lost the closing usage and [DONE]. The
+// default cap keeps a stream that long whole.
+func TestTheDefaultCapKeepsATwelveMiBStreamWhole(t *testing.T) {
+	delta := "data: {\"choices\":[{\"delta\":{\"reasoning_content\":\"" + strings.Repeat("r", 200) + "\"}}]}\n\n"
+	usage := "data: {\"choices\":[],\"usage\":{\"completion_tokens\":128000}}\n\ndata: [DONE]\n\n"
+	edge, _, _ := edgeAgainst(t, func(w http.ResponseWriter, _ *http.Request) {
+		for n := 0; n < 12<<20; n += len(delta) {
+			_, _ = io.WriteString(w, delta)
+		}
+		_, _ = io.WriteString(w, usage)
+	})
+
+	resp := post(t, edge.URL+"/openai/v1/chat/completions", `{"model":"p","stream":true}`, nil)
+	_, _ = io.Copy(io.Discard, resp.Body)
+	resp.Body.Close()
+
+	c := records(t)[0]
+	if c.Truncated || !strings.HasSuffix(c.Response, usage) {
+		t.Errorf("a 12 MiB stream was cut at the default cap (%d bytes, truncated=%v): "+
+			"its usage and [DONE] are lost", maxRecord, c.Truncated)
+	}
+}
+
+// Raising only EDGE_MAX_REQUEST_BYTES must not bring back cut requests: the
+// record cap's default follows the request limit. Checked in a child process,
+// since both are read from the environment once, at start.
+func TestTheRecordCapFollowsARaisedRequestLimit(t *testing.T) {
+	if os.Getenv("EDGE_CAP_CHILD") == "1" {
+		fmt.Println("record", maxRecord, "request", maxRequest)
+		if maxRecord < maxRequest {
+			os.Exit(1)
+		}
+		os.Exit(0)
+	}
+	cmd := exec.Command(os.Args[0], "-test.run=^TestTheRecordCapFollowsARaisedRequestLimit$")
+	cmd.Env = append(os.Environ(), "EDGE_CAP_CHILD=1", "EDGE_MAX_REQUEST_BYTES=134217728")
+	cmd.Env = slices.DeleteFunc(cmd.Env, func(e string) bool { return strings.HasPrefix(e, "EDGE_MAX_RECORD_BYTES=") })
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Errorf("with EDGE_MAX_REQUEST_BYTES raised to 128 MiB, a request the edge forwards "+
+			"is still cut at the record cap: %v\n%s", err, out)
+	}
+}
+
+// pi's OSWorld requests carry every screenshot so far, and they passed 8 MiB after
+// about four. A cut request is not JSON, so a replay skipped it and every call
+// after it. The edge already holds a request whole up to EDGE_MAX_REQUEST_BYTES,
+// so the default cap records whole every request the edge forwards.
+func TestTheDefaultCapRecordsAForwardedRequestWhole(t *testing.T) {
+	edge, _, _ := edgeAgainst(t, func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, `{"choices":[]}`)
+	})
+	screenshots := base64.StdEncoding.EncodeToString(incompressible(t, 15<<20))
+	body := `{"model":"p","messages":[{"role":"user","content":[{"type":"image_url","image_url":{"url":"data:image/png;base64,` +
+		screenshots + `"}}]}]}`
+	resp := post(t, edge.URL+"/openai/v1/chat/completions", body, nil)
+	_, _ = io.Copy(io.Discard, resp.Body)
+	resp.Body.Close()
+	if c := records(t)[0]; c.Truncated || c.Request != body {
+		t.Errorf("a %d MiB request was recorded as %d bytes (truncated=%v): a replay cannot resend it",
+			len(body)>>20, len(c.Request), c.Truncated)
+	}
+}
+
+// Each request repeats the one before, and that repetition is what the .zst
+// encoder removes, but only if its window reaches back past a whole record. At
+// klauspost's default 8 MiB window, two 10 MiB records compressed alone.
+func TestTheCompressedRecordReachesThePreviousLongRecord(t *testing.T) {
+	out = filepath.Join(t.TempDir(), "calls.jsonl.zst")
+	t.Cleanup(closeRecord)
+	first := base64.StdEncoding.EncodeToString(incompressible(t, 15<<19)) // 10 MiB of base64
+	record(call{Path: "/openai/v1/chat/completions", Status: 200, Request: first})
+	record(call{Path: "/openai/v1/chat/completions", Status: 200, Request: first + "the next turn"})
+
+	raw, err := os.ReadFile(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(raw) > len(first) {
+		t.Errorf("two records of %d bytes, the second repeating the first, compressed to %d bytes: "+
+			"the encoder's window does not reach the previous record", len(first), len(raw))
+	}
+	if cs := awaitZstdRecords(t, 2); cs[1].Request != first+"the next turn" {
+		t.Errorf("the second record decoded to %d bytes, want %d", len(cs[1].Request), len(first)+13)
+	}
+}
+
+// pi's OSWorld requests carry every screenshot so far, and a screenshot's PNG
+// data repeats short runs of bytes. SpeedBetterCompression indexes the matches
+// those runs give into a table too small to still hold the previous record once
+// records pass about 13 MB, and from there each call added 10 to 13 MB to the
+// file. Random screenshots, which repeat nothing within themselves, never
+// showed it.
+func TestTheCompressedRecordReachesThePreviousRecordOfScreenshots(t *testing.T) {
+	out = filepath.Join(t.TempDir(), "calls.jsonl.zst")
+	t.Cleanup(closeRecord)
+	runs := incompressible(t, 4096*24) // the runs a screenshot repeats
+	shot := func() string {
+		png := incompressible(t, 3<<18) // 768 KiB
+		for i := 0; i+48 <= len(png); i += 48 {
+			r := int(png[i+24])<<8 | int(png[i+25])
+			copy(png[i:i+24], runs[r%4096*24:]) // every other 24 bytes repeat a run
+		}
+		return base64.StdEncoding.EncodeToString(png)
+	}
+	shots := make([]string, 20) // 20 MiB of base64
+	for i := range shots {
+		shots[i] = shot()
+	}
+	first := strings.Join(shots, ",")
+	next := first + "," + shot()
+	record(call{Path: "/openai/v1/chat/completions", Status: 200, Request: first})
+	before, err := os.Stat(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	record(call{Path: "/openai/v1/chat/completions", Status: 200, Request: next})
+
+	after, err := os.Stat(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if grew := after.Size() - before.Size(); grew > 2<<20 {
+		t.Errorf("a record repeating the previous %d bytes and adding one %d-byte screenshot added %d bytes, "+
+			"against %d for the first: the encoder lost the previous record", len(first), len(next)-len(first)-1, grew, before.Size())
+	}
+	if cs := awaitZstdRecords(t, 2); cs[1].Request != next {
+		t.Errorf("the second record decoded to %d bytes, want %d", len(cs[1].Request), len(next))
+	}
+}
+
+// models/replay reads these records with ruzstd, which refuses a window over
+// its DEFAULT_MAX_WINDOW_SIZE of 100 MiB, so a larger one would replay nothing.
+// No reader in this repo has a lower limit.
+func TestTheCompressedRecordDecodesWithinTheReplayModelsWindowLimit(t *testing.T) {
+	out = filepath.Join(t.TempDir(), "calls.jsonl.zst")
+	t.Cleanup(closeRecord)
+	record(call{Path: "/openai/v1/chat/completions", Status: 200, Request: `{"model":"p"}`})
+
+	raw, err := os.ReadFile(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d, err := zstd.NewReader(nil, zstd.WithDecoderMaxWindow(100<<20))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	if _, err := d.DecodeAll(raw, nil); err != nil {
+		t.Errorf("a decoder limited to a 100 MiB window, as models/replay's is, cannot read the record: %v", err)
+	}
+}
+
+// incompressible returns n random bytes, which repeat nothing, as JPEG data
+// looks to zstd.
+func incompressible(t *testing.T, n int) []byte {
+	t.Helper()
+	b := make([]byte, n)
+	if _, err := rand.Read(b); err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
+
 // ── Replay ──────────────────────────────────────────────────────────
 
 // An agent that hangs up mid-stream must not leave the edge reading upstream
@@ -846,6 +1014,50 @@ func TestZstdRecordIsReadableWhileStillBeingWritten(t *testing.T) {
 	}
 	if n != 3 {
 		t.Fatalf("recovered %d of 3 records", n)
+	}
+}
+
+// `cat` hands a reader in the container the records as JSON lines, so it needs
+// no zstd of its own: a terminal-bench grader checks them for the answers, and
+// takes `"truncated":true` as a record it cannot call clean (#826).
+func TestCatWritesTheRecordsOfALiveRecordAsJSONLines(t *testing.T) {
+	recorderInTempDir(t)
+	for i := range 3 {
+		record(call{Path: "/v1/messages", Wire: "anthropic", Status: 200 + i, Truncated: i == 2})
+	}
+
+	// The record is still open, as a grader finds it.
+	var got bytes.Buffer
+	if err := catRecord(out, &got); err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSuffix(got.String(), "\n"), "\n")
+	if len(lines) != 3 {
+		t.Fatalf("cat wrote %d lines, want 3:\n%s", len(lines), got.String())
+	}
+	for i, ln := range lines {
+		var c call
+		if err := json.Unmarshal([]byte(ln), &c); err != nil || c.Status != 200+i {
+			t.Fatalf("line %d is not record %d: %q (%v)", i, i, ln, err)
+		}
+		if strings.Contains(ln, `"truncated":true`) != (i == 2) {
+			t.Fatalf("line %d marks truncation wrongly: %q", i, ln)
+		}
+	}
+}
+
+func TestCatCopiesAPlainRecordAndFailsOnAMissingOne(t *testing.T) {
+	dir := t.TempDir()
+	plain := filepath.Join(dir, "calls.jsonl")
+	if err := os.WriteFile(plain, []byte("{\"status\":200}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var got bytes.Buffer
+	if err := catRecord(plain, &got); err != nil || got.String() != "{\"status\":200}\n" {
+		t.Fatalf("cat of a plain record: %q, %v", got.String(), err)
+	}
+	if err := catRecord(filepath.Join(dir, "none.jsonl.zst"), io.Discard); err == nil {
+		t.Fatal("cat of a missing record succeeded; a grader would read it as clean")
 	}
 }
 
@@ -1887,5 +2099,121 @@ func TestTheEdgeTrustsPublicCertsOnAHostWithNoCAStore(t *testing.T) {
 	if err != nil || !strings.Contains(string(out), "roots ") {
 		t.Fatalf("with no CA store on the host the edge trusts nothing, so every HTTPS "+
 			"upstream fails to verify: %v\n%s", err, out)
+	}
+}
+
+// ── Activity ────────────────────────────────────────────────────────
+
+// withActivity points the edge's activity file into a fresh directory and
+// forgets the last touch, so each test starts from a file the edge has never
+// written.
+func withActivity(t *testing.T) string {
+	t.Helper()
+	prev := activity
+	activity = filepath.Join(t.TempDir(), "edge", "activity")
+	if err := os.MkdirAll(filepath.Dir(activity), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	touchedAt.Store(0)
+	t.Cleanup(func() { activity = prev; touchedAt.Store(0) })
+	return activity
+}
+
+func mtime(t *testing.T, path string) time.Time {
+	t.Helper()
+	fi, err := os.Stat(path)
+	if err != nil {
+		t.Fatalf("the activity file: %v", err)
+	}
+	return fi.ModTime()
+}
+
+func TestActivityIsMarkedWhenACallArrives(t *testing.T) {
+	path := withActivity(t)
+	edge, _, _ := edgeAgainst(t, func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, `{"ok":true}`)
+	})
+	before := time.Now().Add(-time.Second) // mtime may be second-grained
+	resp := post(t, edge.URL+"/openai/v1/chat/completions", `{"model":"p"}`, nil)
+	_, _ = io.Copy(io.Discard, resp.Body)
+	resp.Body.Close()
+	if got := mtime(t, path); got.Before(before) {
+		t.Errorf("activity file marked %v, before the call at %v", got, before)
+	}
+}
+
+// A long reply keeps the clock moving: the supervisor must be able to tell a
+// model that is still answering from an agent that has gone quiet.
+func TestActivityKeepsMovingWhileAReplyStreams(t *testing.T) {
+	path := withActivity(t)
+	second := make(chan struct{})
+	edge, _, _ := edgeAgainst(t, func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("content-type", "text/event-stream")
+		_, _ = io.WriteString(w, "data: first\n\n")
+		w.(http.Flusher).Flush()
+		<-second
+		_, _ = io.WriteString(w, "data: second\n\n")
+		w.(http.Flusher).Flush()
+	})
+	resp := post(t, edge.URL+"/openai/v1/chat/completions", `{"model":"p","stream":true}`, nil)
+	defer resp.Body.Close()
+	first := make([]byte, len("data: first\n\n"))
+	if _, err := io.ReadFull(resp.Body, first); err != nil {
+		t.Fatal(err)
+	}
+	marked := mtime(t, path)
+	// Past the once-a-second throttle, so the next chunk must move the mark.
+	time.Sleep(2100 * time.Millisecond)
+	close(second)
+	_, _ = io.Copy(io.Discard, resp.Body)
+	if got := mtime(t, path); !got.After(marked.Add(time.Second)) {
+		t.Errorf("activity still marked %v after a chunk arrived 2 s later (first mark %v)", got, marked)
+	}
+}
+
+func TestActivityIsWrittenAtMostOnceASecond(t *testing.T) {
+	path := withActivity(t)
+	touch()
+	first := mtime(t, path)
+	// Back-date the file: a second touch in the same second must leave it alone.
+	old := first.Add(-time.Hour)
+	if err := os.Chtimes(path, old, old); err != nil {
+		t.Fatal(err)
+	}
+	touch()
+	// Checked after the second touch: a second that rolled over before it
+	// rightly rewrote the file.
+	if touchedAt.Load() != first.Unix() {
+		t.Skip("the second rolled over between the two touches")
+	}
+	if got := mtime(t, path); !got.Equal(old) {
+		t.Errorf("a second touch in the same second rewrote the file: %v", got)
+	}
+}
+
+func TestActivityFileIsRecreatedWhenMissing(t *testing.T) {
+	path := withActivity(t)
+	touch()
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	touchedAt.Store(0)
+	touch()
+	if _, err := os.Stat(path); err != nil {
+		t.Errorf("the edge did not recreate a deleted activity file: %v", err)
+	}
+}
+
+func TestActivityIsOffByDefault(t *testing.T) {
+	path := withActivity(t)
+	activity = "" // what an unset EDGE_ACTIVITY leaves
+	touch()
+	edge, _, _ := edgeAgainst(t, func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, `{"ok":true}`)
+	})
+	resp := post(t, edge.URL+"/openai/v1/chat/completions", `{"model":"p"}`, nil)
+	resp.Body.Close()
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Errorf("with EDGE_ACTIVITY unset the edge wrote %s (err %v)", path, err)
 	}
 }

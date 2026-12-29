@@ -1,6 +1,7 @@
 # syntax=docker/dockerfile:1
 # Shared base for node-runtime agents (Rule 11a).
-# Provides: apt-retry wrapper, node tarball install with arch detect, /opt/agent skeleton.
+# Provides: apt-retry wrapper, node tarball install with arch detect, /opt/agent skeleton,
+# and /opt/agent/link-node.sh, which every node agent's install.sh runs.
 # Pin platform: benchmark bases are amd64 (python:3.12-slim pulls amd64
 # by default on our build hosts), so the combo runtime is amd64. Node
 # binaries COPYd from here into the combo must match that arch or fail
@@ -60,5 +61,45 @@ RUN npm config set fetch-retries 10 --global && \
 #   picomatch CVE-2026-33671              (fixed >= 4.0.4)
 #   tar       CVE-2026-23745/.../31802    (fixed >= 7.5.11)
 RUN npm install -g --fetch-retries 10 npm@11.17.0
-RUN printf '#!/bin/bash\nset -euo pipefail\n# Default skeleton: subclass agent Dockerfiles overwrite this.\nfor b in node npm npx; do ln -sf /opt/agent/node/bin/$b /usr/local/bin/$b 2>/dev/null || true; done\n' > /opt/agent/install.sh && chmod +x /opt/agent/install.sh && \
-    printf '#!/bin/bash\necho "ERROR: agent-base entrypoint not overridden by subclass" >&2\nexit 1\n' > /run.sh && chmod +x /run.sh
+# Every node agent's install.sh runs this inside the benchmark image
+# (core/combination.Dockerfile), naming the agent's CLIs. The grader runs there
+# after the agent, so the benchmark's node, npm and npx are never replaced or
+# shadowed (agents rule 15): they are linked only where run-agent's PATH has no
+# node and /usr/local/bin has no node link, dangling or not. A CLI that is a node
+# script is started by this node, with its shebang's flags, whatever node the
+# PATH has (pi needs 22.19 or later); a native binary is linked.
+RUN cat > /opt/agent/link-node.sh <<'L' && chmod +x /opt/agent/link-node.sh
+#!/bin/bash
+set -euo pipefail
+if ! PATH=/usr/local/bin:/usr/local/sbin:/usr/sbin:/usr/bin:/sbin:/bin command -v node >/dev/null 2>&1 \
+  && [ ! -L /usr/local/bin/node ]; then
+  for b in node npm npx; do
+    [ -e "/usr/local/bin/$b" ] || [ -L "/usr/local/bin/$b" ] || ln -s "/opt/agent/node/bin/$b" "/usr/local/bin/$b"
+  done
+fi
+for b in "$@"; do
+  f=/opt/agent/node/bin/$b
+  [ -e "$f" ] || { echo "link-node.sh: no $f" >&2; exit 1; }
+  rm -f "/usr/local/bin/$b"
+  line=
+  read -r line < "$f" || true
+  flags=${line#*node}
+  case $line in
+    # Flags that are plain words mean the same to sh as to env -S.
+    '#!/usr/bin/env node'|'#!/usr/bin/env -S node '*)
+      [[ $flags =~ ^[[:alnum:][:space:]=._,:/-]*$ ]] || { echo "link-node.sh: cannot pass on $f's shebang: $line" >&2; exit 1; }
+      printf '#!/bin/sh\nexec /opt/agent/node/bin/node%s %s "$@"\n' "$flags" "$f" > "/usr/local/bin/$b"
+      chmod 755 "/usr/local/bin/$b" ;;
+    '#!'*node*) echo "link-node.sh: cannot tell how $f starts node: $line" >&2; exit 1 ;;
+    *) ln -s "$f" "/usr/local/bin/$b" ;;
+  esac
+done
+L
+
+# Default skeletons: subclass agent Dockerfiles overwrite install.sh and /run.sh.
+RUN cat > /opt/agent/install.sh <<'I' && chmod +x /opt/agent/install.sh
+#!/bin/bash
+exec /opt/agent/link-node.sh
+I
+
+RUN printf '#!/bin/bash\necho "ERROR: agent-base entrypoint not overridden by subclass" >&2\nexit 1\n' > /run.sh && chmod +x /run.sh

@@ -17,7 +17,7 @@ Plandex is a client-server coding agent: a `plandex` CLI talks to a `plandex-ser
 
 ## How Eval Containers runs it
 
-The entrypoint initialises a non-root Postgres cluster under `$PLANDEX_DATA_DIR`, starts `plandex-server` in local mode with `OPENAI_API_BASE=$OPENAI_BASE_URL` so its internal LiteLLM routes to the Eval Containers proxy, bootstraps a local-admin account via the `/accounts` API, creates a throwaway git project, runs `plandex new --full --name eval-task`, then execs `plandex tell --apply --auto-exec --auto-load-context --auto-update-context --commit "$TASK"`.
+The entrypoint initialises a non-root Postgres cluster under `$PLANDEX_DATA_DIR`, starts `plandex-server` in local mode with `OPENAI_API_BASE=$OPENAI_BASE_URL` so its internal LiteLLM routes to the Eval Containers proxy, bootstraps a local-admin account via the `/accounts` API, creates a throwaway git project, runs `plandex new --full --name eval-task`, then execs `plandex tell -f "$EVAL_TASK_FILE" --apply --auto-exec --auto-load-context --auto-update-context --commit`, plandex reading the task from that file.
 
 ## Version
 

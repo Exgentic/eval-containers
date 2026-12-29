@@ -103,6 +103,12 @@ pub struct RunArgs {
     #[arg(long, value_parser = clap::value_parser!(u64).range(1..))]
     model_context_window: Option<u64>,
 
+    /// Whether the model takes image input, `true` or `false` (maps to
+    /// $EVAL_MODEL_IMAGE_INPUT). An agent with its own setting for it declares the
+    /// answer there. Unset: each agent sends what it always has.
+    #[arg(long)]
+    model_image_input: Option<bool>,
+
     /// Task ID within the benchmark (maps to $EVAL_TASK_ID)
     #[arg(long)]
     task_id: Option<String>,
@@ -134,6 +140,11 @@ pub struct RunArgs {
     /// Agent timeout in seconds (maps to $EVAL_TIMEOUT)
     #[arg(long)]
     timeout: Option<u32>,
+
+    /// Seconds with no model call before the agent is stopped and graded
+    /// (maps to $EVAL_IDLE_TIMEOUT; 0 = off). Default: 1800.
+    #[arg(long)]
+    idle_timeout: Option<u32>,
 
     /// Hard cap on model spend in USD for this run (maps to
     /// $EVAL_MODEL_MAX_BUDGET). The litellm proxy enforces it and
@@ -313,6 +324,9 @@ pub fn execute(registry: &str, args: RunArgs) -> Result<(), String> {
     if let Some(v) = args.model_context_window {
         envs.push(("EVAL_MODEL_CONTEXT_WINDOW", v.to_string()));
     }
+    if let Some(v) = args.model_image_input {
+        envs.push(("EVAL_MODEL_IMAGE_INPUT", v.to_string()));
+    }
     if let Some(ref v) = args.task_id {
         envs.push(("EVAL_TASK_ID", v.clone()));
         // Image repositories must be lowercase; preserve the original task id
@@ -333,6 +347,9 @@ pub fn execute(registry: &str, args: RunArgs) -> Result<(), String> {
 
     if let Some(timeout) = args.timeout {
         envs.push(("EVAL_TIMEOUT", timeout.to_string()));
+    }
+    if let Some(idle) = args.idle_timeout {
+        envs.push(("EVAL_IDLE_TIMEOUT", idle.to_string()));
     }
     if let Some(budget) = args.max_budget {
         envs.push(("EVAL_MODEL_MAX_BUDGET", budget.to_string()));
@@ -469,7 +486,15 @@ fn run_compose(
     // The compose files interpolate the task directory from these; they are
     // not container env (EVAL_OUTPUT_DIR inside a container would mean
     // something else to the litellm gateway).
-    let envs: Vec<(&str, String)> = envs.iter().chain(run.envs.iter()).cloned().collect();
+    let mut envs: Vec<(&str, String)> = envs.iter().chain(run.envs.iter()).cloned().collect();
+    // A benchmark whose tasks bring their own services (terminal-bench-4.1) puts them
+    // in a compose profile named by the task id, so the task's own stack comes up and
+    // no other. A benchmark without such profiles ignores it.
+    if std::env::var_os("COMPOSE_PROFILES").is_none() {
+        if let Some((_, task)) = envs.iter().find(|(k, _)| *k == "EVAL_TASK_ID").cloned() {
+            envs.push(("COMPOSE_PROFILES", task));
+        }
+    }
     let envs = envs.as_slice();
     let compose_ref = if local {
         format!("./containers/benchmarks/{benchmark}/compose.yaml")
@@ -733,8 +758,8 @@ fn output_sets(args: &RunArgs, benchmark: &str, agent: &str) -> Result<Vec<Strin
     ])
 }
 
-/// What the agent is told: its reasoning effort and the model's context window,
-/// each only when given (empty → the agent's own default).
+/// What the agent is told: its reasoning effort, the model's context window and
+/// whether it takes images, each only when given (empty → the agent's own default).
 fn agent_sets(args: &RunArgs) -> Vec<String> {
     let mut sets = Vec::new();
     if let Some(e) = &args.agent_reasoning_effort {
@@ -742,6 +767,9 @@ fn agent_sets(args: &RunArgs) -> Vec<String> {
     }
     if let Some(c) = args.model_context_window {
         sets.push(format!("modelContextWindow={c}"));
+    }
+    if let Some(i) = args.model_image_input {
+        sets.push(format!("modelImageInput={i}"));
     }
     sets
 }
@@ -869,6 +897,10 @@ fn run_job(
     if let Some(t) = args.max_tokens {
         helm.push("--set-string".into());
         helm.push(format!("maxTokens={t}"));
+    }
+    if let Some(i) = args.idle_timeout {
+        helm.push("--set-string".into());
+        helm.push(format!("idleTimeout={i}"));
     }
     if let Some(h) = &args.api_key_header {
         helm.push("--set-string".into());
@@ -1054,7 +1086,8 @@ mod tests {
 
     // The window reaches the chart as a plain integer (the chart's int64 then
     // keeps helm's float parse from rendering it as "1.048576e+06"), only when
-    // given, and the CLI refuses anything run-agent would (agents/RULES.md 27).
+    // given, and the CLI refuses anything run-agent would (agents/RULES.md 27). So
+    // does whether the model takes images: true or false, only when given.
     #[test]
     fn job_mode_passes_the_model_context_only_when_given() {
         use clap::Parser;
@@ -1072,6 +1105,18 @@ mod tests {
             assert!(
                 parse(&["--model-context-window", bad]).is_err(),
                 "--model-context-window {bad:?} was accepted"
+            );
+        }
+        for v in ["true", "false"] {
+            assert_eq!(
+                super::agent_sets(&parse(&["--model-image-input", v]).unwrap()),
+                [format!("modelImageInput={v}")]
+            );
+        }
+        for bad in ["", "yes", "text"] {
+            assert!(
+                parse(&["--model-image-input", bad]).is_err(),
+                "--model-image-input {bad:?} was accepted"
             );
         }
     }

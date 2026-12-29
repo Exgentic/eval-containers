@@ -18,7 +18,7 @@ RUN npm install -g @anthropic-ai/claude-code@${AGENT_VERSION} && claude --versio
 RUN cat > /opt/agent/install.sh <<'I' && chmod +x /opt/agent/install.sh
 #!/bin/bash
 set -euo pipefail
-for b in node npm npx claude; do [ -e /opt/agent/node/bin/$b ] && ln -sf /opt/agent/node/bin/$b /usr/local/bin/$b || true; done
+/opt/agent/link-node.sh claude
 I
 
 RUN cat > /eval-reinstall-agent <<'R' && chmod +x /eval-reinstall-agent
@@ -199,9 +199,19 @@ fi
 # real fix, tracked separately).
 DENY_WEB=""
 if [ "${EVAL_INTERNET:-}" = "false" ]; then DENY_WEB="--disallowed-tools WebSearch,WebFetch"; fi
-# `--`: a task beginning with "--" is otherwise parsed as an option, and the
-# agent exits 1 without running.
-exec claude -p ${EVAL_AGENT_REASONING_EFFORT:+--effort $EVAL_AGENT_REASONING_EFFORT} ${DENY_WEB} --dangerously-skip-permissions -- "$TASK"
+# The task is claude's stdin: as an argument, one over 128 KiB fails exec, and
+# one beginning with "--" is parsed as an option.
+# EVAL_AGENT_PERMISSIONS=auto runs Claude Code's own auto mode instead of bypassing
+# permissions (agents rule 10a). Auto mode's check normally runs on Anthropic's
+# server, which a gateway does not pass through, so every action would be refused
+# with auto_mode_no_check_in_session; the local classifier is asked for instead,
+# under its own model name, which the edge pins to the run's model like any other.
+PERMS="--dangerously-skip-permissions"
+if [ "${EVAL_AGENT_PERMISSIONS:-}" = "auto" ]; then
+  PERMS="--permission-mode auto"
+  export CLAUDE_CODE_AUTO_MODE_SERVER=0 CLAUDE_CODE_AUTO_MODE_MODEL=eval-monitor
+fi
+exec claude -p ${EVAL_AGENT_REASONING_EFFORT:+--effort $EVAL_AGENT_REASONING_EFFORT} ${DENY_WEB} ${PERMS} < "$EVAL_TASK_FILE"
 E
 
 ENTRYPOINT ["/run.sh"]

@@ -44,7 +44,7 @@ target "eval" {
 target "eval-local" {
   inherits = ["eval"]
   contexts = {
-    "${trimprefix(trimsuffix(BENCHMARK_IMAGE, ":latest"), "docker.io/")}" = "target:benchmark-${EVAL_BENCHMARK}"
+    "${trimprefix(trimsuffix(BENCHMARK_IMAGE, ":latest"), "docker.io/")}" = "target:benchmark-${replace(EVAL_BENCHMARK, ".", "_")}"
     "${trimprefix(trimsuffix(AGENT_IMAGE, ":latest"), "docker.io/")}"     = "target:agent-${EVAL_AGENT}"
     "${trimprefix(trimsuffix(GOSU_IMAGE, ":latest"), "docker.io/")}"      = "target:gosu"
     "${trimprefix(trimsuffix(EDGE_IMAGE, ":latest"), "docker.io/")}"      = "target:edge"

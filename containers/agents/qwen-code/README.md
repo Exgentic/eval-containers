@@ -17,9 +17,11 @@ Qwen Code is a fork of Google's gemini-cli, re-tuned and re-branded by Alibaba f
 
 ## How Eval Containers runs it
 
-The entrypoint writes `~/.qwen/settings.json` declaring an `openai` model provider whose `baseUrl` is `$OPENAI_BASE_URL/v1`, sets `OPENAI_API_KEY` / `OPENAI_BASE_URL` / `OPENAI_MODEL`, disables both Gemini and Qwen sandboxes (Docker is the sandbox), and runs `qwen --yolo -p="$TASK"` for a headless, auto-approved run; the `=` form keeps a task that begins with `-` from being read as options, and the short `-p=` keeps quotes around a task, which `--prompt=` strips. Answer goes to stdout.
+The entrypoint writes `~/.qwen/settings.json` declaring an `openai` model provider whose `baseUrl` is `$OPENAI_BASE_URL/v1`, sets `OPENAI_API_KEY` / `OPENAI_BASE_URL` / `OPENAI_MODEL`, disables both Gemini and Qwen sandboxes (Docker is the sandbox), and runs `qwen --yolo < "$EVAL_TASK_FILE"` for a headless, auto-approved run. The task is qwen's stdin, which qwen ends with a blank line, so a task over 128 KiB (which fails exec as an argument) or one that begins with `-` still reaches it. Answer goes to stdout.
 
 When the launch sets `EVAL_MODEL_CONTEXT_WINDOW` ([agents rules 25–26](../../../.agents/agents/RULES.md)), the entrypoint sets the provider's `contextWindowSize`, and qwen compresses at 70% of it. If its 64,000-token reply retry would not fit in the other 30%, `QWEN_CODE_MAX_OUTPUT_TOKENS` becomes 30% of the window (a lower cap the launch set is kept). The derivation is in the `/run.sh` comment in the [Dockerfile](Dockerfile). Unset, nothing changes.
+
+qwen guesses from the model's name whether it takes images, and takes a name it doesn't know as text-only, so on such a vision model its `read_file` never sends one. When the launch says whether the model takes images (`EVAL_MODEL_IMAGE_INPUT`), the provider's `generationConfig.modalities` is `{"image": true}` or `{"image": false}`: told `true`, qwen hands the model the images it opens; told `false`, it answers a read of one with "This model does not support image input". The object replaces qwen's guess whole, so for a name qwen takes to accept PDFs, audio or video as well (`gemini-*`, `claude-*`; for video, `qwen3.5-plus`, `qwen3.6-plus`, `coder-model`, `qwen-vl-*`, `qwen3-vl-*` and `kimi-k2.5`), those are no longer sent. Unset, nothing changes.
 
 ## Version
 

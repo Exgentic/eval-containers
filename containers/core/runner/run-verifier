@@ -1,0 +1,49 @@
+#!/bin/bash
+# /usr/local/bin/run-verifier — run the benchmark's /grade.sh, bounded by the
+# benchmark's own verifier limit (benchmarks rule 14h). Shared by both paths:
+# /usr/local/bin/run (compose/k8s) and process-compose.yaml's `verifier`.
+#
+# VERIFIER_TIMEOUT is set by the benchmark image (ENV), or by the launch, which
+# wins (14i): a verifier that hangs (deepswe, #899) otherwise runs until the pod
+# deadline kills the pod, with no result and no record. Unset or 0 is
+# unbounded, as before; /usr/local/bin/run has refused a malformed value (14j).
+#
+# Past the limit the attempt is errored `verifier timeout` (rule 14k), unless
+# the agent's attempt is errored already; write-result reads the mark.
+limit=$(( 10#${VERIFIER_TIMEOUT:-0} ))
+[ "$limit" -gt 0 ] || exec bash /grade.sh
+
+started=$(date +%s)
+timeout -k 30 "$limit" bash /grade.sh &
+pid=$!
+# 5 s before the limit, record what is still running, while it is still there.
+while kill -0 "$pid" 2>/dev/null && [ $(( $(date +%s) - started )) -lt $(( limit - 5 )) ]; do
+  sleep 1
+done
+if kill -0 "$pid" 2>/dev/null; then
+  timeout -s KILL 10 proc-record "grading still running $(( $(date +%s) - started )) s after it started (limit $limit s)" \
+    > /output/task/verifier-timeout.log 2>&1
+fi
+rc=0
+wait "$pid" || rc=$?
+# timeout(1)'s own status and the time both: grade.sh can exit 124 itself.
+if { [ "$rc" -eq 124 ] || [ "$rc" -eq 137 ]; } && [ $(( $(date +%s) - started )) -ge "$limit" ]; then
+  : > /output/task/.verifier-timeout
+  echo "run-verifier: grading did not finish in $limit s — see /output/task/verifier-timeout.log" >&2
+  # grade.sh did not reach its own copy of the verifier's logs.
+  # Never through a link, a file's or its directory's: /logs can be the
+  # agent's, and root can read the tests.
+  mkdir -p /output/task/verifier
+  [ -L /logs/verifier ] || cp -r /logs/verifier/. /output/task/verifier/ 2>/dev/null || true
+  # And the files beside it (deepswe's transcript and patch), never over one.
+  dirs=(/logs); [ -L /logs/artifacts ] || dirs+=(/logs/artifacts)
+  for d in "${dirs[@]}"; do
+    for f in "$d"/*; do
+      [ -f "$f" ] && [ ! -L "$f" ] && [ ! -e "/output/task/verifier/${f##*/}" ] &&
+        cp -P "$f" /output/task/verifier/
+    done
+  done
+else
+  rm -f /output/task/verifier-timeout.log
+fi
+exit "$rc"

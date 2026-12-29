@@ -98,6 +98,72 @@ if [ "${TASK}" = fix-git ]; then
     echo "[terminal-bench] fix-git: setup.sh patch no longer applies" >&2; exit 1
   fi
 fi
+# Three task envs pin a transformers with known advisories (4.48.3, 4.56.0,
+# 4.57.1 all carry CVE-2026-5241, a trust_remote_code bypass), and the cluster's
+# admission scanner (RHACS) refuses to start an image holding a critical CVE
+# older than 180 days, so these tasks could not run at all. Upstream is frozen,
+# so lift the pin to 5.10.4: the 5.10 line is the first with no OSV advisory
+# (no 4.x release fixes it). The other pins stay, though unpinned deps move
+# with it (sentence-transformers 6, huggingface_hub 1).
+# Every mteb 1.x imports AutoModelForVision2Seq, which transformers 5 renamed
+# AutoModelForImageTextToText, so `import mteb` fails; the mteb tasks rename it
+# in that one model file, keeping their pinned mteb (2.x changes the API the
+# gold uses). The gold of all three still scores 1. Fail if either stops applying.
+case "${TASK}" in
+  mteb-leaderboard|mteb-retrieve|hf-model-inference)
+    echo "[terminal-bench] ${TASK}: lifting the transformers pin to 5.10.4"
+    sed -i.orig -E 's/transformers==4\.[0-9.]+/transformers==5.10.4/' "${ENVCTX}/Dockerfile"
+    rm "${ENVCTX}/Dockerfile.orig"
+    grep -q 'transformers==5\.10\.4' "${ENVCTX}/Dockerfile" || {
+      echo "[terminal-bench] ${TASK}: transformers pin patch no longer applies" >&2; exit 1; }
+    ;;
+esac
+case "${TASK}" in
+  mteb-leaderboard|mteb-retrieve)
+    cat >> "${ENVCTX}/Dockerfile" <<'EOF'
+RUN f="$(python -c 'import importlib.util as u; print(u.find_spec("mteb").submodule_search_locations[0])')/models/gme_v_models.py" \
+    && sed -i 's/\bAutoModelForVision2Seq\b/AutoModelForImageTextToText/g' "$f" \
+    && python -c 'import mteb'
+EOF
+    ;;
+esac
+# winning-avg-corewars and build-pmars start FROM the frozen point release
+# debian:13.0-slim and never upgrade, so every rebuild ships its old packages,
+# e.g. libpcre2-8-0 10.45-1 (CVE-2025-58050, critical, fixed in 10.46-1~deb13u1),
+# which cluster admission blocks. Upgrade to the current trixie packages last,
+# so the task's own steps run as upstream wrote them. Fail if the base moves.
+case "${TASK}" in
+  winning-avg-corewars|build-pmars)
+    grep -q '^FROM debian:13\.0-slim$' "${ENVCTX}/Dockerfile" || {
+      echo "[terminal-bench] ${TASK}: base is no longer debian:13.0-slim; revisit the upgrade patch" >&2; exit 1; }
+    echo "[terminal-bench] ${TASK}: upgrading the debian:13.0-slim packages"
+    cat >> "${ENVCTX}/Dockerfile" <<'EOF'
+RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get upgrade -y
+EOF
+    ;;
+esac
+# break-filter-js-from-html and filter-js-from-html install chromium on
+# python:3.13-slim-bookworm with recommends, which pulls in samba's libraries
+# for printer discovery (chromium-common -> system-config-printer ->
+# system-config-printer-common -> python3-smbc -> libsmbclient -> samba-libs ->
+# libldb2). The admission scanner matches samba's critical CVEs against
+# libldb2's own version (2:2.6.2+samba4.17.12, below every samba 4 fix), so even
+# the current bookworm package is blocked and no upgrade clears it. Nothing
+# these tasks run needs samba, so purge it last; headless chromium and
+# chromedriver are unaffected. Fail if the base moves or the purge stops applying.
+case "${TASK}" in
+  break-filter-js-from-html|filter-js-from-html)
+    grep -q '^FROM python:3\.13-slim-bookworm$' "${ENVCTX}/Dockerfile" || {
+      echo "[terminal-bench] ${TASK}: base is no longer python:3.13-slim-bookworm; revisit the samba purge" >&2; exit 1; }
+    echo "[terminal-bench] ${TASK}: purging the samba libraries chromium's recommends pull in"
+    cat >> "${ENVCTX}/Dockerfile" <<'EOF'
+RUN dpkg -s libldb2 >/dev/null 2>&1 \
+    && DEBIAN_FRONTEND=noninteractive apt-get purge -y --auto-remove libldb2 \
+    && ! dpkg-query -W -f '${db:Status-Abbrev}${source:Package}\n' | grep -qx 'ii samba' \
+    && command -v chromium >/dev/null && command -v chromedriver >/dev/null
+EOF
+    ;;
+esac
 docker build -t "${ENVIMG}" "${ENVCTX}"
 
 echo "[terminal-bench] 2/2 overlaying the eval pipeline -> ${IMAGE}"

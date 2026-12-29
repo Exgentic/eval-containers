@@ -26,7 +26,7 @@ RUN mkdir -p /opt/agent && echo "${AGENT_VERSION}" > /opt/agent/VERSION \
  && printf '#!/bin/sh\n# Nothing to install: the agent is /run.sh.\nexit 0\n' > /opt/agent/install.sh \
  && chmod +x /opt/agent/install.sh
 
-# The contract a runner expects: read $TASK, work, leave the answer on stdout.
+# The contract a runner expects: read the task, work, leave the answer on stdout.
 # Both streams are written to, because the harness captures them separately and a
 # test that only ever sees stdout cannot tell that stderr was dropped.
 # One request at the configured endpoint, with whatever HTTP client the base

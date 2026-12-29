@@ -38,7 +38,7 @@ set -euo pipefail
 export OPENAI_BASE_URL="${OPENAI_BASE_URL:-http://model:4000}"
 export OPENAI_API_KEY="${OPENAI_API_KEY:-sk-proxy}"
 export OPENAI_API_BASE="${OPENAI_BASE_URL}"
-exec /opt/oi-venv/bin/python /opt/agent/run_oi.py "$TASK"
+exec /opt/oi-venv/bin/python /opt/agent/run_oi.py
 E
 
 ENTRYPOINT ["/run.sh"]

@@ -22,11 +22,13 @@ American Invitational Mathematics Examination
 
 ## What the agent sees
 
-The agent receives a task of the form: "Solve this problem. Print only the answer as a single integer." The problem text is read from `/tasks/$EVAL_TASK_ID/problem.txt` and passed in via the `TASK` environment variable.
+The agent receives a task of the form: "Solve the following problem. Reason step by step, create the file /home/agent/answer.txt, and put your final answer there. Your answer should be a single integer from 0 to 999 inclusive." The problem text is read from `/tasks/$EVAL_TASK_ID/problem.txt` and passed in via the `TASK` environment variable.
+
+The image ships `python3` with its standard library (`math`, `fractions`, `itertools`, ...) and no other packages, as the [Harbor AIME environment](https://github.com/laude-institute/harbor-datasets/tree/main/datasets/aime) does, so every agent can check its arithmetic the same way. Without it, agents hit `python3: command not found` on 39-79% of tasks and fell back to `node`, `perl` or mental arithmetic, whichever they tried next ([#825](https://github.com/Exgentic/eval-containers/issues/825)).
 
 ## How it's graded
 
-Uses the shared `core/test-exact-match` scorer: the agent's stdout is compared against `/tasks/$EVAL_TASK_ID/answer.txt` by exact string match.
+The image replaces the shared exact-match `/grade.sh` with its own, defined in the `Dockerfile`: it strips all whitespace from `/home/agent/answer.txt` and scores 1 when what is left is all digits and equals `/tasks/$EVAL_TASK_ID/answer.txt` as a base-10 integer (so `042` matches `42`). A missing `answer.txt` scores 0.
 
 ## Files
 

@@ -37,6 +37,10 @@ reasoningEffort: ""
 # The model's context window in tokens; empty → each agent assumes its own. A
 # supporting agent sizes its output cap and compaction to fit it (agents rule 26).
 modelContextWindow: ""
+# Whether the model takes image input, "true" or "false"; empty → not known, and
+# every agent sends what it always has. Told, an agent with its own setting for
+# it declares the answer there.
+modelImageInput: ""
 # Env vars for the agent process itself ([{name, value}], e.g.
 # CLAUDE_CODE_MAX_OUTPUT_TOKENS). runnerExtraEnv reaches the runner container
 # only — run-agent's `env -i` drops it — so these are also named in
@@ -96,6 +100,22 @@ timeout: "300"
 # the MODEL, not the benchmark — see presets/deepswe.yaml for measured per-model
 # recommendations. Empty -> the preset (or this default) applies.
 timeoutOverride: ""
+# Seconds with no model call before the agent is stopped and its work graded
+# (run-agent; `error: "idle"`); "0" is off. Set it above the longest a working
+# agent goes without a call, such as one reply running several long commands.
+# Empty -> run's default, 1800, and nothing is added to the Job, so a run
+# directory recorded before this setting existed still resumes (output rule 23
+# compares every EVAL_* the run was given).
+idleTimeout: ""
+# Offline (EVAL_INTERNET=false), run the agent in a network of its own: loopback
+# only, through which it reaches the edge and nothing else (benchmarks rule 9,
+# 24d). A pod shares one network, and no NetworkPolicy reaches one container, so
+# this is what stops the agent's egress here. run-agent turns it on in any pod;
+# false adds EVAL_AGENT_NETNS=false to the Job, and true adds nothing, so a run
+# directory recorded before it existed still resumes (output rule 23). Where the
+# cluster's seccomp profile refuses the namespace, the agent keeps the pod's
+# network and its result says so.
+agentNetns: true
 # Overrides a preset's `resources.limits.memory` for this run
 # (`--set memoryOverride=16Gi`). Plain `--set resources.limits.memory=` cannot win,
 # for the same reason `timeout` couldn't: a preset is mergeOverwrite'd on top of
@@ -133,9 +153,25 @@ storageOverride: ""
 # disk-backed emptyDir with no size of its own. It shares the runner's
 # ephemeral-storage limit with the rest of its scratch disk, and going past that
 # limit gets the pod EVICTED (no ENOSPC, no result), as the storageOverride note
-# above describes. A preset opts in, and it is structural: a preset's value wins
-# over `--set tmpVolume=`, so it cannot be switched back for one run.
+# above describes. `none`: no volume, so /tmp is the container's own filesystem,
+# as under plain Docker. It counts against the same limit as `disk`, holds
+# whatever the image put in /tmp, and is the one choice where a rename(2) between
+# /tmp and the workdir works: across a volume it fails with EXDEV (#843). A preset
+# opts in, and it is structural: a preset's value wins over `--set tmpVolume=`,
+# so it cannot be switched back for one run.
 tmpVolume: memory
+# Linux capabilities to add to the runner, by task id, for the tasks whose own
+# tests need one ({<task>: [<CAP>, ...]}; a per-task benchmark, one Job per task).
+# The agent runs as uid 1002 and gets none of them; root's test phase does.
+# Structural, like tmpVolume: a preset's value wins over --set. Only the ones in
+# allowedCapabilities are added.
+taskCapabilities: {}
+# The capabilities the platform admits a runner adding, e.g. what an OpenShift
+# SCC's allowedCapabilities list. Empty by default, because a pod asking for one
+# its platform refuses is never created: its Job shows only FailedCreate events
+# and never ends (stock `anyuid` allows none). A task whose capability is not
+# here still runs, and its test fails without it.
+allowedCapabilities: []
 # Per-task wall clock, set on the pod. Unset -> timeout + deadlineGrace; grace
 # must cover grading (scicode's is 600s).
 deadlineGrace: 600
@@ -217,6 +253,16 @@ runnerExtraVolumeMounts: []
 gatewayExtraVolumeMounts: []  # e.g. mount a private-CA ConfigMap at /etc/eval-ca for an internal upstream; the gateway's start script appends it to the system roots (do NOT set SSL_CERT_FILE to the CA-only file — that var sets the whole trust store, dropping the public roots)
 extraVolumes: []
 extraManifests: []          # extra Deployments/Services (full manifests)
+# Separate-verifier container: for a benchmark whose grader is its own image run beside
+# the agent's (Harbor `environment_mode = "separate"`, terminal-bench-4.1). When
+# `enabled`, the Job pod gets a native sidecar `verifier` from
+# <registry>/evals/<benchmark>-<task>--verifier (or `imageRef`) and an emptyDir
+# `verifier-io` mounted at /verifier-io in both it and the runner. `resources`
+# defaults to the runner's.
+verifier:
+  enabled: false
+  imageRef: ""
+  resources: {}
 # Per-task service sidecars. A catalog of name → {image, port,
 # [profile], [shmSize]}; the chart renders a Deployment+Service and a readiness
 # gate for each whose `profile` (default: the name) the current task needs. The
@@ -225,3 +271,23 @@ extraManifests: []          # extra Deployments/Services (full manifests)
 # so `helm template --set task=<id>` alone selects them (benchmarks/RULES.md 24h).
 # Empty for benchmarks without a catalog/map.
 sidecars: {}
+# Pod-local service containers for a multi-service task (terminal-bench-4.1: the 11 tasks
+# whose upstream docker-compose.yaml declares databases, Kafka, mock customer APIs, ...).
+# Off unless a preset enables it. When on, the chart reads
+# `<chart>/pod-sidecars/<benchmark>.json` (generated from upstream's compose files by the
+# benchmark's sidecars/regen.sh), picks the entry for the task id, and adds to the Job
+# pod: one native sidecar per service (restartPolicy Always, started in dependency
+# order, each held by its compose healthcheck as a startupProbe, so the runner starts
+# only when all are healthy), run-to-completion services as plain init containers,
+# services that depend on `main` as regular containers, `hostAliases` mapping every
+# service name (and `main`) to 127.0.0.1, and the `sidecar-io` volume the grader uses to
+# collect from them. Each run gets its own copies, so state never leaks between runs
+# (unlike the shared catalog in `sidecars` above, which is for stateless sites).
+podSidecars:
+  enabled: false
+  # Per container; a service's own compose `cpus` caps its limit.
+  resources:
+    requests: { cpu: 100m, memory: 256Mi, ephemeral-storage: 1Gi }
+    limits:   { cpu: "2",  memory: 4Gi,   ephemeral-storage: 10Gi }
+  # Per service name, merged over `resources` (e.g. a JVM broker that wants more).
+  resourcesByService: {}

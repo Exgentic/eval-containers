@@ -40,6 +40,12 @@ LABEL eval.benchmark.released="true"
 LABEL eval.benchmark.env="per-task"
 LABEL eval.benchmark.internet="false"
 ENV EVAL_INTERNET=false
+# Upstream's [verifier].timeout_sec, 1800 s for test.sh, plus an allowance of
+# 600 s, not measured, for what grade.sh does around it (collect, reset,
+# reward). run-verifier ends grading past it, errored `verifier timeout`, rather
+# than leave a hung verifier to the pod deadline (benchmarks rule 14h, #899).
+# Not EVAL_*: a property of this grading, like grade.sh itself.
+ENV VERIFIER_TIMEOUT=2400
 LABEL eval.benchmark.url="https://github.com/datacurve-ai/deep-swe"
 # No paper: DeepSWE is a dataset + leaderboard release, not a publication. The
 # label is required by the benchmark PR template, so it is set explicitly to "n/a"
@@ -113,6 +119,13 @@ RUN set -e; \
       done; \
       printf '[build]\ntarget-dir = "/home/agent/target"\n' > /home/agent/.cargo/config.toml; \
     fi
+
+# The rest of what the base pre-fetched only for root — Go modules and
+# toolchains, the pinned pnpm, Deno's cache, bun — and the Python paths of the
+# image's ENV, for the agent too, so it builds and tests offline (#959).
+# agent-env.sh says how; nothing root reads changes, so the grader runs as before.
+RUN --mount=type=bind,from=pipeline,source=agent-env.sh,target=/agent-env.sh \
+    bash /agent-env.sh
 
 # Grader: reproduce upstream's verifier sequence in-place.
 #   1. collect — the task.toml [[verifier.collect]] command: diff the agent's work

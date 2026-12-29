@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run Terminus-2 agent on $TASK, print final answer to stdout.
+"""Run Terminus-2 agent on the task in $EVAL_TASK_FILE, print final answer to stdout.
 
 Terminus-2 has no standalone CLI. It is an out-of-container orchestrator
 that normally connects to a sandboxed environment via Harbor's BaseEnvironment.
@@ -93,9 +93,10 @@ class LocalEnvironmentShim:
 
 
 async def main():
-    task = os.environ.get("TASK", "")
+    # newline="": the task's own line endings, \r\n included, reach the model.
+    task = open(os.environ["EVAL_TASK_FILE"], newline="").read()
     if not task:
-        print("Error: TASK environment variable is empty", file=sys.stderr)
+        print("Error: the task is empty", file=sys.stderr)
         sys.exit(1)
 
     model = os.environ.get("EVAL_MODEL", os.environ.get("MODEL", "gpt-4o"))

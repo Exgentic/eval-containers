@@ -4,6 +4,7 @@
 // wire the call arrived on (rule 4), stream the response back unbuffered
 // (rule 11), and write the exchange as the agent sent it (rules 6-8). The
 // injected upstream credential never enters a record (rule 9).
+// `cat FILE` writes a record back out as JSON lines (catRecord).
 //
 // One static binary with no runtime dependency (rule 15): the same file is a
 // scratch image and a process inside every eval image. Stdlib apart from
@@ -17,6 +18,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log"
 	"net/http"
 	"net/url"
@@ -26,6 +28,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -111,9 +114,16 @@ var (
 		"transfer-encoding": true, "upgrade": true,
 	}
 
-	// Bound how much of one exchange is written to the record; the response is
-	// streamed, so this caps the file, not the footprint.
-	maxRecord = envInt("EDGE_MAX_RECORD_BYTES", 8<<20)
+	// Bound how much of one exchange is written to the record. It bounds memory
+	// too: until its record is written, each call holds its request two or
+	// three times (as received, as forwarded, and in the record) and up to this
+	// much of its reply, and the encoded record is larger again. The default is
+	// the request limit below, so every request the edge forwards is recorded
+	// whole (rule 7) and a replay can resend it: a cut request is not JSON. At
+	// 8 MiB, pi's OSWorld requests were cut after about four screenshots, and
+	// GLM reasoning streams of up to 11.4 MB lost their usage. A .zst record
+	// stays small while its encoder reaches the previous record (see record()).
+	maxRecord = envInt("EDGE_MAX_RECORD_BYTES", maxRequest)
 	// Bound the request instead of trusting it: pinning the model means parsing
 	// the body, so it is held whole. Past this the call is refused rather than
 	// forwarded unpinned, which would break model authority (rule 2).
@@ -142,6 +152,13 @@ var (
 	// sniffed: which header, if any, is the operator's to say.
 	costHeader = os.Getenv("EDGE_COST_HEADER")
 	onLimit    = envOr("EDGE_ON_LIMIT", "refuse")
+
+	// A file whose modification time is the last moment a call moved: one
+	// arriving, or a chunk of a reply reaching the agent. Whoever supervises the
+	// agent reads it to tell a long reply, which keeps touching it, from an agent
+	// that has gone quiet. Empty is off; the edge only keeps the time, and what
+	// counts as too quiet is the supervisor's to say.
+	activity = os.Getenv("EDGE_ACTIVITY")
 )
 
 func envOr(k, d string) string {
@@ -537,8 +554,51 @@ func record(c call) {
 		if strings.HasSuffix(out, ".zst") {
 			// No checksum: it can only be written at the frame's real end, which
 			// this process never reaches.
+			//
+			// The window has to reach back past a whole record, since the previous
+			// record is what this one repeats. At klauspost's default 8 MiB, a record
+			// past 8 MiB compressed alone: one OSWorld task's 364 MB of records,
+			// each cut at 8 MiB then, took 158 MB, and take 14 MB at 64 MiB. 64 MiB
+			// also stays under models/replay's decoder, ruzstd, which refuses
+			// windows over 100 MiB.
+			// A record that serializes past the window (JSON escaping can make one
+			// several times its body) compresses alone, as every record past 8 MiB
+			// did before.
+			//
+			// The level has to find the previous record inside that window, and no
+			// level finds it in every record. SpeedBetterCompression indexes every
+			// other byte of each match into a table of 512K hashes, two positions
+			// each, but not a match that runs to the end of its 128 KiB block. A
+			// record of random images repeats the previous one in such matches, so
+			// the table keeps the previous record. PNG data repeats short runs,
+			// whose matches it does index, and past about 13 MB a record they evict
+			// it: one pi OSWorld task's 241 records (2.2 GB) took 582 MB at it, and
+			// take 14 MB at SpeedBestCompression. That costs about 70 ms a record at
+			// the median against 10 to 15, at most about 0.3 s at either level, up
+			// to about 110 MB more memory, and about 30 MB for the tables even in a
+			// text-only task.
+			//
+			// SpeedBestCompression indexes every byte of every match, so it has a
+			// limit of its own: with incompressible images (random bytes, as JPEG
+			// data looks) it starts losing the previous record past about 40 MiB a
+			// record, where SpeedBetterCompression does not. A session of them
+			// growing by 2 MiB to 62 MiB took 134 MB against 50 MB, its last record
+			// adding 24 MB against 1.7 MB, and up to about 3 s a record. A record
+			// with nothing before it to repeat costs about 65 ms a MB against 5, so
+			// about 4 s near the request limit. v1.21.0 is the same, and its
+			// SpeedUltraCompression does worse on both.
+			//
+			// The encoder keeps twice the window, allocated at the first record and
+			// paid for as it fills. Measured peak RSS at SpeedBetterCompression,
+			// against the 8 MiB window and 8 MiB record cap before: 84 against 53 MB
+			// at 40 text calls, 297 against 88 MB at 150, and about 1 GB against
+			// 550 MB with requests near the limit. Lower-memory mode cut the 150-call
+			// increase from 210 MB to 80 MB, but it copies the whole window for every
+			// 128 KiB block once the window is full, which made calls near the
+			// request limit 2.4x slower.
 			enc, err := zstd.NewWriter(f,
-				zstd.WithEncoderLevel(zstd.SpeedBetterCompression), zstd.WithEncoderCRC(false))
+				zstd.WithEncoderLevel(zstd.SpeedBestCompression), zstd.WithEncoderCRC(false),
+				zstd.WithWindowSize(64<<20))
 			if err != nil {
 				// Falling through here would write plain JSON under a .zst
 				// name — a record nothing downstream can read, and no error to
@@ -576,6 +636,28 @@ func record(c call) {
 	// Flushing reaches the FILE and stops there; /output is s3fs, which uploads a
 	// dirty file on fsync or close and never while it sits open and quiet.
 	syncRecord()
+}
+
+// catRecord writes the records in path to w as JSON lines, decoded when the name
+// ends .zst as it is written: `cat` lets a reader in the container, which may
+// have no zstd, read a record, live or finished.
+func catRecord(path string, w io.Writer) error {
+	f, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	var r io.Reader = f
+	if strings.HasSuffix(path, ".zst") {
+		d, err := zstd.NewReader(f)
+		if err != nil {
+			return err
+		}
+		defer d.Close()
+		r = d
+	}
+	_, err = io.Copy(w, r)
+	return err
 }
 
 // A zstd block header: last block, raw, empty — the end of a frame.
@@ -616,6 +698,33 @@ func syncRecord() {
 	lastSync = time.Now()
 }
 
+// The second the activity file was last touched. A reply can stream hundreds of
+// chunks a second, and the time is read in seconds, so it is written once a
+// second at most.
+var touchedAt atomic.Int64
+var activityFailed atomic.Bool
+
+// touch marks the activity file with the current time, creating it if it is
+// missing. A failure is logged, not fatal: a run must not stop because its
+// supervisor's clock could not be written.
+func touch() {
+	if activity == "" {
+		return
+	}
+	now := time.Now()
+	if old := touchedAt.Load(); old == now.Unix() || !touchedAt.CompareAndSwap(old, now.Unix()) {
+		return
+	}
+	err := os.Chtimes(activity, now, now)
+	if errors.Is(err, fs.ErrNotExist) {
+		err = os.WriteFile(activity, nil, 0o644)
+	}
+	// Once: a path that cannot be written stays so, and would log every second.
+	if err != nil && activityFailed.CompareAndSwap(false, true) {
+		log.Println("activity:", err, "(not logged again)")
+	}
+}
+
 func handle(w http.ResponseWriter, r *http.Request) {
 	start := time.Now()
 	wire, path := wireFor(r.URL.Path)
@@ -654,6 +763,10 @@ func handle(w http.ResponseWriter, r *http.Request) {
 	}
 	c.Request, c.Truncated = clip(agentBody)
 
+	// Only a call that goes upstream is the agent working (edge rule 23): one
+	// refused above, for size or a spent cap, would keep an agent that retries
+	// it from ever reading as idle.
+	touch()
 	resp, retries, err := forward(r, upstreamPath, wire, upstreamBody)
 	c.Retries = retries
 	if err != nil {
@@ -701,6 +814,7 @@ func handle(w http.ResponseWriter, r *http.Request) {
 			if flusher != nil {
 				flusher.Flush()
 			}
+			touch()
 		}
 		if rerr != nil {
 			break
@@ -866,6 +980,12 @@ func main() {
 	if len(os.Args) > 1 && os.Args[1] == "health" {
 		os.Exit(probeHealth(listen))
 	}
+	if len(os.Args) == 3 && os.Args[1] == "cat" {
+		if err := catRecord(os.Args[2], os.Stdout); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
 
 	http.HandleFunc("/health", func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write([]byte("ok"))
@@ -873,6 +993,21 @@ func main() {
 
 	if err := configError(); err != nil {
 		log.Fatal(err)
+	}
+	// Made at bring-up, so the launcher can tell an edge that keeps the time
+	// from one that does not (benchmarks rule 14d), but dated at the epoch: only
+	// a forwarded call moves the mark (edge rule 23).
+	if activity != "" {
+		err := os.MkdirAll(filepath.Dir(activity), 0o755)
+		if err == nil {
+			err = os.WriteFile(activity, nil, 0o644)
+		}
+		if err == nil {
+			err = os.Chtimes(activity, time.Unix(0, 0), time.Unix(0, 0))
+		}
+		if err != nil {
+			log.Println("activity:", err)
+		}
 	}
 	http.HandleFunc("/", handle)
 	// Never the upstream: the log sits in /output, which the agent can read.

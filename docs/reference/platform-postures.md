@@ -23,8 +23,34 @@ Beyond identity, five benchmarks need more than one container
 services, visualwebarena 5, tau-bench 4, osworld-verified 2), webarena needs a 2 GiB
 `/dev/shm`, and the chart mounts memory-backed `emptyDir` for `/tmp` (1 Gi) and
 `/logs` (100 Mi). A preset can put `/tmp` on disk instead (`tmpVolume: disk`),
-which then counts against the runner's `ephemeral-storage` limit. One benchmark needs a device: kernelbench requests one NVIDIA
+or mount nothing there (`none`), and either then counts against the runner's `ephemeral-storage` limit. One benchmark needs a device: kernelbench requests one NVIDIA
 GPU (`nvidia.com/gpu: 1`) and refuses to start without it.
+
+Two tasks need one more capability for their tests, which run as root.
+terminal-bench's `path-tracing` and `path-tracing-reverse` run the program under
+`chroot`, which needs `SYS_CHROOT`. That program is the agent's, run as root, so
+it holds the capability too and can leave the jail
+([terminal-bench](../../containers/benchmarks/terminal-bench/README.md#what-the-agent-sees)).
+Docker and containerd grant it by default, so compose, single-container and
+most Kubernetes runs need nothing. CRI-O,
+OpenShift's runtime, does not grant it. There the preset's `taskCapabilities` asks
+for it, but the chart adds a capability only when the platform lists it in
+`allowedCapabilities` (default `[]`). Without that listing, both tasks run, but
+the grader cannot `chroot`, so it does not run their tests and records each
+attempt as errored (`verifier did not run`), not as a model's 0. Each such
+attempt still spends its whole agent phase, and a repeated run retries it, so
+on such a platform leave the two tasks out of a run.
+
+Set `allowedCapabilities` only to what admission really allows. Kubernetes Pod
+Security `baseline` allows `SYS_CHROOT`. OpenShift's stock `anyuid` SCC allows
+no added capability, so it needs an SCC whose `allowedCapabilities` include
+`SYS_CHROOT`. [Deploy on OpenShift](../guides/deploy-on-openshift.md) shows how
+to check that before opting in. A pod that asks for a capability its
+platform refuses is never created. There is no pod and no result, only
+`FailedCreate` events on the Job. The Job never fails, either: `backoffLimit`
+counts failed pods, and the deadline is set on the pod. Under Kueue it keeps
+its quota until you delete it. To recover, delete the Job, then grant the
+capability or remove it from `allowedCapabilities`.
 
 ## Why the drop is load-bearing
 
@@ -59,7 +85,7 @@ policy, so the container-runtime default applies — inferred, not promised).
 | Platform | uid 0 | SETUID | Writable fs | Runs | Source |
 | -------- | :---: | :----: | :---------: | :--: | ------ |
 | Docker / Compose, GitHub Actions | ✓ | ✓ | ✓ | **yes** | measured |
-| OpenShift + `anyuid` SCC | ✓ | ✓ | ✓ | **yes** | vendor + prior run |
+| OpenShift + `anyuid` SCC | ✓ | ✓ | ✓ | **yes**, but 2 terminal-bench tasks error without `SYS_CHROOT` (above) | vendor + prior run |
 | Kubernetes, no PSA | ✓ | ✓ | ✓ | **yes** | silent |
 | AWS Fargate (ECS/EKS) | ✓ | ✓ | ✓ | likely | vendor (root default) |
 | HF Jobs, Code Engine, SageMaker, Vertex AI, Azure Container Instances | ✓ | ? | ✓ | likely | silent |
@@ -130,8 +156,11 @@ references it, and `gosu agent getent hosts pypi.org` resolves. Five benchmark
 agent could fetch the public `canonical_solution`.
 
 Implementing it as written would demand `CAP_NET_ADMIN`, which `restricted` and
-PSA `restricted` both deny. K8s mode meets rule 9 by a different route (rule 8:
-the runner holds no credentials, so direct egress fails auth).
+PSA `restricted` both deny. K8s mode meets rule 9 by a different route (rule 24d):
+the runner starts the agent in a user and network namespace of its own, which needs
+a seccomp profile that allows user namespaces. `RuntimeDefault`, and so PSA
+`restricted`, does not; there the agent keeps the pod's network, and its
+`agent/result.json` records `"network": "runner"`.
 
 ## Verification status
 
