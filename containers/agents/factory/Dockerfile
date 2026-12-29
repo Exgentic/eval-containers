@@ -29,8 +29,18 @@ export OPENAI_API_KEY="${OPENAI_API_KEY:-sk-proxy}"
 BASE="${OPENAI_BASE_URL:-http://model:4000/v1}"
 MODEL="${MODEL:-default}"
 mkdir -p "$HOME/.factory"
+# EVAL_MODEL_IMAGE_INPUT is the custom model's noImageSupport, droid's own setting
+# for it, inverted (true for a generic-chat-completion-api model unless told): told
+# true, droid sends the model the images it reads; told false, it replaces each
+# with "[Image not shown: this model does not support image inputs]". Unset, the
+# key is left out.
+NOIMG=""
+case "${EVAL_MODEL_IMAGE_INPUT:-}" in
+  true) NOIMG=',"noImageSupport":false' ;;
+  false) NOIMG=',"noImageSupport":true' ;;
+esac
 cat > "$HOME/.factory/settings.json" <<J
-{"customModels":[{"model":"${MODEL}","displayName":"Eval Containers Gateway","baseUrl":"${BASE}","apiKey":"${OPENAI_API_KEY}","provider":"generic-chat-completion-api","maxOutputTokens":16384}]}
+{"customModels":[{"model":"${MODEL}","displayName":"Eval Containers Gateway","baseUrl":"${BASE}","apiKey":"${OPENAI_API_KEY}","provider":"generic-chat-completion-api","maxOutputTokens":16384${NOIMG}}]}
 J
 # --skip-permissions-unsafe: Docker is the sandbox (rule 10).
 # -f: the task is a file droid reads; as an argument, one over 128 KiB fails
