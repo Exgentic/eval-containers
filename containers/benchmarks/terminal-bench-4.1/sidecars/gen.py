@@ -52,6 +52,8 @@ def die(msg):
 def compose_config(task_dir):
     env_dir = os.path.join(task_dir, "environment")
     src = os.path.join(env_dir, "docker-compose.yaml")
+    if not os.path.exists(src):  # a single-container task ships no compose file
+        return {}
     with tempfile.TemporaryDirectory() as t:
         ov = os.path.join(t, "ov.yaml")
         # Harbor merges its own base config over `main`; give it an image so that
