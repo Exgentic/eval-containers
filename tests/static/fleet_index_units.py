@@ -39,11 +39,13 @@ class Labels(unittest.TestCase):
             "eval.benchmark.cpu": "4",
             "eval.benchmark.memory": "8Gi",
             "eval.benchmark.timeout": "10800",
+            "eval.benchmark.deadline_grace": "3900",
         }
         one_each = (
             'LABEL eval.benchmark.cpu="4"\n'
             'LABEL eval.benchmark.memory="8Gi"\n'
             'LABEL eval.benchmark.timeout="10800"\n'
+            'LABEL eval.benchmark.deadline_grace="3900"\n'
         )
         self.assertEqual(self.labels(one_each), want)
 
