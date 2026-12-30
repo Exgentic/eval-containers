@@ -239,9 +239,11 @@ answer, and any attached files from `EVAL_TASK_ID` alone
       matching modulo k8s unit syntax
       (`.agents/benchmarks/RULES.md:10`, `.agents/benchmarks/RULES.md:24e`).
       A benchmark built in a private repository of its own has no preset: its
-      `Dockerfile` declares the runner's limits and timeout as
-      `LABEL eval.benchmark.cpu`, `LABEL eval.benchmark.memory` (Kubernetes
-      quantities) and `LABEL eval.benchmark.timeout` (seconds) instead
+      `Dockerfile` declares the runner's limits, timeout and pod-deadline grace
+      as `LABEL eval.benchmark.cpu`, `LABEL eval.benchmark.memory` (Kubernetes
+      quantities), `LABEL eval.benchmark.timeout` and
+      `LABEL eval.benchmark.deadline_grace` (seconds; the grace at least its
+      `VERIFIER_TIMEOUT` plus 300, rule 14n) instead
       (`.agents/benchmarks/RULES.md:24n-24o`).
     - Network: enforce no-agent-internet per surface — `internal: true` in
       compose, `iptables --uid-owner` in the standalone bundle (single mode),
