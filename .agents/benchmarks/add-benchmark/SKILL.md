@@ -243,8 +243,10 @@ answer, and any attached files from `EVAL_TASK_ID` alone
       as `LABEL eval.benchmark.cpu`, `LABEL eval.benchmark.memory` (Kubernetes
       quantities), `LABEL eval.benchmark.timeout` and
       `LABEL eval.benchmark.deadline_grace` (seconds; the grace at least its
-      `VERIFIER_TIMEOUT` plus 300, rule 14n) instead
-      (`.agents/benchmarks/RULES.md:24n-24o`).
+      `VERIFIER_TIMEOUT` plus 300, rule 14n) instead, and must when its
+      compose limits differ from the chart default. A benchmark in this
+      repository never declares these labels: its preset holds the values
+      (`.agents/benchmarks/RULES.md:24n-24q`).
     - Network: enforce no-agent-internet per surface — `internal: true` in
       compose, `iptables --uid-owner` in the standalone bundle (single mode),
       a network namespace of the agent's own in k8s. An offline benchmark whose
