@@ -102,6 +102,36 @@ class Labels(unittest.TestCase):
             },
         )
 
+    def test_an_instruction_continued_on_the_next_line(self):
+        # Docker joins a line ending in `\` to the next, with or without a space
+        # before it, and drops a comment between them.
+        want = {"eval.benchmark.cpu": "4", "eval.benchmark.memory": "8Gi"}
+        for dockerfile in (
+            'LABEL eval.benchmark.cpu="4" \\\n  eval.benchmark.memory="8Gi"\n',
+            'LABEL eval.benchmark.cpu="4"\\\n  eval.benchmark.memory="8Gi"\n',
+            'LABEL \\\n  eval.benchmark.cpu="4" \\\n'
+            "  # the limit, not the request\n"
+            '  eval.benchmark.memory="8Gi"\n',
+        ):
+            with self.subTest(dockerfile=dockerfile):
+                self.assertEqual(self.labels(dockerfile), want)
+
+    def test_a_comment_is_not_continued(self):
+        got = self.labels('# a note \\\nLABEL eval.type="benchmark"\n')
+        self.assertEqual(got, {"eval.type": "benchmark"})
+
+    def test_a_value_naming_a_variable_is_not_a_fact(self):
+        got = self.labels(
+            'LABEL eval.benchmark.cpu=$CPU eval.benchmark.memory="$MEM" '
+            'eval.type="benchmark"\n'
+        )
+        self.assertEqual(got, {"eval.type": "benchmark"})
+
+    def test_the_one_label_of_the_legacy_form(self):
+        # `LABEL key value` sets one label, whose value is the rest of the line.
+        got = self.labels("LABEL eval.benchmark.description see eval.type=benchmark\n")
+        self.assertEqual(got, {"eval.benchmark.description": "see eval.type=benchmark"})
+
 
 if __name__ == "__main__":
     unittest.main()
