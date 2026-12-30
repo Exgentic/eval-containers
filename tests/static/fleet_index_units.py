@@ -22,6 +22,7 @@ def load():
 
 
 FLEET = load()
+TREE = FLEET.CONTAINERS
 
 
 class Labels(unittest.TestCase):
@@ -131,6 +132,25 @@ class Labels(unittest.TestCase):
         # `LABEL key value` sets one label, whose value is the rest of the line.
         got = self.labels("LABEL eval.benchmark.description see eval.type=benchmark\n")
         self.assertEqual(got, {"eval.benchmark.description": "see eval.type=benchmark"})
+
+
+class Tree(unittest.TestCase):
+    def test_no_benchmark_here_declares_its_k8s_defaults(self):
+        # benchmarks rule 24p: one here keeps them in its preset, which every
+        # launcher reads; a value interpolated at build is no declared default.
+        FLEET.CONTAINERS = TREE
+        declared = {
+            "eval.benchmark.cpu",
+            "eval.benchmark.memory",
+            "eval.benchmark.timeout",
+            "eval.benchmark.deadline_grace",
+        }
+        found = {
+            name: sorted(declared & set(FLEET.labels("benchmarks", name)))
+            for name in FLEET.components("benchmarks")
+        }
+        self.assertTrue(found)
+        self.assertEqual({name: keys for name, keys in found.items() if keys}, {})
 
 
 if __name__ == "__main__":

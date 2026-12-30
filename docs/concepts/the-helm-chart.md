@@ -44,7 +44,7 @@ that benchmark is selected. A native-harness benchmark's preset also pins
 A benchmark built in another repository, which calls `release-images.yml`,
 can't add a preset, since the chart is published from here. Its image declares
 its runner's CPU and memory limits, its timeout and its pod-deadline grace as
-labels instead ([rules 24n–24o](../../.agents/benchmarks/RULES.md)), which the
+labels instead ([rules 24n–24q](../../.agents/benchmarks/RULES.md)), which the
 index carries. A launcher that reads the index sets them as that benchmark's
 `resources.limits.cpu`, `resources.limits.memory`, `timeout` and `deadlineGrace`,
 so a run's own `memoryOverride` or `timeoutOverride` still wins.
