@@ -86,6 +86,22 @@ class Labels(unittest.TestCase):
             },
         )
 
+    def test_a_value_is_read_as_docker_quotes_it(self):
+        # An escaped quote does not end a value, and a pair inside another value is
+        # that value's text, not a label.
+        got = self.labels(
+            'LABEL eval.benchmark.description="Run the \\"solver\\" offline"\n'
+            "LABEL org.opencontainers.image.description='see eval.benchmark.cpu=\"42\"' "
+            'eval.type="benchmark"\n'
+        )
+        self.assertEqual(
+            got,
+            {
+                "eval.benchmark.description": 'Run the "solver" offline',
+                "eval.type": "benchmark",
+            },
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

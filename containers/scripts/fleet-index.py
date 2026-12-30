@@ -46,6 +46,7 @@ import base64
 import json
 import os
 import re
+import shlex
 import subprocess
 import sys
 import urllib.error
@@ -67,8 +68,6 @@ KINDS = ("core", "gateways", "models", "agents", "benchmarks")
 # A private repository indexes its own benchmarks only: the public index already
 # lists every shared component, and this one must not repeat them.
 ONLY = os.environ.get("CATALOG_BENCHMARKS", "").split()
-# One `key="value"` of a LABEL instruction.
-LABEL_PAIR = re.compile(r'([^\s="]+)="([^"]*)"')
 
 
 def die(msg: str) -> None:
@@ -161,11 +160,17 @@ def labels(kind: str, name: str) -> dict[str, str]:
         rest = line.lstrip()
         if not rest.startswith("LABEL "):
             continue
-        # Every pair on it: `LABEL a="x" b="y"` declares both.
-        for key, value in LABEL_PAIR.findall(rest[len("LABEL ") :]):
+        # Every pair on it, quoted as Docker quotes it: `LABEL a="x" b="y"` declares
+        # both, and an escaped quote does not end a value.
+        try:
+            words = shlex.split(rest[len("LABEL ") :])
+        except ValueError:  # an unclosed quote, or an instruction continued below
+            continue
+        for word in words:
+            key, sep, value = word.partition("=")
             # A value the Dockerfile interpolates at build time (`${AGENT_VERSION}`)
             # is a placeholder here, not a fact worth filtering on.
-            if key.startswith("eval.") and "${" not in value:
+            if sep and key.startswith("eval.") and "${" not in value:
                 out[key] = value
     return dict(sorted(out.items()))
 
