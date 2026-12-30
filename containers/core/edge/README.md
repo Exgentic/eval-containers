@@ -2,8 +2,10 @@
 
 A tool to record every LLM call your code makes — request, response, and
 timing, verbatim — and optionally pin them all to one model, by running as a
-transparent proxy in front of your model provider. It forwards each call on
-whichever wire (OpenAI/Anthropic/Gemini-shaped) it arrived on and appends
+proxy in front of your model provider. It forwards each call on whichever wire
+(OpenAI/Anthropic/Gemini-shaped) it arrived on, changing the request only to
+pin the model and to break
+[DeepSeek's image placeholder](#deepseeks-image-placeholder), and appends
 every exchange to `calls.jsonl`. Full spec:
 [`.agents/edge/RULES.md`](../../../.agents/edge/RULES.md).
 
@@ -59,15 +61,28 @@ image placeholder, `<｜deepseek_image｜>` (the bars are U+FF5C), even as plain
 text. Source that implements or tests DeepSeek's image input spells it, so an
 agent that reads such a file sends it back on its next call, and the run fails
 for a reason that is not the model's. The edge therefore puts a zero-width
-space (U+200B) after the placeholder's first bar in every request it forwards:
-on every wire and for every model, since it cannot tell which handle is
-DeepSeek's (rule 3), and to any other model the change is one invisible
-character. It finds the placeholder however the JSON spells it, raw or
-`\u`-escaped, at any depth, a tool call's arguments included. A block that
-carries a `signature` is left as it is: an upstream signs a thinking block over
-its text and refuses one that comes back changed, so a placeholder the model
-wrote in its own signed thinking goes back as the model wrote it.
+space (U+200B) after the placeholder's first bar wherever a request's text
+holds it, on every wire and for every model, since it cannot tell which handle
+is DeepSeek's (rule 3).
 
+It decodes the body first, so it finds the placeholder however the agent's
+encoder spelled it (raw, or with `\u` escapes). It also decodes a tool call's
+`arguments`, which are JSON inside a string, because a DeepSeek prompt encoder
+decodes them too, twice if they were encoded twice. Text that only spells the
+escapes, such as source code a tool result shows, is not decoded by anything
+and is left as it is. An Anthropic `thinking` block with a signature is left as
+it is too: the signature covers its text, and the upstream refuses a block that
+comes back changed. Gemini's `thoughtSignature` is checked for presence, not
+against the part's content, so a Gemini part is broken like any other.
+
+The cost: every model, not only DeepSeek, reads the placeholder with the
+zero-width space in it. A model that copies it into an exact-match edit or into
+new code can miss the text it meant to match or write the placeholder wrong.
+That matters only to a task whose work is to write the placeholder itself.
+
+A body without the placeholder goes out as the pin leaves it: byte for byte on
+Gemini and when no model is pinned, and re-encoded by the pin otherwise. A body
+that is not exactly one JSON value goes out as it came, as the pin sends it.
 The record keeps the request as the agent sent it (rule 6), placeholder whole.
 What went upstream is that request with the model pinned and the placeholder
 broken, so the record and the configuration reproduce it. A replay serves the

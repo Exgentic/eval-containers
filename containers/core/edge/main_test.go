@@ -369,13 +369,6 @@ func TestGeminiBodyIsNotPinnedBecauseTheModelIsInTheURL(t *testing.T) {
 
 // ── The image placeholder ───────────────────────────────────────────
 
-// DeepSeek's image placeholder, and what the edge forwards in its place. The
-// bars are U+FF5C, spelled as escapes here because they read as ASCII pipes.
-const (
-	imagePlaceholder  = "<\uff5cdeepseek_image\uff5c>"
-	brokenPlaceholder = "<\uff5c\u200bdeepseek_image\uff5c>"
-)
-
 // stringsIn collects every string a decoded JSON value holds, keys included.
 func stringsIn(v any) []string {
 	switch t := v.(type) {
@@ -423,23 +416,31 @@ func TestTheImagePlaceholderIsBrokenHoweverTheBodySpellsIt(t *testing.T) {
 	}
 }
 
-// A tool call's arguments are JSON inside a JSON string, which the server may
-// decode to render the call: one level down the placeholder is still the
-// placeholder, and an escape there sits behind an escaped backslash.
-func TestTheImagePlaceholderIsBrokenInsideAnEscapedString(t *testing.T) {
+// A tool call's arguments are JSON inside a JSON string, and a server's DeepSeek
+// prompt encoder decodes them to render the call, twice when an agent encoded
+// them twice: what they decode to must not hold the placeholder.
+func TestTheImagePlaceholderIsBrokenInToolCallArguments(t *testing.T) {
+	twice, _ := json.Marshal(`{"cmd":"grep -n '<\uff5cdeepseek_image\uff5c>' x.py"}`)
 	for name, args := range map[string]string{
 		"raw":          `{"cmd":"grep -n '` + imagePlaceholder + `' x.py"}`,
 		"python ascii": `{"cmd":"grep -n '<\uff5cdeepseek_image\uff5c>' x.py"}`,
+		"twice":        string(twice),
 	} {
-		body, _ := json.Marshal(map[string]any{"tool_calls": []any{map[string]any{"arguments": args}}})
+		body, _ := json.Marshal(map[string]any{"tool_calls": []any{map[string]any{"function": map[string]any{"arguments": args}}}})
 		var outer struct {
-			ToolCalls []struct{ Arguments string } `json:"tool_calls"`
+			ToolCalls []struct{ Function struct{ Arguments string } } `json:"tool_calls"`
 		}
-		var inner map[string]string
 		if err := json.Unmarshal(breakImageToken(body), &outer); err != nil {
 			t.Fatalf("%s: the broken body is not JSON: %v", name, err)
 		}
-		if err := json.Unmarshal([]byte(outer.ToolCalls[0].Arguments), &inner); err != nil {
+		arguments := outer.ToolCalls[0].Function.Arguments
+		if name == "twice" {
+			if err := json.Unmarshal([]byte(arguments), &arguments); err != nil {
+				t.Fatalf("%s: the broken arguments are not a JSON string: %v", name, err)
+			}
+		}
+		var inner map[string]string
+		if err := json.Unmarshal([]byte(arguments), &inner); err != nil {
 			t.Fatalf("%s: the broken arguments are not JSON: %v", name, err)
 		}
 		if want := "grep -n '" + brokenPlaceholder + "' x.py"; inner["cmd"] != want {
@@ -448,36 +449,49 @@ func TestTheImagePlaceholderIsBrokenInsideAnEscapedString(t *testing.T) {
 	}
 }
 
-// A thinking block's signature covers its text, and an upstream refuses a block
-// that comes back changed: breaking the placeholder there would fail the next
-// call for a model that never had the problem. The rest of the body is broken.
-func TestASignedBlockIsLeftAsTheUpstreamSignedIt(t *testing.T) {
-	body, _ := json.Marshal(map[string]any{"messages": []any{
-		map[string]any{"role": "assistant", "content": []any{
-			map[string]any{"type": "thinking", "thinking": "it checks " + imagePlaceholder, "signature": "c2lnbmVk"},
-			map[string]any{"type": "text", "text": "it checks " + imagePlaceholder},
-		}},
-		map[string]any{"role": "user", "content": []any{
-			map[string]any{"type": "tool_result", "tool_use_id": "t1", "content": "x = " + imagePlaceholder},
-		}},
-	}})
-	var got struct {
-		Messages []struct {
-			Content []map[string]string
+// Text that only spells the placeholder's escapes, such as Python source a tool
+// result shows, is not decoded by any server, and the edge leaves it as it is.
+func TestEscapesSpelledInPlainTextAreLeftAlone(t *testing.T) {
+	for _, body := range []string{
+		`{"content":"TOKEN = \"<\\uff5cdeepseek_image\\uff5c>\""}`,
+		`{"content":"<\\\\uff5cdeepseek_image\\\\uff5c>"}`,
+		`{"tool_calls":[{"function":{"arguments":"{\"cmd\":\"echo '<\\\\uff5cdeepseek_image\\\\uff5c>'\"}"}}]}`,
+	} {
+		if got := string(breakImageToken([]byte(body))); got != body {
+			t.Errorf("breakImageToken(%s) = %s, want it untouched", body, got)
 		}
+	}
+}
+
+// An Anthropic thinking block's signature covers its text, and the upstream
+// refuses a block that comes back changed: breaking the placeholder there would
+// fail the next call. Only such a block is left alone; a "signature" anywhere
+// else is a word like any other.
+func TestOnlyASignedThinkingBlockIsLeftAsTheUpstreamSignedIt(t *testing.T) {
+	thinking := map[string]any{"type": "thinking", "thinking": "it checks " + imagePlaceholder, "signature": "c2lnbmVk"}
+	broken := map[string]any{
+		"empty signature": map[string]any{"type": "thinking", "thinking": imagePlaceholder, "signature": ""},
+		"tool input":      map[string]any{"type": "tool_use", "id": "t1", "name": "edit", "input": map[string]any{"signature": "def f()", "body": imagePlaceholder}},
+		"schema property": map[string]any{"name": "edit", "input_schema": map[string]any{"properties": map[string]any{"signature": map[string]any{"type": "string"}, "body": map[string]any{"description": imagePlaceholder}}}},
+		"gemini part":     map[string]any{"text": imagePlaceholder, "thoughtSignature": "c2lnbmVk"},
+	}
+	body, _ := json.Marshal(map[string]any{"signature": "top", "signed": thinking, "broken": broken})
+	var got struct {
+		Signed map[string]string
+		Broken map[string]any
 	}
 	if err := json.Unmarshal(breakImageToken(body), &got); err != nil {
 		t.Fatalf("the broken body is not JSON: %v", err)
 	}
-	thinking, text, result := got.Messages[0].Content[0], got.Messages[0].Content[1], got.Messages[1].Content[0]
-	if thinking["thinking"] != "it checks "+imagePlaceholder || thinking["signature"] != "c2lnbmVk" {
-		t.Errorf("signed thinking block changed: %v", thinking)
+	if got.Signed["thinking"] != "it checks "+imagePlaceholder || got.Signed["signature"] != "c2lnbmVk" {
+		t.Errorf("signed thinking block changed: %v", got.Signed)
 	}
-	if text["text"] != "it checks "+brokenPlaceholder {
-		t.Errorf("unsigned text = %q, want the placeholder broken", text["text"])
-	}
-	if result["content"] != "x = "+brokenPlaceholder {
-		t.Errorf("tool result = %q, want the placeholder broken", result["content"])
+	for name, v := range got.Broken {
+		for _, s := range stringsIn(v) {
+			if strings.Contains(s, imagePlaceholder) {
+				t.Errorf("%s: the placeholder went up whole in %q", name, s)
+			}
+		}
 	}
 }
 
@@ -490,6 +504,19 @@ func TestABodyWithoutThePlaceholderIsLeftByteForByte(t *testing.T) {
 		if got := string(breakImageToken([]byte(body))); got != body {
 			t.Errorf("breakImageToken(%s) = %s, want it untouched", body, got)
 		}
+	}
+}
+
+// pin forwards a body that is not one JSON value as it came, and so does the
+// break: decoding only the first value would drop the rest.
+func TestABodyWithDataAfterItsValueIsForwardedAsItCame(t *testing.T) {
+	body := `{"a":"` + imagePlaceholder + `"} {"b":2}`
+	if got := string(breakImageToken([]byte(body))); got != body {
+		t.Errorf("breakImageToken(%s) = %s, want it untouched", body, got)
+	}
+	var got map[string]string
+	if err := json.Unmarshal(breakImageToken([]byte(`{"a":"`+imagePlaceholder+`"}`+"\n")), &got); err != nil || got["a"] != brokenPlaceholder {
+		t.Errorf("a trailing newline is not data: got %v (%v)", got, err)
 	}
 }
 

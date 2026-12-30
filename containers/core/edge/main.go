@@ -309,60 +309,112 @@ func pinGemini(path, to string) string {
 	return geminiModel.ReplaceAllString(path, "/models/"+to+"$1")
 }
 
-// DeepSeek's image placeholder, however a request's JSON spells it: each of its
-// non-letters raw or as a \u escape, behind as many backslashes as the string's
-// nesting gave it (a tool call's arguments are JSON inside JSON). Captured in
-// two halves, around the point the break goes in.
-var imageToken = regexp.MustCompile(`((?:<|\\+u(?i:003c))(?:\x{FF5C}|\\+u(?i:ff5c)))(deepseek_image(?:\x{FF5C}|\\+u(?i:ff5c))(?:>|\\+u(?i:003e)))`)
+// DeepSeek's image placeholder (its bars are U+FF5C), and what the edge forwards
+// in its place.
+const (
+	imagePlaceholder  = "<\uff5cdeepseek_image\uff5c>"
+	brokenPlaceholder = "<\uff5c\u200bdeepseek_image\uff5c>"
+)
 
-// breakImageToken puts a zero-width space inside every DeepSeek image
-// placeholder a request holds. An upstream serving DeepSeek refuses a request
-// whose text holds one, even as plain text, and source that implements or tests
-// DeepSeek's image input spells it: an agent that reads such a file sends it
-// back on its next call, and the run fails for a reason that is not the model's.
-// Every model, not only DeepSeek: the edge cannot tell which handle is DeepSeek
-// (rule 3), and to any other model the placeholder is text and the break one
-// invisible character. Raw UTF-8 is valid JSON at any depth of a string.
+// breakImageToken puts a zero-width space after the first bar of every DeepSeek
+// image placeholder a request's text holds. An upstream serving DeepSeek refuses
+// a request whose text holds one, even as plain text, and source that implements
+// or tests DeepSeek's image input spells it: an agent that reads such a file
+// sends it back on its next call, and the run fails for a reason that is not the
+// model's. Every model, not only DeepSeek, since the edge cannot tell which
+// handle is DeepSeek (rule 3). So every model reads the placeholder with the
+// space in it, and one that copies it into an exact-match edit or new code can
+// miss the text or write the placeholder wrong.
+//
+// The body is decoded first, so the placeholder is found however the agent's
+// encoder spelled it, and a body without one goes out as it came.
 func breakImageToken(body []byte) []byte {
-	// No encoder escapes letters, so most bodies stop at the first test.
-	if !bytes.Contains(body, []byte("deepseek_image")) || !imageToken.Match(body) {
+	if !bytes.Contains(body, []byte("deepseek_image")) {
+		return body // no encoder escapes letters, so most bodies stop here
+	}
+	v, ok := decodeOne(body)
+	if !ok {
 		return body
 	}
-	var v any
-	d := json.NewDecoder(bytes.NewReader(body))
-	d.UseNumber() // a number goes back out as it came in
-	if d.Decode(&v) != nil {
-		return body
+	if v, broke := breakStrings(v); broke {
+		if broken, err := json.Marshal(v); err == nil {
+			return broken
+		}
 	}
-	broken, err := json.Marshal(breakStrings(v))
-	if err != nil {
-		return body
-	}
-	return broken
+	return body
 }
 
-// breakStrings breaks the placeholder in every string v holds, except inside an
-// object that carries a signature: an upstream signs a thinking block over its
-// text and refuses one that comes back changed, so breaking it there would fail
-// the next call, for a model that wrote the placeholder itself.
-func breakStrings(v any) any {
+// decodeOne reads b as exactly one JSON value, numbers kept as written. Anything
+// after the value makes it not one, and such a body goes out as it came, as pin
+// sends it.
+func decodeOne(b []byte) (any, bool) {
+	d := json.NewDecoder(bytes.NewReader(b))
+	d.UseNumber()
+	var v any
+	if d.Decode(&v) != nil {
+		return nil, false
+	}
+	_, err := d.Token()
+	return v, err == io.EOF
+}
+
+// breakStrings breaks the placeholder in every string v holds, and reports
+// whether it broke one. Two places are not plain text:
+//   - a tool call's `arguments` are JSON in a string, which a DeepSeek prompt
+//     encoder decodes (twice, if they were encoded twice) and renders, so the
+//     placeholder is broken in what they decode to;
+//   - an Anthropic thinking block is signed over its text, and the upstream
+//     refuses one that comes back changed, so it is left as it was.
+func breakStrings(v any) (any, bool) {
+	broke := false
 	switch t := v.(type) {
 	case string:
-		if strings.Contains(t, "deepseek_image") {
-			return imageToken.ReplaceAllString(t, "${1}\u200b${2}")
-		}
+		s := strings.ReplaceAll(t, imagePlaceholder, brokenPlaceholder)
+		return s, s != t
 	case map[string]any:
-		if _, signed := t["signature"]; !signed {
-			for k, child := range t {
-				t[k] = breakStrings(child)
+		if sig, _ := t["signature"].(string); t["type"] == "thinking" && sig != "" {
+			return t, false
+		}
+		for k, child := range t {
+			var b bool
+			if s, isString := child.(string); isString && k == "arguments" {
+				t[k], b = breakArguments(s)
+			} else {
+				t[k], b = breakStrings(child)
 			}
+			broke = broke || b
 		}
 	case []any:
 		for i, child := range t {
-			t[i] = breakStrings(child)
+			var b bool
+			t[i], b = breakStrings(child)
+			broke = broke || b
 		}
 	}
-	return v
+	return v, broke
+}
+
+// breakArguments breaks the placeholder in what a tool call's arguments decode
+// to, and encodes them again only if it broke one.
+func breakArguments(s string) (any, bool) {
+	v, ok := decodeOne([]byte(s))
+	if !ok {
+		return breakStrings(s)
+	}
+	var broke bool
+	if twice, isString := v.(string); isString {
+		v, broke = breakArguments(twice)
+	} else {
+		v, broke = breakStrings(v)
+	}
+	if !broke {
+		return s, false
+	}
+	again, err := json.Marshal(v)
+	if err != nil {
+		return s, false
+	}
+	return string(again), true
 }
 
 // ── Spend (rules 19-21) ─────────────────────────────────────────────
