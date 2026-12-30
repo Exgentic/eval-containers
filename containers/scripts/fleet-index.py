@@ -139,17 +139,22 @@ def native(name: str) -> bool:
         return False
 
 
+# A reference Docker substitutes at build time: `$NAME` or `${...}`.
+VARIABLE = re.compile(r"\$[{A-Za-z_]")
+
+
 def _instructions(lines: list[str]) -> list[str]:
     """The Dockerfile's instructions, each on one line, as Docker reads them: a line
-    ending in `\\` goes on with the next, and a comment or a blank line in between is
-    no part of it. Comments themselves are left out."""
+    ending in `\\` goes on with the next (one ending in `\\\\`, an escaped backslash,
+    does not), and a comment or a blank line in between is no part of it. Comments
+    themselves are left out."""
     out: list[str] = []
     held = ""
     for line in lines:
         body = line.rstrip()
         if body.lstrip().startswith("#") or (held and not body):
             continue
-        if body.endswith("\\"):
+        if body.endswith("\\") and not body.endswith("\\\\"):
             held += body[:-1]
             continue
         out.append((held + body).strip())
@@ -189,8 +194,9 @@ def labels(kind: str, name: str) -> dict[str, str]:
         for word in words:
             key, sep, value = word.partition("=")
             # A value the Dockerfile interpolates at build time (`${AGENT_VERSION}`,
-            # `$CPU`) is a placeholder here, not a fact worth filtering on.
-            if sep and key.startswith("eval.") and "$" not in value:
+            # `$CPU`) is a placeholder here, not a fact worth filtering on. A `$`
+            # naming no variable (`$/task`) is Docker's literal text.
+            if sep and key.startswith("eval.") and not VARIABLE.search(value):
                 out[key] = value
     return dict(sorted(out.items()))
 

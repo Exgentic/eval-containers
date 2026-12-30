@@ -121,12 +121,22 @@ class Labels(unittest.TestCase):
         got = self.labels('# a note \\\nLABEL eval.type="benchmark"\n')
         self.assertEqual(got, {"eval.type": "benchmark"})
 
+    def test_an_escaped_backslash_does_not_continue_a_line(self):
+        # `\\` at the end is an escaped backslash: Docker sets X to `a\` and reads
+        # the LABEL as an instruction of its own.
+        got = self.labels('ENV X=a\\\\\nLABEL eval.type="benchmark"\n')
+        self.assertEqual(got, {"eval.type": "benchmark"})
+
     def test_a_value_naming_a_variable_is_not_a_fact(self):
         got = self.labels(
             'LABEL eval.benchmark.cpu=$CPU eval.benchmark.memory="$MEM" '
             'eval.type="benchmark"\n'
         )
         self.assertEqual(got, {"eval.type": "benchmark"})
+
+    def test_a_dollar_naming_no_variable_is_kept(self):
+        got = self.labels('LABEL eval.benchmark.description="Price in $/task"\n')
+        self.assertEqual(got, {"eval.benchmark.description": "Price in $/task"})
 
     def test_the_one_label_of_the_legacy_form(self):
         # `LABEL key value` sets one label, whose value is the rest of the line.
