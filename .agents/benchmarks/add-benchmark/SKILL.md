@@ -238,6 +238,11 @@ answer, and any attached files from `EVAL_TASK_ID` alone
       default, overridden per benchmark via its preset's `resources:` —
       matching modulo k8s unit syntax
       (`.agents/benchmarks/RULES.md:10`, `.agents/benchmarks/RULES.md:24e`).
+      A benchmark built in a private repository of its own has no preset: its
+      `Dockerfile` declares the runner's limits and timeout as
+      `LABEL eval.benchmark.cpu`, `LABEL eval.benchmark.memory` (Kubernetes
+      quantities) and `LABEL eval.benchmark.timeout` (seconds) instead
+      (`.agents/benchmarks/RULES.md:24n-24o`).
     - Network: enforce no-agent-internet per surface — `internal: true` in
       compose, `iptables --uid-owner` in the standalone bundle (single mode),
       a network namespace of the agent's own in k8s. An offline benchmark whose
