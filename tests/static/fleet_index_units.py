@@ -1,0 +1,89 @@
+"""Unit tests for containers/scripts/fleet-index.py's label reading.
+
+Run by tests/static/fleet_index.rs with `python3 -I`: no network, no registry.
+The script is loaded as it is; only the tree it reads Dockerfiles from is a
+temporary one."""
+
+import importlib.util
+import os
+import tempfile
+import unittest
+
+ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+
+
+def load():
+    spec = importlib.util.spec_from_file_location(
+        "fleet_index", os.path.join(ROOT, "containers", "scripts", "fleet-index.py")
+    )
+    m = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(m)
+    return m
+
+
+FLEET = load()
+
+
+class Labels(unittest.TestCase):
+    def labels(self, dockerfile):
+        with tempfile.TemporaryDirectory() as tree:
+            os.makedirs(os.path.join(tree, "benchmarks", "x"))
+            with open(os.path.join(tree, "benchmarks", "x", "Dockerfile"), "w") as f:
+                f.write(dockerfile)
+            FLEET.CONTAINERS = tree
+            return FLEET.labels("benchmarks", "x")
+
+    def test_declared_defaults_reach_the_index(self):
+        # benchmarks rule 24n: what a benchmark with no chart preset declares.
+        want = {
+            "eval.benchmark.cpu": "4",
+            "eval.benchmark.memory": "8Gi",
+            "eval.benchmark.timeout": "10800",
+        }
+        one_each = (
+            'LABEL eval.benchmark.cpu="4"\n'
+            'LABEL eval.benchmark.memory="8Gi"\n'
+            'LABEL eval.benchmark.timeout="10800"\n'
+        )
+        self.assertEqual(self.labels(one_each), want)
+
+    def test_every_label_of_one_instruction(self):
+        # Docker sets each pair of `LABEL a="x" b="y"`; reading the line as one
+        # label gave a="x\" b=\"y".
+        got = self.labels(
+            'LABEL eval.benchmark.cpu="4" eval.benchmark.memory="8Gi" '
+            'eval.benchmark.timeout="10800"\n'
+        )
+        self.assertEqual(
+            got,
+            {
+                "eval.benchmark.cpu": "4",
+                "eval.benchmark.memory": "8Gi",
+                "eval.benchmark.timeout": "10800",
+            },
+        )
+
+    def test_a_value_interpolated_at_build_is_not_a_fact(self):
+        got = self.labels(
+            'LABEL eval.benchmark.timeout="${EVAL_AGENT_TIMEOUT}" eval.type="benchmark"\n'
+        )
+        self.assertEqual(got, {"eval.type": "benchmark"})
+
+    def test_only_label_lines_and_only_eval_keys(self):
+        got = self.labels(
+            '# LABEL eval.benchmark.cpu="9"\n'
+            "RUN echo 'LABEL eval.benchmark.memory=\"1Gi\"'\n"
+            'LABEL org.opencontainers.image.source="x" eval.type="benchmark"\n'
+            'LABEL eval.agent.description="pairs with eval.benchmark.agent=native only"\n'
+        )
+        self.assertEqual(
+            got,
+            {
+                "eval.agent.description": "pairs with eval.benchmark.agent=native only",
+                "eval.type": "benchmark",
+            },
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()

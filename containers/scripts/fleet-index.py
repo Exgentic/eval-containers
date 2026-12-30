@@ -67,6 +67,8 @@ KINDS = ("core", "gateways", "models", "agents", "benchmarks")
 # A private repository indexes its own benchmarks only: the public index already
 # lists every shared component, and this one must not repeat them.
 ONLY = os.environ.get("CATALOG_BENCHMARKS", "").split()
+# One `key="value"` of a LABEL instruction.
+LABEL_PAIR = re.compile(r'([^\s="]+)="([^"]*)"')
 
 
 def die(msg: str) -> None:
@@ -159,17 +161,12 @@ def labels(kind: str, name: str) -> dict[str, str]:
         rest = line.lstrip()
         if not rest.startswith("LABEL "):
             continue
-        key, sep, value = rest[len("LABEL ") :].strip().partition('="')
-        # A value the Dockerfile interpolates at build time (`${AGENT_VERSION}`)
-        # is a placeholder here, not a fact worth filtering on.
-        if (
-            not sep
-            or not value.endswith('"')
-            or not key.startswith("eval.")
-            or "${" in value
-        ):
-            continue
-        out[key] = value[:-1]
+        # Every pair on it: `LABEL a="x" b="y"` declares both.
+        for key, value in LABEL_PAIR.findall(rest[len("LABEL ") :]):
+            # A value the Dockerfile interpolates at build time (`${AGENT_VERSION}`)
+            # is a placeholder here, not a fact worth filtering on.
+            if key.startswith("eval.") and "${" not in value:
+                out[key] = value
     return dict(sorted(out.items()))
 
 
