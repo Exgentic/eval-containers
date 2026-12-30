@@ -52,6 +52,24 @@ It replaces rather than supplements the wire's default credential header. The
 agent still calls the edge with its SDK's ordinary placeholder credential;
 neither that placeholder nor the upstream credential is recorded.
 
+## DeepSeek's image placeholder
+
+An upstream serving DeepSeek refuses a request whose text holds DeepSeek's
+image placeholder, `<｜deepseek_image｜>` (the bars are U+FF5C), even as plain
+text. Source that implements or tests DeepSeek's image input spells it, so an
+agent that reads such a file sends it back on its next call, and the run fails
+for a reason that is not the model's. The edge therefore puts a zero-width
+space (U+200B) after the placeholder's first bar in every request it forwards:
+on every wire and for every model, since it cannot tell which handle is
+DeepSeek's (rule 3), and to any other model the change is one invisible
+character. It finds the placeholder however the JSON spells it, raw or
+`\u`-escaped, at any depth, a tool call's arguments included.
+
+The record keeps the request as the agent sent it (rule 6), placeholder whole.
+What went upstream is that request with the model pinned and the placeholder
+broken, so the record and the configuration reproduce it. A replay serves the
+recorded responses in order, whatever the requests hold, so it is unaffected.
+
 ## Caps
 
 With `EDGE_MAX_TOKENS` or `EDGE_MAX_COST_USD` set, the edge counts what every

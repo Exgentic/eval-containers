@@ -1,9 +1,10 @@
 // The edge: the one component every model call crosses (.agents/edge/RULES.md).
 //
-// Recording (default): pin the model to EDGE_MODEL (rule 2), forward on the
-// wire the call arrived on (rule 4), stream the response back unbuffered
-// (rule 11), and write the exchange as the agent sent it (rules 6-8). The
-// injected upstream credential never enters a record (rule 9).
+// Recording (default): pin the model to EDGE_MODEL (rule 2), break DeepSeek's
+// image placeholder (breakImageToken), forward on the wire the call arrived on
+// (rule 4), stream the response back unbuffered (rule 11), and write the
+// exchange as the agent sent it (rules 6-8). The injected upstream credential
+// never enters a record (rule 9).
 // `cat FILE` writes a record back out as JSON lines (catRecord).
 //
 // One static binary with no runtime dependency (rule 15): the same file is a
@@ -40,7 +41,9 @@ import (
 
 // One recorded call. Headers exclude every credential-bearing one, so rule 9
 // holds by construction rather than by redaction. The request is stored once,
-// verbatim; `Model` is the only thing the edge changed on the way out.
+// as the agent sent it (rule 6). What went upstream is that request with the
+// model pinned to `Model`, usage asked for on a capped stream, and the image
+// placeholder broken (breakImageToken): the record and the configuration say it.
 type call struct {
 	Path      string            `json:"path"`
 	Wire      string            `json:"wire"`
@@ -304,6 +307,27 @@ func pinGemini(path, to string) string {
 		return path
 	}
 	return geminiModel.ReplaceAllString(path, "/models/"+to+"$1")
+}
+
+// DeepSeek's image placeholder, however a request's JSON spells it: each of its
+// non-letters raw or as a \u escape, behind as many backslashes as the string's
+// nesting gave it (a tool call's arguments are JSON inside JSON). Captured in
+// two halves, around the point the break goes in.
+var imageToken = regexp.MustCompile(`((?:<|\\+u(?i:003c))(?:\x{FF5C}|\\+u(?i:ff5c)))(deepseek_image(?:\x{FF5C}|\\+u(?i:ff5c))(?:>|\\+u(?i:003e)))`)
+
+// breakImageToken puts a zero-width space inside every DeepSeek image
+// placeholder a request holds. An upstream serving DeepSeek refuses a request
+// whose text holds one, even as plain text, and source that implements or tests
+// DeepSeek's image input spells it: an agent that reads such a file sends it
+// back on its next call, and the run fails for a reason that is not the model's.
+// Every model, not only DeepSeek: the edge cannot tell which handle is DeepSeek
+// (rule 3), and to any other model the placeholder is text and the break one
+// invisible character. Raw UTF-8 is valid JSON at any depth of a string.
+func breakImageToken(body []byte) []byte {
+	if !bytes.Contains(body, []byte("deepseek_image")) {
+		return body // no encoder escapes letters, so most bodies stop here
+	}
+	return imageToken.ReplaceAll(body, []byte("${1}\u200b${2}"))
 }
 
 // ── Spend (rules 19-21) ─────────────────────────────────────────────
@@ -756,6 +780,7 @@ func handle(w http.ResponseWriter, r *http.Request) {
 			upstreamBody = includeUsage(upstreamBody, path)
 		}
 	}
+	upstreamBody = breakImageToken(upstreamBody) // every wire: it is in the text
 
 	c := call{
 		Path: r.URL.Path, Wire: wire, StartUnix: float64(start.UnixNano()) / 1e9,

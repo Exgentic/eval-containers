@@ -367,6 +367,132 @@ func TestGeminiBodyIsNotPinnedBecauseTheModelIsInTheURL(t *testing.T) {
 	}
 }
 
+// ── The image placeholder ───────────────────────────────────────────
+
+// DeepSeek's image placeholder, and what the edge forwards in its place. The
+// bars are U+FF5C, spelled as escapes here because they read as ASCII pipes.
+const (
+	imagePlaceholder  = "<\uff5cdeepseek_image\uff5c>"
+	brokenPlaceholder = "<\uff5c\u200bdeepseek_image\uff5c>"
+)
+
+// stringsIn collects every string a decoded JSON value holds, keys included.
+func stringsIn(v any) []string {
+	switch t := v.(type) {
+	case string:
+		return []string{t}
+	case map[string]any:
+		var all []string
+		for k, child := range t {
+			all = append(append(all, k), stringsIn(child)...)
+		}
+		return all
+	case []any:
+		var all []string
+		for _, child := range t {
+			all = append(all, stringsIn(child)...)
+		}
+		return all
+	}
+	return nil
+}
+
+// An upstream serving DeepSeek refuses a request whose text holds the
+// placeholder, and an encoder may have escaped any of its non-letters: Python's
+// json.dumps the bars, Go's json.Marshal the angle brackets.
+func TestTheImagePlaceholderIsBrokenHoweverTheBodySpellsIt(t *testing.T) {
+	goEscaped, _ := json.Marshal(map[string]string{"content": "see " + imagePlaceholder + " here"})
+	for name, body := range map[string]string{
+		"raw":           `{"content":"see ` + imagePlaceholder + ` here"}`,
+		"go json":       string(goEscaped),
+		"python ascii":  `{"content":"see <\uff5cdeepseek_image\uff5c> here"}`,
+		"uppercase hex": `{"content":"see <\uFF5Cdeepseek_image\uFF5C> here"}`,
+		"all escaped":   `{"content":"see \u003C\uFf5cdeepseek_image\uff5C\u003E here"}`,
+		"twice":         `{"content":"see ` + imagePlaceholder + ` here","x":"` + imagePlaceholder + `"}`,
+	} {
+		var got map[string]string
+		if err := json.Unmarshal(breakImageToken([]byte(body)), &got); err != nil {
+			t.Fatalf("%s: the broken body is not JSON: %v", name, err)
+		}
+		if want := "see " + brokenPlaceholder + " here"; got["content"] != want {
+			t.Errorf("%s: content = %q, want %q", name, got["content"], want)
+		}
+		if x, ok := got["x"]; ok && x != brokenPlaceholder {
+			t.Errorf("%s: second placeholder = %q, want %q", name, x, brokenPlaceholder)
+		}
+	}
+}
+
+// A tool call's arguments are JSON inside a JSON string, which the server may
+// decode to render the call: one level down the placeholder is still the
+// placeholder, and an escape there sits behind an escaped backslash.
+func TestTheImagePlaceholderIsBrokenInsideAnEscapedString(t *testing.T) {
+	for name, args := range map[string]string{
+		"raw":          `{"cmd":"grep -n '` + imagePlaceholder + `' x.py"}`,
+		"python ascii": `{"cmd":"grep -n '<\uff5cdeepseek_image\uff5c>' x.py"}`,
+	} {
+		body, _ := json.Marshal(map[string]any{"tool_calls": []any{map[string]any{"arguments": args}}})
+		var outer struct {
+			ToolCalls []struct{ Arguments string } `json:"tool_calls"`
+		}
+		var inner map[string]string
+		if err := json.Unmarshal(breakImageToken(body), &outer); err != nil {
+			t.Fatalf("%s: the broken body is not JSON: %v", name, err)
+		}
+		if err := json.Unmarshal([]byte(outer.ToolCalls[0].Arguments), &inner); err != nil {
+			t.Fatalf("%s: the broken arguments are not JSON: %v", name, err)
+		}
+		if want := "grep -n '" + brokenPlaceholder + "' x.py"; inner["cmd"] != want {
+			t.Errorf("%s: cmd = %q, want %q", name, inner["cmd"], want)
+		}
+	}
+}
+
+func TestABodyWithoutThePlaceholderIsLeftByteForByte(t *testing.T) {
+	for _, body := range []string{
+		`{"content":"deepseek_image is a word, <|deepseek_image|> has ASCII bars"}`,
+		`{"content":"\uff5cdeepseek_image\uff5c without its brackets"}`,
+		"not json at all",
+	} {
+		if got := string(breakImageToken([]byte(body))); got != body {
+			t.Errorf("breakImageToken(%s) = %s, want it untouched", body, got)
+		}
+	}
+}
+
+// Through the whole handler, on every wire and pinned or not (Gemini's body is
+// never pinned): nothing upstream holds the placeholder, while the record keeps
+// the request as the agent sent it (rule 6), placeholder included.
+func TestTheImagePlaceholderNeverReachesTheUpstreamButStaysInTheRecord(t *testing.T) {
+	for _, wc := range wireCases {
+		t.Run(wc.name, func(t *testing.T) {
+			edge, _, bods := edgeAgainst(t, func(w http.ResponseWriter, _ *http.Request) {
+				_, _ = w.Write([]byte(wc.resp))
+			})
+			body := strings.Replace(wc.req, `"hi"`, `"cat `+imagePlaceholder+`"`, 1)
+			post(t, edge.URL+wc.path, body, nil).Body.Close()
+
+			var sent any
+			if err := json.Unmarshal((*bods)[0], &sent); err != nil {
+				t.Fatalf("upstream received malformed JSON (%v): %s", err, (*bods)[0])
+			}
+			broken := false
+			for _, s := range stringsIn(sent) {
+				if strings.Contains(s, imagePlaceholder) {
+					t.Errorf("upstream received the placeholder in %q", s)
+				}
+				broken = broken || s == "cat "+brokenPlaceholder
+			}
+			if !broken {
+				t.Errorf("upstream did not receive the broken placeholder: %s", (*bods)[0])
+			}
+			if got := records(t)[0].Request; got != body {
+				t.Errorf("record request = %s, want the agent's body verbatim %s", got, body)
+			}
+		})
+	}
+}
+
 func TestHopByHopResponseHeadersAreNotForwarded(t *testing.T) {
 	edge, _, _ := edgeAgainst(t, func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("connection", "close")
