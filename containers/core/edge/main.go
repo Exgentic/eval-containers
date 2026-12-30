@@ -324,10 +324,45 @@ var imageToken = regexp.MustCompile(`((?:<|\\+u(?i:003c))(?:\x{FF5C}|\\+u(?i:ff5
 // (rule 3), and to any other model the placeholder is text and the break one
 // invisible character. Raw UTF-8 is valid JSON at any depth of a string.
 func breakImageToken(body []byte) []byte {
-	if !bytes.Contains(body, []byte("deepseek_image")) {
-		return body // no encoder escapes letters, so most bodies stop here
+	// No encoder escapes letters, so most bodies stop at the first test.
+	if !bytes.Contains(body, []byte("deepseek_image")) || !imageToken.Match(body) {
+		return body
 	}
-	return imageToken.ReplaceAll(body, []byte("${1}\u200b${2}"))
+	var v any
+	d := json.NewDecoder(bytes.NewReader(body))
+	d.UseNumber() // a number goes back out as it came in
+	if d.Decode(&v) != nil {
+		return body
+	}
+	broken, err := json.Marshal(breakStrings(v))
+	if err != nil {
+		return body
+	}
+	return broken
+}
+
+// breakStrings breaks the placeholder in every string v holds, except inside an
+// object that carries a signature: an upstream signs a thinking block over its
+// text and refuses one that comes back changed, so breaking it there would fail
+// the next call, for a model that wrote the placeholder itself.
+func breakStrings(v any) any {
+	switch t := v.(type) {
+	case string:
+		if strings.Contains(t, "deepseek_image") {
+			return imageToken.ReplaceAllString(t, "${1}\u200b${2}")
+		}
+	case map[string]any:
+		if _, signed := t["signature"]; !signed {
+			for k, child := range t {
+				t[k] = breakStrings(child)
+			}
+		}
+	case []any:
+		for i, child := range t {
+			t[i] = breakStrings(child)
+		}
+	}
+	return v
 }
 
 // ── Spend (rules 19-21) ─────────────────────────────────────────────

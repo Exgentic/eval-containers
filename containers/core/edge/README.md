@@ -63,7 +63,10 @@ space (U+200B) after the placeholder's first bar in every request it forwards:
 on every wire and for every model, since it cannot tell which handle is
 DeepSeek's (rule 3), and to any other model the change is one invisible
 character. It finds the placeholder however the JSON spells it, raw or
-`\u`-escaped, at any depth, a tool call's arguments included.
+`\u`-escaped, at any depth, a tool call's arguments included. A block that
+carries a `signature` is left as it is: an upstream signs a thinking block over
+its text and refuses one that comes back changed, so a placeholder the model
+wrote in its own signed thinking goes back as the model wrote it.
 
 The record keeps the request as the agent sent it (rule 6), placeholder whole.
 What went upstream is that request with the model pinned and the placeholder

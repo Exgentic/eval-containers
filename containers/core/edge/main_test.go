@@ -448,6 +448,39 @@ func TestTheImagePlaceholderIsBrokenInsideAnEscapedString(t *testing.T) {
 	}
 }
 
+// A thinking block's signature covers its text, and an upstream refuses a block
+// that comes back changed: breaking the placeholder there would fail the next
+// call for a model that never had the problem. The rest of the body is broken.
+func TestASignedBlockIsLeftAsTheUpstreamSignedIt(t *testing.T) {
+	body, _ := json.Marshal(map[string]any{"messages": []any{
+		map[string]any{"role": "assistant", "content": []any{
+			map[string]any{"type": "thinking", "thinking": "it checks " + imagePlaceholder, "signature": "c2lnbmVk"},
+			map[string]any{"type": "text", "text": "it checks " + imagePlaceholder},
+		}},
+		map[string]any{"role": "user", "content": []any{
+			map[string]any{"type": "tool_result", "tool_use_id": "t1", "content": "x = " + imagePlaceholder},
+		}},
+	}})
+	var got struct {
+		Messages []struct {
+			Content []map[string]string
+		}
+	}
+	if err := json.Unmarshal(breakImageToken(body), &got); err != nil {
+		t.Fatalf("the broken body is not JSON: %v", err)
+	}
+	thinking, text, result := got.Messages[0].Content[0], got.Messages[0].Content[1], got.Messages[1].Content[0]
+	if thinking["thinking"] != "it checks "+imagePlaceholder || thinking["signature"] != "c2lnbmVk" {
+		t.Errorf("signed thinking block changed: %v", thinking)
+	}
+	if text["text"] != "it checks "+brokenPlaceholder {
+		t.Errorf("unsigned text = %q, want the placeholder broken", text["text"])
+	}
+	if result["content"] != "x = "+brokenPlaceholder {
+		t.Errorf("tool result = %q, want the placeholder broken", result["content"])
+	}
+}
+
 func TestABodyWithoutThePlaceholderIsLeftByteForByte(t *testing.T) {
 	for _, body := range []string{
 		`{"content":"deepseek_image is a word, <|deepseek_image|> has ASCII bars"}`,
