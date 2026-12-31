@@ -23,6 +23,10 @@ LABEL eval.benchmark.url="https://huggingface.co/datasets/AI-MO/aimo-validation-
 LABEL eval.benchmark.harbor_impl="https://github.com/laude-institute/harbor-datasets/tree/main/datasets/aime"
 LABEL eval.benchmark.inspect_impl="https://github.com/UKGovernmentBEIS/inspect_evals/tree/main/src/inspect_evals/aime2024"
 
+# The license and attribution of the data this image carries
+# (benchmarks/RULES.md 30b), root-only: the agent needs neither (rule 5).
+COPY --chmod=0600 LICENSE ATTRIBUTION.md /licenses/
+
 # python3 with its standard library and nothing else, as in the Harbor AIME
 # environment above: agents check their arithmetic with it, and without it most
 # tasks spent turns on "python3: command not found" (#825). Here only, so the

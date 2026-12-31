@@ -39,6 +39,11 @@ ARG BENCHMARK_VERSION
 LABEL eval.benchmark.data_revision="${BENCHMARK_VERSION}"
 LABEL eval.benchmark.url="https://github.com/NVlabs/cvdp_benchmark"
 LABEL eval.benchmark.paper="https://arxiv.org/abs/2506.14074"
+
+# The license and attribution of the data this image carries
+# (benchmarks/RULES.md 30b), root-only: the agent needs neither (rule 5).
+COPY --chmod=0600 LICENSE ATTRIBUTION.md /licenses/
+
 ENV EVAL_BENCHMARK=cvdp-agentic
 
 COPY --from=data /tasks /tasks

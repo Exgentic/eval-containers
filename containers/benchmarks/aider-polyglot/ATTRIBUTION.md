@@ -1,0 +1,9 @@
+# Attribution
+
+This image contains Exercism exercises (instructions, starter code, test suites, reference solutions and build files) from the Aider Polyglot benchmark, plus the benchmark prompts of the aider harness.
+
+- **Source:** dataset https://github.com/Aider-AI/polyglot-benchmark; dataset origins https://github.com/exercism/cpp, https://github.com/exercism/go, https://github.com/exercism/java, https://github.com/exercism/javascript, https://github.com/exercism/python, https://github.com/exercism/rust; code https://github.com/Aider-AI/aider/blob/main/benchmark/prompts.py; write-up https://aider.chat/2024/12/21/polyglot.html
+- **Authors:** Exercism and its contributors (exercises); Paul Gauthier / Aider-AI (selection and harness).
+- **Version:** `LABEL eval.benchmark.data_revision="7e0611e77b54e2dea774cdc0aa00cf9f7ed6144f"` and `ARG POLYGLOT_REV=7e0611e77b54e2dea774cdc0aa00cf9f7ed6144f` (polyglot-benchmark commit, set in the Dockerfile); the aider prompt text is copied into the Dockerfile.
+- **License:** Dataset: MIT; code: Apache-2.0; full text in `LICENSE`.
+- **Changes:** The repository is unpacked unchanged at `/polyglot` (root-only); the 225 practice exercises of the six languages are indexed into `/tasks/all.jsonl`, sorted by language then exercise. The prompt is the exercise's `introduction.md` + `instructions.md` + `instructions.append.md` (concatenated unchanged) followed by aider's `instructions_addendum`, with one added sentence saying new files are not tested; `Cargo.toml` and `CMakeLists.txt` are dropped from the editable file list. At grading, test files are edited in a scratch copy as upstream does (JavaScript `xtest(` becomes `test(`, Java `@Disabled(` lines are removed) and java/js run offline; on a failed first attempt the agent gets the sanitized test output plus aider's `test_failures` text. The exercise files themselves are unchanged.

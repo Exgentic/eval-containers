@@ -75,6 +75,9 @@ cp "${TASKDIR}/instruction.md" "${CTX}/instruction.md"
 VCTX="${WORK}/vctx"; mkdir -p "${VCTX}"
 cp "${HERE}/verifier/serve.sh" "${VCTX}/serve.sh"
 cp "${HERE}/Dockerfile.verifier" "${VCTX}/Dockerfile"
+# Both images carry the task's data, so both carry its license (benchmarks/RULES.md 30b).
+cp "${HERE}/LICENSE" "${HERE}/ATTRIBUTION.md" "${CTX}/"
+cp "${HERE}/LICENSE" "${HERE}/ATTRIBUTION.md" "${VCTX}/"
 python3 -I - "${TASKDIR}/task.toml" "${CTX}/meta" "${VCTX}/Dockerfile" <<'PY'
 import shlex, sys, tomllib
 toml_path, out, vdockerfile = sys.argv[1:]

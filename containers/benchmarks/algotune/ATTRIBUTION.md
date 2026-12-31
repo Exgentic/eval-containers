@@ -1,0 +1,9 @@
+# Attribution
+
+This image contains task definitions, task descriptions and the AlgoTuner evaluator from AlgoTune.
+
+- **Source:** code https://github.com/oripress/AlgoTune; dataset https://huggingface.co/datasets/oripress/AlgoTune; paper https://arxiv.org/abs/2507.15887
+- **Authors:** Ori Press, Brandon Amos, Haoyu Zhao, Yikai Wu, Samuel K. Ainsworth, Dominik Krupke, Patrick Kidger, Touqir Sajed, Bartolomeo Stellato, Jisun Park, Nathanael Bosch, Eli Meril, Albert Steppi, Arman Zharmagambetov, Fangzhao Zhang, David Perez-Pineiro, Alberto Mercurio, Ni Zhan, Talor Abramovich, Kilian Lieret, Hanlin Zhang, Shirley Huang, Matthias Bethge, Ofir Press.
+- **Version:** `ARG BENCHMARK_VERSION=dff9914c10800c7a031c9e8c3d4d1c8cd1b38906` (set in the Dockerfile, also `LABEL eval.benchmark.data_revision="${BENCHMARK_VERSION}"`); `rev=dff9914c10800c7a031c9e8c3d4d1c8cd1b38906` (set in `solution.sh`).
+- **License:** Code: MIT; full text in `LICENSE`.
+- **Changes:** `AlgoTuner/` and `AlgoTuneTasks/` are copied unchanged to `/tests/upstream` (root and grader only); the rest of the tree, including `results/` and `reports/`, is not kept (`solution.sh` fetches `results/` at oracle time). `build-tasks.py` writes the 154 tasks named in `reports/generation.json`, sorted by name, each with upstream's problem size `n` and a prompt in the shape of Harbor's adapter: the package list, the `Solver` instructions, the task's `description.txt`, and its `solve` and `is_solution` source, all unchanged. The test problems are regenerated at grading by upstream's own loader (size `n`, seeds from 142) rather than downloaded. Upstream's `requirements.txt` is installed minus its LLM clients and CUDA wheels, with CPU torch and `pot==0.9.7.post1` in place of `pot==1.0.0`. The reward is 1 − 1/score of upstream's score.

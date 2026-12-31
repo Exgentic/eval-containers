@@ -29,6 +29,11 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 # pot 1.0.0, which PyPI does not have: its newest, 0.9.7.post1, is what Harbor gets.
 ARG BENCHMARK_VERSION=dff9914c10800c7a031c9e8c3d4d1c8cd1b38906
 LABEL eval.benchmark.data_revision="${BENCHMARK_VERSION}"
+
+# The license and attribution of the data this image carries
+# (benchmarks/RULES.md 30b), root-only: the agent needs neither (rule 5).
+COPY --chmod=0600 LICENSE ATTRIBUTION.md /licenses/
+
 RUN curl -sfL "https://github.com/oripress/AlgoTune/archive/${BENCHMARK_VERSION}.tar.gz" | tar xz -C /tmp \
  && mv "/tmp/AlgoTune-${BENCHMARK_VERSION}" /tmp/at \
  && grep -vE '^(nvidia-|triton|torch==|litellm|openai|google-)' /tmp/at/requirements.txt \

@@ -8,9 +8,11 @@
 # Nothing of the desktop is rebuilt here — its apps, their versions and their
 # settings are the ones upstream installed. What is added is what a VM has and
 # a container does not: a display, and something to start the session.
+ARG VM_REVISION=a5d9c3eaae98eebf6e3a0beb84e7e47cf72ae133
+
 FROM ubuntu:24.04 AS disk
 
-ARG VM_REVISION=a5d9c3eaae98eebf6e3a0beb84e7e47cf72ae133
+ARG VM_REVISION
 
 # guestfish reads the disk with the kernel's own ext4 driver, in an appliance
 # that needs a kernel image to boot.
@@ -41,7 +43,13 @@ FROM scratch
 # Upstream publishes this disk for x86_64 only.
 LABEL eval.platforms="linux/amd64"
 
+# The disk is OSWorld's: its revision, license and attribution travel with it
+# (benchmarks/RULES.md 30b), root-only as in the benchmark images.
+ARG VM_REVISION
+LABEL eval.benchmark.data_revision="${VM_REVISION}"
+
 COPY --from=disk /rootfs/ /
+COPY --chmod=0600 LICENSE ATTRIBUTION.md /licenses/
 
 # The VM's display is its virtual graphics card. The stand-in is X's dummy
 # driver, configured as upstream documents for a headless machine.

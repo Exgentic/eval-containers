@@ -59,6 +59,10 @@ LABEL eval.benchmark.harbor_impl="https://github.com/laude-institute/harbor-data
 LABEL eval.benchmark.inspect_impl="https://github.com/UKGovernmentBEIS/inspect_evals/tree/main/src/inspect_evals/bfcl"
 LABEL eval.benchmark.paper="https://arxiv.org/abs/2406.06840"
 
+# The license and attribution of the data this image carries
+# (benchmarks/RULES.md 30b), root-only: the agent needs neither (rule 5).
+COPY --chmod=0600 LICENSE ATTRIBUTION.md /licenses/
+
 # ── apt: git + jq (network-resilient, mirrors benchmark-base-external) ────
 RUN set -e; ok=0; \
     for i in 1 2 3 4 5; do \

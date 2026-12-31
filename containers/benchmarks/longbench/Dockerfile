@@ -109,6 +109,10 @@ LABEL eval.benchmark.data_revision="5e628be450b7e67fb7ae6e201bd6d8f7056f7672"
 LABEL eval.benchmark.url="https://huggingface.co/datasets/THUDM/LongBench"
 LABEL eval.benchmark.paper="https://arxiv.org/abs/2308.14508"
 
+# The license and attribution of the data this image carries
+# (benchmarks/RULES.md 30b), root-only: the agent needs neither (rule 5).
+COPY --chmod=0600 LICENSE ATTRIBUTION.md /licenses/
+
 COPY --from=data /tasks /tasks
 ENV EVAL_BENCHMARK=longbench
 

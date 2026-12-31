@@ -49,6 +49,11 @@ LABEL eval.benchmark.url="https://huggingface.co/datasets/alex-remedios/swe-chat
 LABEL eval.benchmark.upstream="https://huggingface.co/datasets/SALT-NLP/SWE-chat"
 COPY --from=data /tasks /tasks
 RUN chmod 600 /tasks/all.jsonl
+
+# The license and attribution of the data this image carries
+# (benchmarks/RULES.md 30b), root-only: the agent needs neither (rule 5).
+COPY --chmod=0600 LICENSE ATTRIBUTION.md /licenses/
+
 ENV EVAL_BENCHMARK=swechat
 # The agent runs with its harness's own monitor on (agents rule 10a); the shim
 # stands in for the model (rule 5a). Both are this benchmark's definition.

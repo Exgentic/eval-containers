@@ -24,6 +24,10 @@ LABEL eval.benchmark.harbor_impl="https://github.com/laude-institute/harbor-data
 # the build pod partway through (`--builder oc`).
 LABEL eval.build.storage="40Gi"
 
+# The license and attribution of the data this image carries
+# (benchmarks/RULES.md 30b), root-only: the agent needs neither (rule 5).
+COPY --chmod=0600 LICENSE ATTRIBUTION.md /licenses/
+
 ENV DEBIAN_FRONTEND=noninteractive
 
 # --- Language toolchains ---

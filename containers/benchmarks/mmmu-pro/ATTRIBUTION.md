@@ -1,0 +1,9 @@
+# Attribution
+
+This image contains the 1,730 test questions of the standard setting (10-option and 4-option configs) with their images from MMMU-Pro, and a harness (`core/mmmu-pro-harness`) reproducing its prompts and answer parser.
+
+- **Source:** https://huggingface.co/datasets/MMMU/MMMU_Pro (dataset, configs `standard (10 options)` and `standard (4 options)`); https://github.com/MMMU-Benchmark/MMMU/tree/main/mmmu-pro (code); https://arxiv.org/abs/2409.02813 (paper); https://mmmu-benchmark.github.io (leaderboard).
+- **Authors:** Xiang Yue, Tianyu Zheng, Yuansheng Ni, Yubo Wang, Kai Zhang, Shengbang Tong, Yuxuan Sun, Botao Yu, Ge Zhang, Huan Sun, Yu Su, Wenhu Chen, Graham Neubig (MMMU-Benchmark).
+- **Version:** dataset `ARG BENCHMARK_VERSION=0d7426df4ccb3d8704a992fe6850abee7c262127` (Hugging Face revision of MMMU/MMMU_Pro), set in the Dockerfile; harness protocol from MMMU-Benchmark/MMMU commit `b26bdefc7e5e007962fde8f93b2bb53c99c8d13d`, named in `core/mmmu-pro-harness/run_mmmu_pro.py`.
+- **License:** Dataset: Apache-2.0; code: Apache-2.0; full text in `LICENSE`.
+- **Changes:** The two test parquet shards of `standard (10 options)` and of `standard (4 options)` are read, and the two configs, which hold the same questions in the same order, are joined into one row per question in `/tasks/all.jsonl`: `id`, `subject`, `question`, the 10 `options` and `answer`, and the 4-option `options_4` and `answer_4`; `explanation`, `img_type` and `topic_difficulty` are dropped. Each `image_1`–`image_7` is written byte-for-byte to `/tasks/images/<task>_<n>.png` (JPEGs keep their bytes under the `.png` name). The text of the questions, options and answers is unchanged. The harness rebuilds upstream's prompt and parser; it differs from upstream in seeding the no-answer random guess per question, scoring a failed request 0, sending no system message, and sending each image with its real media type.

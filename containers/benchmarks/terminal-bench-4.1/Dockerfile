@@ -36,6 +36,11 @@ LABEL eval.benchmark.released="true"
 ARG EVAL_TASK_ID
 ARG TBENCH_REF
 LABEL eval.benchmark.data_revision="${TBENCH_REF}"
+
+# The license and attribution of the data this image carries
+# (benchmarks/RULES.md 30b), root-only: the agent needs neither (rule 5).
+COPY --chmod=0600 LICENSE ATTRIBUTION.md /licenses/
+
 ENV EVAL_BENCHMARK=tbench \
     EVAL_TASK_ID=${EVAL_TASK_ID} \
     TBENCH_TASK=${EVAL_TASK_ID} \

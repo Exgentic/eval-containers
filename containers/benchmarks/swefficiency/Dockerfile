@@ -38,6 +38,11 @@ RUN curl -sfL "https://github.com/swefficiency/swefficiency/archive/${HARNESS_RE
 # agent prompt.
 ARG BENCHMARK_VERSION=7fbfe6c2f1f409afb17acc4c3f737991ec6e1c27
 LABEL eval.benchmark.data_revision="${BENCHMARK_VERSION}"
+
+# The license and attribution of the data this image carries
+# (benchmarks/RULES.md 30b), root-only: the agent needs neither (rule 5).
+COPY --chmod=0600 LICENSE ATTRIBUTION.md /licenses/
+
 COPY build-task.py /tmp/build-task.py
 RUN PYTHONPATH=/tests/deps /opt/miniconda3/bin/python /tmp/build-task.py \
       "${EVAL_TASK_ID}" "${BENCHMARK_VERSION}" "${HARNESS_REVISION}" \
