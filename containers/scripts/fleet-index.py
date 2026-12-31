@@ -46,6 +46,7 @@ import base64
 import json
 import os
 import re
+import shlex
 import subprocess
 import sys
 import urllib.error
@@ -138,6 +139,29 @@ def native(name: str) -> bool:
         return False
 
 
+# A reference Docker substitutes at build time: `$NAME` or `${...}`.
+VARIABLE = re.compile(r"\$[{A-Za-z_]")
+
+
+def _instructions(lines: list[str]) -> list[str]:
+    """The Dockerfile's instructions, each on one line, as Docker reads them: a line
+    ending in `\\` goes on with the next (one ending in `\\\\`, an escaped backslash,
+    does not), and a comment or a blank line in between is no part of it. Comments
+    themselves are left out."""
+    out: list[str] = []
+    held = ""
+    for line in lines:
+        body = line.rstrip()
+        if body.lstrip().startswith("#") or (held and not body):
+            continue
+        if body.endswith("\\") and not body.endswith("\\\\"):
+            held += body[:-1]
+            continue
+        out.append((held + body).strip())
+        held = ""
+    return [*out, held.strip()] if held else out
+
+
 def labels(kind: str, name: str) -> dict[str, str]:
     """The component's `eval.*` labels, off its Dockerfile.
 
@@ -154,22 +178,26 @@ def labels(kind: str, name: str) -> dict[str, str]:
             lines = f.readlines()
     except OSError:
         return out
-    for line in lines:
+    for line in _instructions(lines):
         # On a LABEL line, so a comment or a RUN echo cannot invent one.
-        rest = line.lstrip()
-        if not rest.startswith("LABEL "):
+        if not line.startswith("LABEL "):
             continue
-        key, sep, value = rest[len("LABEL ") :].strip().partition('="')
-        # A value the Dockerfile interpolates at build time (`${AGENT_VERSION}`)
-        # is a placeholder here, not a fact worth filtering on.
-        if (
-            not sep
-            or not value.endswith('"')
-            or not key.startswith("eval.")
-            or "${" in value
-        ):
+        # Every pair on it, quoted as Docker quotes it: `LABEL a="x" b="y"` declares
+        # both, and an escaped quote does not end a value.
+        try:
+            words = shlex.split(line[len("LABEL ") :])
+        except ValueError:  # an unclosed quote
             continue
-        out[key] = value[:-1]
+        if words and "=" not in words[0]:
+            # The legacy `LABEL key value`: one label, the rest of the line its value.
+            words = [words[0] + "=" + " ".join(words[1:])]
+        for word in words:
+            key, sep, value = word.partition("=")
+            # A value the Dockerfile interpolates at build time (`${AGENT_VERSION}`,
+            # `$CPU`) is a placeholder here, not a fact worth filtering on. A `$`
+            # naming no variable (`$/task`) is Docker's literal text.
+            if sep and key.startswith("eval.") and not VARIABLE.search(value):
+                out[key] = value
     return dict(sorted(out.items()))
 
 
