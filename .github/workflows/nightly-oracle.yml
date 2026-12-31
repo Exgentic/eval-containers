@@ -11,6 +11,10 @@ name: Nightly oracle gate
 # across a parallel shard matrix; each shard bakes the core bases once, then
 # `--local`-builds and grades its round-robin slice.
 #
+# A repository whose benchmarks are built outside this one (benchmarks/RULES.md
+# 30a) calls this for one of them instead: every task of it, four a shard,
+# against its published :latest unless `local`, each check bounded.
+#
 # Why CI and not a dev laptop: ubuntu-latest is native x86_64, so the linux/amd64
 # images build without QEMU — the emulation that segfaults pyarrow on arm64 dev
 # hosts. HF_TOKEN (repo secret) covers dataset builds. Mirrors nightly-replay.yml.
@@ -29,13 +33,28 @@ on:
           "humaneval") for a quick check. Empty = the full suite, sharded.
         required: false
         default: ''
+  workflow_call:
+    inputs:
+      benchmark:
+        description: "The caller's benchmark (its benchmarks/<name>, shared-env) whose every task to check"
+        type: string
+        required: true
+      code_ref:
+        description: "Full SHA of the commit on this repository's main whose oracle runs, as release-images.yml's code_ref"
+        type: string
+        required: true
+      local:
+        description: "Build the image from the caller's commit (`oracle --local`) instead of checking its published :latest"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
   packages: read # pull GHCR-hosted upstream base images without anonymous rate limits
 
 concurrency:
-  group: nightly-oracle-${{ github.ref }}
+  # A caller's runs, one lane per benchmark: a release checks each it republished.
+  group: nightly-oracle-${{ github.ref }}-${{ inputs.benchmark }}
   cancel-in-progress: true
 
 defaults:
@@ -43,23 +62,72 @@ defaults:
     shell: bash # explicit `bash` => `-eo pipefail`
 
 jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      shards: ${{ steps.p.outputs.shards }}
+    steps:
+      # A caller runs a commit on this repository's main: its token reads the
+      # caller's gold solutions and private images, so a branch, a pull request's
+      # head or a fork's commit must not run with it. Checked here, in the
+      # workflow file, as release-images.yml's `code` job does.
+      - if: github.repository != 'Exgentic/eval-containers'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REF: ${{ inputs.code_ref }}
+        run: |
+          [[ "$REF" =~ ^[0-9a-f]{40}$ ]] \
+            || { echo "::error::code_ref must be the full SHA of a commit on Exgentic/eval-containers main, not '${REF}'"; exit 1; }
+          status=$(gh api "repos/Exgentic/eval-containers/compare/main...${REF}?per_page=1" --jq .status) || status=unreadable
+          case $status in
+            behind|identical) echo "code_ref ${REF} is on Exgentic/eval-containers main" ;;
+            *) echo "::error::code_ref ${REF} is not on Exgentic/eval-containers main (${status})"; exit 1 ;;
+          esac
+      - if: inputs.benchmark != ''
+        uses: actions/checkout@v7.0.1
+      - id: p
+        env:
+          B: ${{ inputs.benchmark }}
+        run: |
+          if [ -z "$B" ]; then
+            # The nightly's shards. ORACLE_SHARDS is derived from strategy.job-total
+            # (= this count), so edit only this number.
+            n=16
+          else
+            f=benchmarks/$B/Dockerfile
+            [[ "$B" =~ ^[a-z0-9][a-z0-9-]*$ ]] && [ -f "$f" ] \
+              || { echo "::error::there is no benchmark '$B' under benchmarks/"; exit 1; }
+            tasks=$(sed -nE 's/^[[:space:]]*LABEL .*eval\.benchmark\.tasks="([1-9][0-9]*)".*/\1/p' "$f" | head -1)
+            [ -n "$tasks" ] || { echo "::error::$f has no eval.benchmark.tasks label"; exit 1; }
+            # Four checks of at most ORACLE_TIMEOUT fit the job's timeout, and each
+            # shard pulls the image once.
+            n=$(( (tasks + 3) / 4 ))
+          fi
+          echo "shards=$(jq -cn --argjson n "$n" '[range($n)]')" >> "$GITHUB_OUTPUT"
+
   oracle:
+    needs: plan
     name: shard ${{ matrix.shard }}
     runs-on: ubuntu-latest
     timeout-minutes: 90
     strategy:
       fail-fast: false # one shard's failure must not cancel the others
       matrix:
-        # N-way shard of the oracle checks. ORACLE_SHARDS is derived from
-        # strategy.job-total (= this list's length), so edit only this list.
-        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
+        shard: ${{ fromJSON(needs.plan.outputs.shards) }}
     steps:
       - uses: actions/checkout@v7.0.1
+        with:
+          repository: Exgentic/eval-containers
+          ref: ${{ github.repository == 'Exgentic/eval-containers' && github.sha || inputs.code_ref }}
+      - uses: ./.github/actions/overlay
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable
 
+      # A called run reads the caller's Actions cache, which the caller's own jobs
+      # can write: the binary that runs with the token would come from it.
       - name: Cache cargo
+        if: github.repository == 'Exgentic/eval-containers'
         uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
         with:
           shared-key: oracle # all shards share one cache (same Cargo.lock)
@@ -78,9 +146,14 @@ jobs:
       - name: Run oracle shard
         env:
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
-          ORACLE_ONLY: ${{ github.event.inputs.only }}
+          ORACLE_ONLY: ${{ inputs.only }}
           ORACLE_SHARD: ${{ matrix.shard }}
           ORACLE_SHARDS: ${{ strategy.job-total }} # = matrix length; no hand-maintained coupling
+          ORACLE_BENCHMARK: ${{ inputs.benchmark }}
+          ORACLE_PUBLISHED: ${{ inputs.benchmark != '' && !inputs.local && '1' || '' }}
+          # A task's gold and no-op runs, which the CLI does not bound; a grader
+          # that runs a test suite takes minutes a check.
+          ORACLE_TIMEOUT: ${{ inputs.benchmark != '' && '20m' || '' }}
         run: |
           # The single benchmarks_are_oracle_solvable test bakes the core bases,
           # then `--local`-builds + grades its ORACLE_SHARD slice of the checks
