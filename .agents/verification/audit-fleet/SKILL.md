@@ -3,9 +3,9 @@ name: audit-fleet
 description: >-
   Run the whole-repository health audit that a release manager reads before
   cutting a tag — run every mechanical gate, reconcile counts against the README,
-  walk the ten fleet questions (does every benchmark build, does every released
+  walk the eleven fleet questions (does every benchmark build, does every released
   benchmark have a fixture, do the docs match disk, are agent versions pinned, is
-  CI real), and classify a red / yellow / green verdict. Use this for "audit the
+  CI real, does every published image carry its benchmark's license), and classify a red / yellow / green verdict. Use this for "audit the
   fleet", "is the repo release-ready", a quarterly health check, or as step 25 of
   the `verify` release walk. This is the whole-repo cross-cutting pass; for a
   single Dockerfile use audit-dockerfile, for a single trajectory use
@@ -24,13 +24,13 @@ a pitch, or quarterly. It identifies gaps, regressions, and drift across the
 whole repo rather than inside a single file.
 
 The audit is the procedural layer over the `fleet` aggregator. It is
-toolchain-agnostic: the mechanical gates are `cargo test`, and the ten questions
+toolchain-agnostic: the mechanical gates are `cargo test`, and the eleven questions
 are a checklist any reviewer — human, AI assistant, or script — can walk. The
 output format is fixed so reports diff across time.
 
 The full red / yellow / green signal catalog and the three-layer checking model
 are bulky reference material; they live in `references/checklist.md` beside this
-skill. Read it before walking the ten questions.
+skill. Read it before walking the eleven questions.
 
 ## Rules this skill serves
 
@@ -76,7 +76,7 @@ and the current RULES.
    - `ls tests/run/replay/fixtures/*.traces.jsonl | wc -l` vs how many
      benchmarks have fixtures.
 
-3. **Walk the ten fleet questions**, each yes / no / n.a. with a one-line
+3. **Walk the eleven fleet questions**, each yes / no / n.a. with a one-line
    reason. WHY: these are the cross-cutting drift questions no per-file check can
    see.
 
@@ -92,10 +92,11 @@ and the current RULES.
    | 8 | Is every published `eval-*` version tag in sync — no benchmark at eval-v2 while shared compose is still eval-v1? |
    | 9 | Do the RULES principles (esp. 9, 10, 11) hold across every benchmark and agent, or has anything drifted? |
    | 10 | Does the CI release workflow reflect reality — has it run recently, is the registry actually populated, does the README Quick Start work from scratch on a clean machine? |
+   | 11 | Does every published image that carries a benchmark's data hold `/licenses/LICENSE` and an `ATTRIBUTION.md` whose source, authors, version and changes are still true of what the image builds? (see `benchmarks/RULES.md` 30b) |
 
 4. **Classify the verdict.** WHY: the classification fixes which gaps block a
    release and which merely document it.
-   - Any **no** on questions 1–5 or 9 is **red** (do not ship).
+   - Any **no** on questions 1–5, 9 or 11 is **red** (do not ship).
    - Any **no** on questions 6–8 is **yellow** (ship with the gap documented).
    - Question 10 is informational but **mandatory** before shipping.
    - Honour the known-broken manifests: a build failure inside

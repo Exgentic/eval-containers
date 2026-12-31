@@ -68,7 +68,7 @@ For each Dockerfile under `benchmarks/*/` or `agents/*/`:
    | 2 | Are comments sufficient — could a new maintainer understand WHY each layer exists? |
    | 3 | Is there dead code (unused ARGs, dangling COPY destinations, commented-out blocks)? |
    | 4 | Does the image include anything the runtime does not need (build toolchains, docs, sample data)? |
-   | 5 | Does the label set correctly describe the image content? (agent version matches the install command, dataset revision matches the fetch URL, etc.) |
+   | 5 | Do the label set and, for an image that carries a benchmark's data, its `ATTRIBUTION.md` correctly describe the image content? (agent version matches the install command, dataset revision matches the fetch URL, the attribution's version and changes match what is built — `benchmarks/RULES.md` 30b, etc.) |
    | 6 | Is the entrypoint sane — reads the right env vars, handles missing defaults, exits cleanly? |
    | 7 | Any subtle smells a reviewer would flag but the rules did not catch? |
 

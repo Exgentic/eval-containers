@@ -42,7 +42,7 @@ skills: the procedural audits in steps 23–25 are the `audit-dockerfile`,
   this walk runs mechanical gates first and only spends judgment where rules
   cannot reach.
 - `tests/static/RULES.md:1-7` — the fast offline gates in
-  steps 4–10.
+  steps 4–10a.
 - `tests/build/RULES.md:3-6` — core-first build order, per-task
   skips, and known-broken diffing in steps 11–14.
 - `tests/run/replay/RULES.md:7,10` — broken-fixture handling and
@@ -72,7 +72,7 @@ is shipping now, and a dirty tree makes the verdict irreproducible.
 3. **Read the release notes draft** (`CHANGELOG.md`) so you know
    the user-visible surface you are signing off.
 
-### Phase 2 — Sanity gates (steps 4–10, fast, offline)
+### Phase 2 — Sanity gates (steps 4–10a, fast, offline)
 
 WHY: these are the cheap mechanical gates (`tests/static/RULES.md`)
 that must pass in seconds before any slow work; they gate every PR, not just
@@ -91,6 +91,13 @@ releases.
    every fixture green.
 10. **Count reconciliation:** `cargo test --test check counts`. Pass =
     benchmark / agent / model counts match README claims.
+10a. **License + attribution:** `cargo test --test check license`. Pass = every
+    benchmark on `containers/PUBLIC_BENCHMARKS`, and every core base that pins
+    a benchmark's data, has a `LICENSE` and an `ATTRIBUTION.md` (source,
+    authors, version, license, changes) whose Version names the default pinned
+    revision, and that its final stage copies both to `/licenses/`
+    (`.agents/benchmarks/RULES.md:30b`). The License line's content is
+    reviewed, not checked.
 
 ### Phase 3 — Build sweep (steps 11–14, slow)
 
@@ -159,8 +166,8 @@ shape so findings diff cleanly across releases.
 24. **Walk new or changed fixtures** — run the `audit-trajectory` skill (5 task
     + 5 run questions per fixture) over each new/changed
     `*.traces.jsonl`. Output: a written verdict per fixture.
-25. **Walk the fleet** — run the `audit-fleet` skill (the 10 release questions,
-    whole repo). Output: 10 answers and a red / yellow / green verdict.
+25. **Walk the fleet** — run the `audit-fleet` skill (the 11 release questions,
+    whole repo). Output: 11 answers and a red / yellow / green verdict.
 26. **Agent roster still representative** — eyeball `agents/` against the current
     state of the art. Note any gaps.
 27. **Benchmark set still representative** — eyeball `benchmarks/` against recent
@@ -224,6 +231,11 @@ verification record (`tests/run/fleet/RULES.md:8`).
     expected tag exists **and** reads `fresh` (its recorded `eval.input-hash`
     matches the repo at the tag — carried-forward digests included;
     `.agents/delivery/RULES.md` rules 12–14).
+40a. **Verify the licenses shipped** — for one benchmark image and one
+    `evals/` image built on it, `docker run --rm --entrypoint cat <image>
+    /licenses/ATTRIBUTION.md` (as root, the default). Pass = it prints the
+    attribution, and `/licenses/LICENSE` exists
+    (`.agents/benchmarks/RULES.md:30b`).
 41. **Verify signatures / attestations** — `cosign verify ghcr.io/exgentic/<image>:eval-vX.Y.Z`.
 42. **Smoke test one image from a clean machine** — pull + run from a different
     host. Pass = end-to-end works from nothing.
@@ -249,7 +261,7 @@ the next diff.
 - **Procedural audit (human or sub-agent):** steps 23–25 via the audit skills.
 - **Human only:** steps 1–3, 17, 26–29, 32–34, 36–46.
 
-Frequency: steps 4–10 run every commit; add 11–14 every PR; **all 46** every
+Frequency: steps 4–10a run every commit; add 11–14 every PR; **all 46** every
 release; steps 18–20 and 23–29 also run on quarterly drift sweeps.
 
 ## When to run
