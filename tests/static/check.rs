@@ -6384,3 +6384,113 @@ fn a_grading_limit_leaves_room_before_the_pod_deadline() {
         "no benchmark sets VERIFIER_TIMEOUT — deepswe did"
     );
 }
+
+/// A repository whose benchmarks are built outside this one checks every task of
+/// one through nightly-oracle.yml, and its plan bounds each check: 20 minutes,
+/// plus twice the benchmark's declared `eval.benchmark.deadline_grace`
+/// (benchmarks/RULES.md 24n), the time a run may take past its agent's timeout,
+/// since a check grades twice. The label is read as Docker reads it. A shard holds
+/// as many checks as fit in a job's 360 minutes, six at most, and its job has
+/// their bounds plus the harness build. The nightly's own plan is unchanged.
+#[test]
+fn a_called_oracle_bounds_each_check_by_the_declared_grace() {
+    let wf = fs::read_to_string(repo_root().join(".github/workflows/nightly-oracle.yml"))
+        .expect("read .github/workflows/nightly-oracle.yml");
+    for wired in [
+        "timeout-minutes: ${{ fromJSON(needs.plan.outputs.job_minutes) }}",
+        "ORACLE_TIMEOUT: ${{ needs.plan.outputs.timeout }}",
+    ] {
+        assert!(wf.contains(wired), "the oracle job must take `{wired}`");
+    }
+    // The plan step's script: the lines under its `run: |`.
+    let script: String = wf
+        .split("\n      - id: p\n")
+        .nth(1)
+        .expect("nightly-oracle.yml has no `p` step")
+        .lines()
+        .skip_while(|l| l.trim() != "run: |")
+        .skip(1)
+        .take_while(|l| l.is_empty() || l.starts_with("          "))
+        .map(|l| format!("{l}\n"))
+        .collect();
+    let calls = std::sync::atomic::AtomicUsize::new(0);
+    // (shards, ORACLE_TIMEOUT, the job's timeout-minutes, its log) for benchmark
+    // `b`, whose Dockerfile holds `labels`; None when the plan refuses it.
+    let run = |b: &str, labels: &str| -> Option<(usize, String, String, String)> {
+        let call = calls.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let tmp = std::env::temp_dir().join(format!("oracle-plan-{}-{call}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp); // a reused pid's leftovers
+        fs::create_dir_all(tmp.join("benchmarks/x")).unwrap();
+        fs::write(
+            tmp.join("benchmarks/x/Dockerfile"),
+            format!("FROM scratch\n{labels}"),
+        )
+        .unwrap();
+        let out = std::process::Command::new("bash")
+            .args(["-eo", "pipefail", "-c", &script])
+            .current_dir(&tmp)
+            .env("B", b)
+            .env("GITHUB_OUTPUT", tmp.join("outputs"))
+            .output()
+            .expect("run bash");
+        let outputs = fs::read_to_string(tmp.join("outputs")).unwrap_or_default();
+        let _ = fs::remove_dir_all(&tmp);
+        if !out.status.success() {
+            return None;
+        }
+        let get = |k: &str| {
+            outputs
+                .lines()
+                .find_map(|l| l.strip_prefix(&format!("{k}=")))
+                .unwrap_or_default()
+                .to_string()
+        };
+        let shards: Vec<serde_json::Value> = serde_json::from_str(&get("shards"))
+            .unwrap_or_else(|e| panic!("shards={:?}: {e} (is jq on PATH?)", get("shards")));
+        let log = String::from_utf8_lossy(&out.stdout).into_owned();
+        Some((shards.len(), get("timeout"), get("job_minutes"), log))
+    };
+    let plan = |b: &str, labels: &str| run(b, labels).map(|(n, t, m, _)| (n, t, m));
+    let tasks = "LABEL eval.benchmark.tasks=\"51\"\n";
+    let grace = |g: &str| format!("{tasks}LABEL eval.benchmark.deadline_grace=\"{g}\"\n");
+    let want = |n: usize, t: &str, m: &str| Some((n, t.to_string(), m.to_string()));
+
+    // The nightly: its own 16 shards, its checks unbounded, under 90 minutes.
+    assert_eq!(plan("", tasks), want(16, "", "90"));
+    // A benchmark that declares nothing, or a value Docker fills in at build: 20
+    // minutes a check, six a shard.
+    assert_eq!(plan("x", tasks), want(9, "20m", "130"));
+    assert_eq!(plan("x", &grace("${GRACE}")), want(9, "20m", "130"));
+    // A literal that is not whole seconds above zero breaks rule 24o: it adds
+    // nothing, and the plan warns.
+    for bad in ["0", "1h", "-5", "0600"] {
+        let (n, t, m, log) = run("x", &grace(bad)).expect("the plan runs");
+        assert_eq!(Some((n, t, m)), want(9, "20m", "130"), "{bad}");
+        assert!(log.contains("::warning::"), "{bad}: no warning in {log:?}");
+    }
+    // Two grades of 3900 s each and the 20 minutes: two checks a shard.
+    let slow = want(26, "150m", "310");
+    assert_eq!(plan("x", &grace("3900")), slow);
+    // Docker's other spellings of the same label.
+    for form in [
+        "LABEL eval.benchmark.tasks=\"51\" eval.benchmark.deadline_grace=3900\n",
+        "LABEL eval.benchmark.tasks=\"51\" eval.benchmark.deadline_grace='3900'\n",
+        "LABEL eval.benchmark.tasks=\"51\" \\\n    eval.benchmark.deadline_grace=\"3900\" \\\n    eval.x=y\n",
+        "LABEL eval.benchmark.tasks=\"51\" \\\n# a comment\n\n    eval.benchmark.deadline_grace=\"3900\"\n",
+    ] {
+        assert_eq!(plan("x", form), slow, "{form}");
+    }
+    // Docker keeps a key's last value; a comment is no label.
+    let twice = format!(
+        "{}LABEL eval.benchmark.deadline_grace=\"60\"\n# LABEL eval.benchmark.deadline_grace=\"3900\"\n",
+        grace("3900")
+    );
+    assert_eq!(plan("x", &twice), want(9, "22m", "142"));
+    // Past what a job can run, a check has all a job leaves it, alone in its shard.
+    for huge in ["10000", "99999999999999999999999"] {
+        assert_eq!(plan("x", &grace(huge)), want(51, "350m", "360"), "{huge}");
+    }
+    // More shards than a matrix runs is refused, not cut to shorter checks.
+    let many = "LABEL eval.benchmark.tasks=\"300\" eval.benchmark.deadline_grace=\"5000\"\n";
+    assert_eq!(plan("x", many), None);
+}

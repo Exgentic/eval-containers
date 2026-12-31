@@ -26,8 +26,9 @@ A repository whose benchmarks are built outside this one
 ([benchmarks/RULES.md](../../../.agents/benchmarks/RULES.md) 30a) checks every
 task of one of them by calling `.github/workflows/nightly-oracle.yml` with
 `benchmark` and `code_ref`, against its published `:latest`, or with `local` a
-build of the caller's commit. Each check there has 20 minutes, and the first
-past them ends its shard.
+build of the caller's commit. Each check there has 20 minutes, plus twice the
+benchmark's `eval.benchmark.deadline_grace` when it declares one, since a check
+grades twice; the first past its bound ends its shard.
 
 ## The gold solution is supplied by the harness — never in the image
 
