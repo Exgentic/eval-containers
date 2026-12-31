@@ -164,41 +164,27 @@ const SPECIAL: &[(&str, &str)] = &[
     ("lakeqa", "0"),
 ];
 
-fn oracle(args: &[&str]) -> bool {
-    Command::new("cargo")
+/// One check: `Some(passed)`, or `None` when it had no result within `timeout`
+/// (a timeout(1) duration; its exit 124).
+fn oracle(args: &[&str], timeout: Option<&str>) -> Option<bool> {
+    let mut cmd = Command::new(if timeout.is_some() {
+        "timeout"
+    } else {
+        "cargo"
+    });
+    if let Some(t) = timeout {
+        cmd.args([t, "cargo"]);
+    }
+    let status = cmd
         .args(["run", "--quiet", "--", "oracle"])
         .args(args)
         .status()
-        .expect("run eval-containers oracle")
-        .success()
+        .expect("run eval-containers oracle");
+    (timeout.is_none() || status.code() != Some(124)).then(|| status.success())
 }
 
-#[tokio::test]
-#[ignore]
-async fn benchmarks_are_oracle_solvable() {
-    // Bake the bases `oracle --local` builds each benchmark on (empty registry /
-    // fresh runner); a warm cache makes this a fast hit. oracle runs the grader
-    // against the gold/no-op solution — no agent, no model, no boot — so it needs
-    // only the benchmark-build bases, not the runtime images or llm-bridge.
-    common::bake_targets(&[
-        "entrypoint",
-        "test-exact-match",
-        "benchmark-base-hf",
-        "benchmark-base-github",
-        "benchmark-base-external",
-    ])
-    .await;
-
-    // Collect every oracle check as (label, argv) up front so the heavy part —
-    // each check `--local`-builds the benchmark image — can be fanned across a
-    // matrix. ORACLE_SHARDS = matrix size, ORACLE_SHARD = this job's index; each
-    // job runs the round-robin slice `i % SHARDS == SHARD`. ORACLE_ONLY is a
-    // comma/space-separated list of substrings and narrows to labels matching
-    // ANY of them (the per-PR affected gate passes the changed benchmarks); a
-    // list that matches nothing is a hard error, never a green no-op — a
-    // machine-generated filter must not pass vacuously. All three unset
-    // (the default) => SHARDS=1, SHARD=0, no filter => every check runs, so a
-    // plain `cargo test --test oracle -- --ignored` is unchanged.
+/// The suite's own coverage: every auto-covered exact-match benchmark, then SPECIAL.
+fn coverage() -> Vec<(String, Vec<String>)> {
     let mut checks: Vec<(String, Vec<String>)> = Vec::new();
 
     // Auto-cover every exact-match, shared-env benchmark: the default gold
@@ -219,7 +205,7 @@ async fn benchmarks_are_oracle_solvable() {
         {
             continue; // custom grader / per-task / has its own solution → SPECIAL
         }
-        checks.push((name.clone(), vec![name, "--local".to_string()]));
+        checks.push((name.clone(), vec![name]));
     }
 
     // Per-task / custom-solution benchmarks.
@@ -230,12 +216,83 @@ async fn benchmarks_are_oracle_solvable() {
                 (*bench).to_string(),
                 "--task-id".to_string(),
                 (*task).to_string(),
-                "--local".to_string(),
             ],
         ));
     }
 
     checks.sort();
+    checks
+}
+
+/// Every task of one shared-env benchmark: `0` to its `eval.benchmark.tasks` label.
+fn every_task(bench: &str) -> Vec<(String, Vec<String>)> {
+    let path = test_support::repo_root()
+        .join("containers/benchmarks")
+        .join(bench)
+        .join("Dockerfile");
+    let df = std::fs::read_to_string(&path)
+        .unwrap_or_else(|e| panic!("ORACLE_BENCHMARK={bench}: {}: {e}", path.display()));
+    assert!(
+        !eval_containers::benchmark::is_per_task(&df),
+        "ORACLE_BENCHMARK={bench} is a per-task benchmark: its task ids are not in its Dockerfile"
+    );
+    let tasks = eval_containers::benchmark::tasks(&df).unwrap_or_else(|| {
+        panic!("ORACLE_BENCHMARK={bench}: its Dockerfile has no eval.benchmark.tasks label")
+    });
+    (0..tasks)
+        .map(|t| {
+            (
+                format!("{bench} (task {t})"),
+                vec![bench.to_string(), "--task-id".to_string(), t.to_string()],
+            )
+        })
+        .collect()
+}
+
+#[tokio::test]
+#[ignore]
+async fn benchmarks_are_oracle_solvable() {
+    // ORACLE_PUBLISHED=1 checks the published `:latest` instead of a local build.
+    // Empty is unset, as for every knob here: a workflow sets each, some to "".
+    let published = std::env::var("ORACLE_PUBLISHED").is_ok_and(|v| !v.is_empty());
+    // Bake the bases `oracle --local` builds each benchmark on (empty registry /
+    // fresh runner); a warm cache makes this a fast hit. oracle runs the grader
+    // against the gold/no-op solution — no agent, no model, no boot — so it needs
+    // only the benchmark-build bases, not the runtime images or llm-bridge.
+    if !published {
+        common::bake_targets(&[
+            "entrypoint",
+            "test-exact-match",
+            "benchmark-base-hf",
+            "benchmark-base-github",
+            "benchmark-base-external",
+        ])
+        .await;
+    }
+    // The CLI reads benchmarks from the repository root (bake_targets enters it too).
+    test_support::enter_repo_root();
+
+    // Collect every oracle check as (label, argv) up front so the heavy part —
+    // each check `--local`-builds the benchmark image — can be fanned across a
+    // matrix. ORACLE_SHARDS = matrix size, ORACLE_SHARD = this job's index; each
+    // job runs the round-robin slice `i % SHARDS == SHARD`. ORACLE_ONLY is a
+    // comma/space-separated list of substrings and narrows to labels matching
+    // ANY of them (the per-PR affected gate passes the changed benchmarks); a
+    // list that matches nothing is a hard error, never a green no-op — a
+    // machine-generated filter must not pass vacuously. All three unset
+    // (the default) => SHARDS=1, SHARD=0, no filter => every check runs, so a
+    // plain `cargo test --test oracle -- --ignored` is unchanged.
+    //
+    // ORACLE_BENCHMARK=<name> checks every task of that one shared-env benchmark
+    // instead of the coverage below: how a repository whose benchmarks are built
+    // outside this one (benchmarks/RULES.md 30a) checks its own, through
+    // nightly-oracle.yml. ORACLE_TIMEOUT, a timeout(1) duration, bounds
+    // each check, and the first check past it ends this shard: across one
+    // benchmark's tasks, a hang is most likely the same hang in each one left.
+    let mut checks = match std::env::var("ORACLE_BENCHMARK") {
+        Ok(bench) if !bench.is_empty() => every_task(&bench),
+        _ => coverage(),
+    };
     // ORACLE_LIST=1 prints the coverage this suite has and returns — the
     // per-PR gate asks the harness what it can oracle instead of
     // re-deriving it (per-task benchmarks are covered by one pinned task
@@ -265,15 +322,33 @@ async fn benchmarks_are_oracle_solvable() {
         .and_then(|s| s.parse().ok())
         .unwrap_or(1)
         .max(1);
+    let mine: Vec<_> = checks
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| i % shards == shard)
+        .map(|(_, check)| check)
+        .collect();
+    let timeout = std::env::var("ORACLE_TIMEOUT")
+        .ok()
+        .filter(|t| !t.is_empty());
 
     let mut failures = Vec::new();
-    for (i, (label, argv)) in checks.iter().enumerate() {
-        if i % shards != shard {
-            continue;
+    for (n, (label, argv)) in mine.iter().enumerate() {
+        let mut args: Vec<&str> = argv.iter().map(String::as_str).collect();
+        if !published {
+            args.push("--local");
         }
-        let args: Vec<&str> = argv.iter().map(String::as_str).collect();
-        if !oracle(&args) {
-            failures.push(label.clone());
+        match oracle(&args, timeout.as_deref()) {
+            Some(true) => {}
+            Some(false) => failures.push(label.clone()),
+            None => {
+                let left: Vec<&str> = mine[n + 1..].iter().map(|(l, _)| l.as_str()).collect();
+                failures.push(format!(
+                    "{label}: no result in {}, so not run: {left:?}",
+                    timeout.as_deref().unwrap_or_default()
+                ));
+                break;
+            }
         }
     }
 

@@ -30,6 +30,18 @@ pub fn is_per_task_by_name(name: &str) -> bool {
         .unwrap_or(false)
 }
 
+/// A shared-env benchmark's task count, its `LABEL eval.benchmark.tasks="<n>"`:
+/// its tasks are `0` to `n - 1`. The last `LABEL` line holding it counts, as Docker
+/// keeps a key's last value; `None` unless that value is a positive number.
+pub fn tasks(dockerfile: &str) -> Option<usize> {
+    let last = dockerfile.lines().rev().find_map(|line| {
+        let labels = line.trim_start().strip_prefix("LABEL ")?;
+        let (_, rest) = labels.split_once(r#"eval.benchmark.tasks=""#)?;
+        Some(rest.split_once('"')?.0)
+    })?;
+    last.parse().ok().filter(|&n| n > 0)
+}
+
 /// The one agent a native-harness benchmark pairs with (`containers/agents/native`).
 pub const NATIVE: &str = "native";
 
@@ -92,6 +104,27 @@ mod tests {
         assert!(!is_per_task("ARG EVAL_TASK_ID\nFROM x-${EVAL_TASK_ID}\n"));
         // A comment / RUN echo mentioning the label string must not false-positive.
         assert!(!is_per_task("# eval.benchmark.env=\"per-task\"\nFROM x\n"));
+    }
+
+    #[test]
+    fn tasks_reads_the_label() {
+        assert_eq!(
+            tasks("FROM scratch\nLABEL eval.benchmark.tasks=\"51\"\n"),
+            Some(51)
+        );
+        assert_eq!(
+            tasks("LABEL eval.benchmark.env=\"shared-env\" eval.benchmark.tasks=\"3\"\n"),
+            Some(3)
+        );
+        // Docker keeps a key's last value.
+        assert_eq!(
+            tasks("LABEL eval.benchmark.tasks=\"1\"\nLABEL eval.benchmark.tasks=\"51\"\n"),
+            Some(51)
+        );
+        assert_eq!(tasks("FROM scratch\n"), None);
+        assert_eq!(tasks("LABEL eval.benchmark.tasks=\"0\"\n"), None);
+        assert_eq!(tasks("LABEL eval.benchmark.tasks=\"${N}\"\n"), None);
+        assert_eq!(tasks("# LABEL eval.benchmark.tasks=\"3\"\nFROM x\n"), None);
     }
 
     #[test]
