@@ -253,7 +253,8 @@ fn every_task(bench: &str) -> Vec<(String, Vec<String>)> {
 #[ignore]
 async fn benchmarks_are_oracle_solvable() {
     // ORACLE_PUBLISHED=1 checks the published `:latest` instead of a local build.
-    let published = std::env::var_os("ORACLE_PUBLISHED").is_some();
+    // Empty is unset, as for every knob here: a workflow sets each, some to "".
+    let published = std::env::var("ORACLE_PUBLISHED").is_ok_and(|v| !v.is_empty());
     // Bake the bases `oracle --local` builds each benchmark on (empty registry /
     // fresh runner); a warm cache makes this a fast hit. oracle runs the grader
     // against the gold/no-op solution — no agent, no model, no boot — so it needs
