@@ -106,7 +106,24 @@ var (
 	geminiModel = regexp.MustCompile(`/models/[^:/]+(:|$)`)
 
 	// Credentials never reach a record (rule 9); the agent's are placeholders anyway.
-	secretHeader = map[string]bool{"authorization": true, "x-api-key": true, "x-goog-api-key": true}
+	secretHeader = map[string]bool{"authorization": true, "api-key": true, "x-api-key": true, "x-goog-api-key": true}
+	// The bodies carry credentials too: an agent that runs `env` sends its
+	// environment back in the next request, and the model may repeat it. A
+	// fixture is committed to a public repository, so redact cuts these from
+	// what is recorded (replay rule 4a); the agent and the upstream still get
+	// the exchange untouched. Group 1 is what stays. The value class leaves
+	// code alone (`{token}`, `$KEY`, `os.environ[...]`), since a replayed
+	// response is run again.
+	secretValues = []*regexp.Regexp{
+		// HF_TOKEN=v as `env` or a .env file prints it; "HF_TOKEN": "v" as JSON
+		// or a printed dict has it, escaped or not.
+		regexp.MustCompile(`([A-Z][A-Z0-9_]*(?:_TOKEN|_KEY|_SECRET|PASSWORD)(?:=\\?["']?|\\?["']\s*:\s*\\?["']))[A-Za-z0-9._~+/=-]{8,}`),
+		// Authorization: Bearer v, as a header is printed.
+		regexp.MustCompile(`(?i)((?:authorization|api-key)\\?["']?\s*:\s*\\?["']?(?:bearer\s+|basic\s+)?)[A-Za-z0-9._~+/=-]{8,}`),
+		// A provider's key format, under any name or none. Starts a word, or
+		// follows an escape such as the \n in a JSON string, so `risk-` is no key.
+		regexp.MustCompile(`(^|[^A-Za-z0-9_]|\\[nrt])(?:hf_[A-Za-z0-9]{30,}|sk-[A-Za-z0-9_-]{20,}|gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,}|ya29\.[A-Za-z0-9_-]{20,})`),
+	}
 	// A proxy must not forward these (RFC 7230 6.1).
 	hopByHop = map[string]bool{
 		"connection": true, "keep-alive": true, "proxy-authenticate": true,
@@ -187,6 +204,13 @@ func envInt(k string, d int) int {
 
 func isSecretHeader(lower string) bool {
 	return secretHeader[lower] || apiKeyHeader != "" && strings.EqualFold(lower, apiKeyHeader)
+}
+
+func redact(s string) string {
+	for _, re := range secretValues {
+		s = re.ReplaceAllString(s, "${1}[REDACTED]")
+	}
+	return s
 }
 
 func skipRequestHeader(lower string) bool {
@@ -524,6 +548,7 @@ func clip(b []byte) (string, bool) {
 }
 
 func record(c call) {
+	c.Request, c.Response = redact(c.Request), redact(c.Response)
 	mu.Lock()
 	defer mu.Unlock()
 	// The record lives beside the other model-service output, in a directory the

@@ -1,7 +1,8 @@
 # edge
 
 A tool to record every LLM call your code makes — request, response, and
-timing, verbatim — and optionally pin them all to one model, by running as a
+timing, verbatim but for any credential in them, which is replaced with
+`[REDACTED]` — and optionally pin them all to one model, by running as a
 transparent proxy in front of your model provider. It forwards each call on
 whichever wire (OpenAI/Anthropic/Gemini-shaped) it arrived on and appends
 every exchange to `calls.jsonl`. Full spec:
