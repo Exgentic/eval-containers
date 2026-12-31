@@ -4102,6 +4102,8 @@ fn node_agents_keep_the_benchmarks_node() {
         .lines()
         .find_map(|l| l.trim().strip_prefix("PATH="))
         .and_then(|l| l.split_whitespace().next())
+        // the fixed PATH, less the task image's own directories run-agent appends
+        .map(|l| l.trim_end_matches("${agent_path_extra}"))
         .expect("run-agent sets PATH");
     let base =
         fs::read_to_string(repo_root().join("containers/core/agent-base-node/Dockerfile")).unwrap();
