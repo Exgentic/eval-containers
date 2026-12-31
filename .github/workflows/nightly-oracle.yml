@@ -83,6 +83,12 @@ jobs:
             behind|identical) echo "code_ref ${REF} is on Exgentic/eval-containers main" ;;
             *) echo "::error::code_ref ${REF} is not on Exgentic/eval-containers main (${status})"; exit 1 ;;
           esac
+          # A harness from before ORACLE_BENCHMARK ignores the knobs the shards set
+          # and runs this repository's own checks, unbounded, not the caller's.
+          harness=$(gh api -H 'Accept: application/vnd.github.raw' \
+            "repos/Exgentic/eval-containers/contents/tests/run/oracle/test.rs?ref=${REF}")
+          grep -q ORACLE_BENCHMARK <<< "$harness" \
+            || { echo "::error::code_ref ${REF} predates the called oracle: its harness cannot check a caller's benchmark"; exit 1; }
       - if: inputs.benchmark != ''
         uses: actions/checkout@v7.0.1
       - id: p
