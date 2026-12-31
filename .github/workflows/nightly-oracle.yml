@@ -12,7 +12,7 @@ name: Nightly oracle gate
 # `--local`-builds and grades its round-robin slice.
 #
 # A repository whose benchmarks are built outside this one (benchmarks/RULES.md
-# 30a) calls this for one of them instead: every task of it, four a shard,
+# 30a) calls this for one of them instead: every task of it, six a shard,
 # against its published :latest unless `local`, each check bounded.
 #
 # Why CI and not a dev laptop: ubuntu-latest is native x86_64, so the linux/amd64
@@ -99,9 +99,9 @@ jobs:
               || { echo "::error::there is no benchmark '$B' under benchmarks/"; exit 1; }
             tasks=$(sed -nE 's/^[[:space:]]*LABEL .*eval\.benchmark\.tasks="([1-9][0-9]*)".*/\1/p' "$f" | head -1)
             [ -n "$tasks" ] || { echo "::error::$f has no eval.benchmark.tasks label"; exit 1; }
-            # Four checks of at most ORACLE_TIMEOUT fit the job's timeout, and each
-            # shard pulls the image once.
-            n=$(( (tasks + 3) / 4 ))
+            # Six tasks a shard: each shard builds the harness and pulls the image
+            # once, and a hang costs one ORACLE_TIMEOUT a shard.
+            n=$(( (tasks + 5) / 6 ))
           fi
           echo "shards=$(jq -cn --argjson n "$n" '[range($n)]')" >> "$GITHUB_OUTPUT"
 
@@ -109,7 +109,8 @@ jobs:
     needs: plan
     name: shard ${{ matrix.shard }}
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    # A caller's shard: six checks of at most ORACLE_TIMEOUT, and the build.
+    timeout-minutes: ${{ inputs.benchmark != '' && 130 || 90 }}
     strategy:
       fail-fast: false # one shard's failure must not cancel the others
       matrix:
