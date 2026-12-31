@@ -12,7 +12,7 @@ name: Nightly oracle gate
 # `--local`-builds and grades its round-robin slice.
 #
 # A repository whose benchmarks are built outside this one (benchmarks/RULES.md
-# 30a) calls this for one of them instead: every task of it, six a shard,
+# 30a) calls this for one of them instead: every task of it, up to six a shard,
 # against its published :latest unless `local`, each check bounded.
 #
 # Why CI and not a dev laptop: ubuntu-latest is native x86_64, so the linux/amd64
@@ -66,6 +66,8 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       shards: ${{ steps.p.outputs.shards }}
+      timeout: ${{ steps.p.outputs.timeout }}
+      job_minutes: ${{ steps.p.outputs.job_minutes }}
     steps:
       # A caller runs a commit on this repository's main: its token reads the
       # caller's gold solutions and private images, so a branch, a pull request's
@@ -97,27 +99,45 @@ jobs:
         run: |
           if [ -z "$B" ]; then
             # The nightly's shards. ORACLE_SHARDS is derived from strategy.job-total
-            # (= this count), so edit only this number.
-            n=16
+            # (= this count), so edit only this number. Its checks are unbounded.
+            n=16 timeout='' minutes=90
           else
             f=benchmarks/$B/Dockerfile
             [[ "$B" =~ ^[a-z0-9][a-z0-9-]*$ ]] && [ -f "$f" ] \
               || { echo "::error::there is no benchmark '$B' under benchmarks/"; exit 1; }
-            # The last one counts, as Docker keeps a key's last value.
-            tasks=$(sed -nE 's/^[[:space:]]*LABEL .*eval\.benchmark\.tasks="([^"]*)".*/\1/p' "$f" | tail -1)
+            # A label's last value counts, as Docker keeps a key's last value.
+            label() { sed -nE "s/^[[:space:]]*LABEL .*eval\.benchmark\.$1=\"([^\"]*)\".*/\1/p" "$f" | tail -1; }
+            tasks=$(label tasks)
             [[ "$tasks" =~ ^[1-9][0-9]*$ ]] || { echo "::error::$f has no eval.benchmark.tasks label of a positive number"; exit 1; }
-            # Six tasks a shard: each shard builds the harness and pulls the image
-            # once, and a hang costs one ORACLE_TIMEOUT a shard.
-            n=$(( (tasks + 5) / 6 ))
+            # A check builds or pulls the image, starts the task and grades it twice,
+            # gold and no-op: 20 minutes, plus twice the time a run may take past its
+            # agent's timeout when the benchmark declares it (eval.benchmark.deadline_grace,
+            # benchmarks/RULES.md 24n). A job runs 360 minutes at most, 10 of them the
+            # harness build, so a check has at most the other 350.
+            grace=$(label deadline_grace)
+            [[ "$grace" =~ ^[1-9][0-9]*$ ]] || grace=0 # none: not whole seconds above zero (24o)
+            (( ${#grace} < 6 )) || grace=99999 # far past the cap, before bash's integers overflow
+            check=$(( 20 + (2 * grace + 59) / 60 ))
+            (( check < 350 )) || check=350
+            # As many checks a shard as fit, six at most: each shard builds the
+            # harness and pulls the image once, and a hang costs one check a shard.
+            per=$(( 350 / check ))
+            (( per < 6 )) || per=6
+            n=$(( (tasks + per - 1) / per )) timeout=${check}m minutes=$(( per * check + 10 ))
           fi
-          echo "shards=$(jq -cn --argjson n "$n" '[range($n)]')" >> "$GITHUB_OUTPUT"
+          echo "$n shards, each check ${timeout:-unbounded}, each job $minutes minutes"
+          {
+            echo "shards=$(jq -cn --argjson n "$n" '[range($n)]')"
+            echo "timeout=$timeout"
+            echo "job_minutes=$minutes"
+          } >> "$GITHUB_OUTPUT"
 
   oracle:
     needs: plan
     name: shard ${{ matrix.shard }}
     runs-on: ubuntu-latest
-    # A caller's shard: six checks of at most ORACLE_TIMEOUT, and the build.
-    timeout-minutes: ${{ inputs.benchmark != '' && 130 || 90 }}
+    # A caller's shard: its checks of at most ORACLE_TIMEOUT each, and the build.
+    timeout-minutes: ${{ fromJSON(needs.plan.outputs.job_minutes) }}
     strategy:
       fail-fast: false # one shard's failure must not cancel the others
       matrix:
@@ -161,7 +181,7 @@ jobs:
           ORACLE_PUBLISHED: ${{ inputs.benchmark != '' && !inputs.local && '1' || '' }}
           # A task's gold and no-op runs, which the CLI does not bound; a grader
           # that runs a test suite takes minutes a check.
-          ORACLE_TIMEOUT: ${{ inputs.benchmark != '' && '20m' || '' }}
+          ORACLE_TIMEOUT: ${{ needs.plan.outputs.timeout }}
         run: |
           # The single benchmarks_are_oracle_solvable test bakes the core bases,
           # then `--local`-builds + grades its ORACLE_SHARD slice of the checks
