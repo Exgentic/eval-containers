@@ -103,8 +103,9 @@ jobs:
             f=benchmarks/$B/Dockerfile
             [[ "$B" =~ ^[a-z0-9][a-z0-9-]*$ ]] && [ -f "$f" ] \
               || { echo "::error::there is no benchmark '$B' under benchmarks/"; exit 1; }
-            tasks=$(sed -nE 's/^[[:space:]]*LABEL .*eval\.benchmark\.tasks="([1-9][0-9]*)".*/\1/p' "$f" | head -1)
-            [ -n "$tasks" ] || { echo "::error::$f has no eval.benchmark.tasks label"; exit 1; }
+            # The last one counts, as Docker keeps a key's last value.
+            tasks=$(sed -nE 's/^[[:space:]]*LABEL .*eval\.benchmark\.tasks="([^"]*)".*/\1/p' "$f" | tail -1)
+            [[ "$tasks" =~ ^[1-9][0-9]*$ ]] || { echo "::error::$f has no eval.benchmark.tasks label of a positive number"; exit 1; }
             # Six tasks a shard: each shard builds the harness and pulls the image
             # once, and a hang costs one ORACLE_TIMEOUT a shard.
             n=$(( (tasks + 5) / 6 ))
