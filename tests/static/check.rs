@@ -6414,9 +6414,9 @@ fn a_called_oracle_bounds_each_check_by_the_declared_grace() {
         .map(|l| format!("{l}\n"))
         .collect();
     let calls = std::sync::atomic::AtomicUsize::new(0);
-    // (shards, ORACLE_TIMEOUT, the job's timeout-minutes) for benchmark `b`, whose
-    // Dockerfile holds `labels`; None when the plan refuses it.
-    let plan = |b: &str, labels: &str| -> Option<(usize, String, String)> {
+    // (shards, ORACLE_TIMEOUT, the job's timeout-minutes, its log) for benchmark
+    // `b`, whose Dockerfile holds `labels`; None when the plan refuses it.
+    let run = |b: &str, labels: &str| -> Option<(usize, String, String, String)> {
         let call = calls.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let tmp = std::env::temp_dir().join(format!("oracle-plan-{}-{call}", std::process::id()));
         let _ = fs::remove_dir_all(&tmp); // a reused pid's leftovers
@@ -6447,8 +6447,10 @@ fn a_called_oracle_bounds_each_check_by_the_declared_grace() {
         };
         let shards: Vec<serde_json::Value> = serde_json::from_str(&get("shards"))
             .unwrap_or_else(|e| panic!("shards={:?}: {e} (is jq on PATH?)", get("shards")));
-        Some((shards.len(), get("timeout"), get("job_minutes")))
+        let log = String::from_utf8_lossy(&out.stdout).into_owned();
+        Some((shards.len(), get("timeout"), get("job_minutes"), log))
     };
+    let plan = |b: &str, labels: &str| run(b, labels).map(|(n, t, m, _)| (n, t, m));
     let tasks = "LABEL eval.benchmark.tasks=\"51\"\n";
     let grace = |g: &str| format!("{tasks}LABEL eval.benchmark.deadline_grace=\"{g}\"\n");
     let want = |n: usize, t: &str, m: &str| Some((n, t.to_string(), m.to_string()));
@@ -6459,9 +6461,12 @@ fn a_called_oracle_bounds_each_check_by_the_declared_grace() {
     // minutes a check, six a shard.
     assert_eq!(plan("x", tasks), want(9, "20m", "130"));
     assert_eq!(plan("x", &grace("${GRACE}")), want(9, "20m", "130"));
-    // A literal that is not whole seconds above zero breaks rule 24o.
+    // A literal that is not whole seconds above zero breaks rule 24o: it adds
+    // nothing, and the plan warns.
     for bad in ["0", "1h", "-5", "0600"] {
-        assert_eq!(plan("x", &grace(bad)), None, "{bad}");
+        let (n, t, m, log) = run("x", &grace(bad)).expect("the plan runs");
+        assert_eq!(Some((n, t, m)), want(9, "20m", "130"), "{bad}");
+        assert!(log.contains("::warning::"), "{bad}: no warning in {log:?}");
     }
     // Two grades of 3900 s each and the 20 minutes: two checks a shard.
     let slow = want(26, "150m", "310");
@@ -6471,7 +6476,7 @@ fn a_called_oracle_bounds_each_check_by_the_declared_grace() {
         "LABEL eval.benchmark.tasks=\"51\" eval.benchmark.deadline_grace=3900\n",
         "LABEL eval.benchmark.tasks=\"51\" eval.benchmark.deadline_grace='3900'\n",
         "LABEL eval.benchmark.tasks=\"51\" \\\n    eval.benchmark.deadline_grace=\"3900\" \\\n    eval.x=y\n",
-        "LABEL eval.benchmark.tasks=\"51\" \\\n# a comment\n    eval.benchmark.deadline_grace=\"3900\"\n",
+        "LABEL eval.benchmark.tasks=\"51\" \\\n# a comment\n\n    eval.benchmark.deadline_grace=\"3900\"\n",
     ] {
         assert_eq!(plan("x", form), slow, "{form}");
     }

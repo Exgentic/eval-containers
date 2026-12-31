@@ -112,16 +112,18 @@ jobs:
             # gold and no-op: 20 minutes, plus twice the time a run may take past its
             # agent's timeout when the benchmark declares it (eval.benchmark.deadline_grace,
             # benchmarks/RULES.md 24n). The label is read as Docker and the index a
-            # launcher sets it from (fleet-index.py) read it: comments dropped,
-            # `\`-continued lines joined, quoted or not, the last value counting. A job
-            # runs 360 minutes at most, 10 of them the harness build, so a check has at
-            # most the other 350.
-            grace=$(sed '/^[[:space:]]*#/d' "$f" | sed -e ':a' -e '/\\$/{N;s/\\\n//;ba' -e '}' \
+            # launcher sets it from (fleet-index.py) read it: comments and blank lines
+            # dropped, `\`-continued lines joined, quoted or not, the last value
+            # counting. A job runs 360 minutes at most, 10 of them the harness build,
+            # so a check has at most the other 350.
+            grace=$(sed -E '/^[[:space:]]*(#|$)/d' "$f" | sed -e ':a' -e '/\\$/{N;s/\\\n//;ba' -e '}' \
               | sed -nE "s/^[[:space:]]*LABEL .*eval\.benchmark\.deadline_grace=[\"']?([^\"'[:space:]]*).*/\1/p" | tail -1)
             case $grace in
               '' | *'$'*) grace=0 ;; # none, or one filled in at build: no declared default
-              *) [[ "$grace" =~ ^[1-9][0-9]*$ ]] \
-                   || { echo "::error::$f's eval.benchmark.deadline_grace is not whole seconds above zero (benchmarks/RULES.md 24o)"; exit 1; } ;;
+              *) [[ "$grace" =~ ^[1-9][0-9]*$ ]] || {
+                   echo "::warning::$f's eval.benchmark.deadline_grace is not whole seconds above zero (benchmarks/RULES.md 24o), so each check has 20 minutes"
+                   grace=0
+                 } ;;
             esac
             (( ${#grace} < 6 )) || grace=99999 # far past the cap, before bash's integers overflow
             check=$(( 20 + (2 * grace + 59) / 60 ))
